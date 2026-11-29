@@ -41,6 +41,44 @@ def default_auth_path() -> Path:
     return Path(override).expanduser() if override else Path.home() / ".smith" / "auth.json"
 
 
+def default_codex_auth_path() -> Path:
+    """Resolve the Codex CLI's OAuth document, honoring CODEX_AUTH_JSON_PATH."""
+    override = os.environ.get("CODEX_AUTH_JSON_PATH")
+    return Path(override).expanduser() if override else Path.home() / ".codex" / "auth.json"
+
+
+def codex_auth_secrets(path: Path) -> list[str]:
+    """Return the secret values in a Codex auth document, or none when it is absent.
+
+    Account and owner identifiers are not secrets and appear in Codex's own
+    session logs, so only tokens and an API key are returned.
+    """
+    if not path.is_file():
+        return []
+    try:
+        payload = path.read_bytes()[: AUTH_FILE_MAX_BYTES + 1]
+        document = json.loads(payload)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise AuthPreflightError(
+            "Codex auth file is unreadable or malformed; no credential content was read"
+        ) from exc
+    if len(payload) > AUTH_FILE_MAX_BYTES or not isinstance(document, dict):
+        raise AuthPreflightError(
+            "Codex auth file is unreadable or malformed; no credential content was read"
+        )
+    secrets: list[str] = []
+    api_key = document.get("OPENAI_API_KEY")
+    if isinstance(api_key, str) and api_key:
+        secrets.append(api_key)
+    tokens = document.get("tokens")
+    if isinstance(tokens, dict):
+        for name in ("access_token", "refresh_token", "id_token"):
+            value = tokens.get(name)
+            if isinstance(value, str) and value:
+                secrets.append(value)
+    return secrets
+
+
 def _fail(reason: str) -> AuthPreflightError:
     return AuthPreflightError(f"Smith OAuth auth file {reason}; no credential content was read")
 

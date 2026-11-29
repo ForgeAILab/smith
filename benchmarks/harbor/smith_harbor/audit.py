@@ -6,8 +6,11 @@ import stat
 from pathlib import Path
 
 from smith_harbor.auth import (
+    AuthPreflightError,
     SelectedAuth,
+    codex_auth_secrets,
     default_auth_path,
+    default_codex_auth_path,
     default_config_path,
     resolve_provider_api_key,
     select_auth,
@@ -38,8 +41,13 @@ def audit_job(
     selected: SelectedAuth | None = None,
     source_auth_path: Path | None = None,
     serving_name: str | None = None,
+    codex_auth_path: Path | None = None,
 ) -> dict[str, object]:
-    """Scan regular job files without printing credential values or source paths."""
+    """Scan regular job files without printing credential values or source paths.
+
+    OAuth servings also scan for the Codex CLI's own tokens when its auth
+    document exists, since Codex runs authenticate from it rather than Smith's.
+    """
     root = job_path.expanduser().resolve()
     if not root.is_dir() or not (root / "result.json").is_file():
         raise JobAuditError("job audit target is not a completed Harbor job directory")
@@ -53,6 +61,12 @@ def audit_job(
             "source_auth_path": str(source.expanduser()).encode(),
             "host_temp_auth_path": b"smith-harbor-auth-",
         }
+        try:
+            codex_secrets = codex_auth_secrets(codex_auth_path or default_codex_auth_path())
+        except AuthPreflightError as exc:
+            raise JobAuditError("job audit could not read the Codex auth document") from exc
+        for index, secret in enumerate(codex_secrets):
+            needles[f"codex_auth_token_{index}"] = secret.encode()
     else:
         if serving.credential_env_var is None:
             raise JobAuditError("API-key serving lacks a credential environment variable")
@@ -91,6 +105,12 @@ def audit_job(
     if serving.oauth:
         report["source_auth_path_hits"] = hits["source_auth_path"]
         report["host_temp_auth_path_hits"] = hits["host_temp_auth_path"]
+        report["codex_auth_tokens_checked"] = sum(
+            1 for name in hits if name.startswith("codex_auth_token_")
+        )
+        report["codex_auth_token_hits"] = sum(
+            count for name, count in hits.items() if name.startswith("codex_auth_token_")
+        )
     else:
         report["source_config_path_hits"] = hits["source_config_path"]
     if report["status"] != "ok":
