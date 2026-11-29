@@ -24,6 +24,7 @@ from smith_harbor.auth import (
     select_auth,
 )
 from smith_harbor.constants import (
+    AGENT_NAMES,
     APPROVAL,
     ARTIFACT_MANIFEST_PATH,
     BRIDGE_VERSION,
@@ -226,7 +227,10 @@ def run_invariants(
     serving: Serving | None = None,
     persistence: bool = False,
     max_input_tokens: int | None = None,
+    agent: str = "smith",
 ) -> dict[str, object]:
+    if agent not in AGENT_NAMES:
+        raise ProfileError(f"unsupported Harbor agent {agent!r}")
     selected_variant = variant or load_variant("current")
     selected_serving = serving or load_serving()
     try:
@@ -234,7 +238,7 @@ def run_invariants(
         effective_context = selected_serving.effective_context_tokens(max_input_tokens)
     except ValueError as exc:
         raise ProfileError(str(exc)) from exc
-    return {
+    invariants: dict[str, object] = {
         "harbor_version": HARBOR_VERSION,
         "bridge_version": BRIDGE_VERSION,
         "dataset": DATASET_NAME,
@@ -269,9 +273,13 @@ def run_invariants(
             if selected_serving.oauth
             else "per_token_api_key_metered"
         ),
-        "smith_artifact_set_sha256": _artifact_set_sha256(),
-        **variant_provenance(selected_variant),
     }
+    if agent == "smith":
+        invariants["smith_artifact_set_sha256"] = _artifact_set_sha256()
+        invariants.update(variant_provenance(selected_variant))
+    else:
+        invariants["agent"] = agent
+    return invariants
 
 
 def job_config(
@@ -284,11 +292,16 @@ def job_config(
     serving: Serving | None = None,
     persistence: bool = False,
     max_input_tokens: int | None = None,
+    agent: str = "smith",
 ) -> dict[str, object]:
     if concurrency < 1:
         raise ProfileError("concurrency must be positive")
+    if agent not in AGENT_NAMES:
+        raise ProfileError(f"unsupported Harbor agent {agent!r}")
     selected_variant = variant or load_variant("current")
     selected_serving = serving or load_serving()
+    if agent == "pi" and selected_serving.oauth:
+        raise ProfileError("Pi benchmark runs require an API-key serving")
     unsafe = concurrency > 1 and selected_serving.oauth
     invariants = run_invariants(
         profile,
@@ -297,7 +310,52 @@ def job_config(
         serving=selected_serving,
         persistence=persistence,
         max_input_tokens=max_input_tokens,
+        agent=agent,
     )
+    if agent == "pi":
+        agent_entry: dict[str, object] = {
+            "import_path": "smith_harbor.pi_agent:PiBenchmarkAgent",
+            "model_name": selected_serving.harbor_model,
+            "n_concurrent": concurrency,
+            "extra_allowed_hosts": list(selected_serving.allowed_hosts),
+            "include_logs": [
+                "instruction.txt",
+                "pi.txt",
+                "pi-stderr.log",
+                "pi-exit-code.txt",
+                "provenance.json",
+            ],
+            "kwargs": {
+                "profile_name": profile.name,
+                "serving_name": selected_serving.name,
+                "run_invariants": invariants,
+            },
+        }
+    else:
+        agent_entry = {
+            "import_path": "smith_harbor.smith_agent:SmithAgent",
+            "model_name": selected_serving.harbor_model,
+            "n_concurrent": concurrency,
+            "extra_allowed_hosts": list(selected_serving.allowed_hosts),
+            "include_logs": [
+                "instruction.txt",
+                "smith-stream.jsonl",
+                "smith-stderr.log",
+                "smith-exit-code.txt",
+                "provenance.json",
+                "trajectory.json",
+                "converter-diagnostics.json",
+            ],
+            "kwargs": {
+                "profile_name": profile.name,
+                "variant_name": selected_variant.name,
+                "serving_name": selected_serving.name,
+                "run_invariants": invariants,
+                "allow_concurrent_oauth": unsafe,
+                "persistence": persistence,
+                "max_input_tokens": max_input_tokens,
+            },
+        }
     return {
         "job_name": job_name,
         "jobs_dir": str(jobs_dir.resolve()),
@@ -306,32 +364,7 @@ def job_config(
         "n_concurrent_trials": concurrency,
         "quiet": False,
         "environment": {"type": "docker", "delete": True},
-        "agents": [
-            {
-                "import_path": "smith_harbor.smith_agent:SmithAgent",
-                "model_name": selected_serving.harbor_model,
-                "n_concurrent": concurrency,
-                "extra_allowed_hosts": list(selected_serving.allowed_hosts),
-                "include_logs": [
-                    "instruction.txt",
-                    "smith-stream.jsonl",
-                    "smith-stderr.log",
-                    "smith-exit-code.txt",
-                    "provenance.json",
-                    "trajectory.json",
-                    "converter-diagnostics.json",
-                ],
-                "kwargs": {
-                    "profile_name": profile.name,
-                    "variant_name": selected_variant.name,
-                    "serving_name": selected_serving.name,
-                    "run_invariants": invariants,
-                    "allow_concurrent_oauth": unsafe,
-                    "persistence": persistence,
-                    "max_input_tokens": max_input_tokens,
-                },
-            }
-        ],
+        "agents": [agent_entry],
         "datasets": [
             {
                 "name": DATASET_NAME,
@@ -343,8 +376,14 @@ def job_config(
     }
 
 
-def preflight(profile: RunProfile, *, serving_name: str | None = None) -> None:
+def preflight(
+    profile: RunProfile, *, serving_name: str | None = None, agent: str = "smith"
+) -> None:
+    if agent not in AGENT_NAMES:
+        raise ProfileError(f"unsupported Harbor agent {agent!r}")
     selected_serving = load_serving(serving_name)
+    if agent == "pi" and selected_serving.oauth:
+        raise ProfileError("Pi benchmark runs require an API-key serving")
     if selected_serving.oauth:
         select_auth(default_auth_path(), "chatgpt")
     else:
@@ -360,8 +399,9 @@ def preflight(profile: RunProfile, *, serving_name: str | None = None) -> None:
             raise ProfileError(str(exc)) from exc
     if importlib.metadata.version("harbor") != HARBOR_VERSION:
         raise ProfileError(f"installed Harbor must be exactly {HARBOR_VERSION}")
-    for target in SUPPORTED_TARGETS:
-        verify_artifact(ARTIFACT_MANIFEST_PATH, target)
+    if agent == "smith":
+        for target in SUPPORTED_TARGETS:
+            verify_artifact(ARTIFACT_MANIFEST_PATH, target)
     if profile.name == "full" and len(profile.tasks) != DATASET_TASK_COUNT:
         raise ProfileError("full profile does not contain the complete Harbor Index")
 
@@ -375,10 +415,15 @@ def write_job_provenance(
     *,
     persistence: bool = False,
     max_input_tokens: int | None = None,
+    agent: str = "smith",
 ) -> None:
     selected_variant = variant or load_variant("current")
     selected_serving = serving or load_serving()
-    artifact_manifest = json.loads(ARTIFACT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    artifact_manifest = (
+        json.loads(ARTIFACT_MANIFEST_PATH.read_text(encoding="utf-8"))
+        if agent == "smith"
+        else None
+    )
     if selected_serving.oauth:
         credentials = {
             "provider_path": "chatgpt-responses OAuth",
@@ -395,8 +440,9 @@ def write_job_provenance(
             "copy_policy": "no_oauth_handoff",
             "credential_values_recorded": False,
         }
-    document = {
+    document: dict[str, object] = {
         "schema_version": 1,
+        "agent": agent,
         "profile": dataclasses.asdict(profile),
         "run_invariants": run_invariants(
             profile,
@@ -405,11 +451,13 @@ def write_job_provenance(
             serving=selected_serving,
             persistence=persistence,
             max_input_tokens=max_input_tokens,
+            agent=agent,
         ),
-        "variant": variant_provenance(selected_variant),
-        "smith_artifacts": artifact_manifest,
         "credentials": credentials,
     }
+    if agent == "smith":
+        document["variant"] = variant_provenance(selected_variant)
+        document["smith_artifacts"] = artifact_manifest
     path = job_dir / "smith-harbor-provenance.json"
     temporary = job_dir / ".smith-harbor-provenance.json.tmp"
     temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -428,6 +476,7 @@ def run_profile(
     serving_name: str | None = None,
     persistence: bool = False,
     max_input_tokens: int | None = None,
+    agent: str = "smith",
 ) -> int:
     profile = load_profile(profile_name)
     variant = load_variant(variant_name)
@@ -454,11 +503,12 @@ def run_profile(
         serving=serving,
         persistence=persistence,
         max_input_tokens=max_input_tokens,
+        agent=agent,
     )
     if print_config:
         print(json.dumps(config, indent=2, sort_keys=True))
         return 0
-    preflight(profile, serving_name=serving.name)
+    preflight(profile, serving_name=serving.name, agent=agent)
     context = docker_context()
     jobs_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="smith-harbor-job-") as raw_dir:
@@ -481,6 +531,7 @@ def run_profile(
                     serving=serving,
                     persistence=persistence,
                     max_input_tokens=max_input_tokens,
+                    agent=agent,
                 )
     return return_code
 

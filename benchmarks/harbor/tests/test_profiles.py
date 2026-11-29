@@ -16,7 +16,13 @@ from smith_harbor.profiles import (
 
 
 def test_frozen_profiles_have_expected_counts_and_serial_defaults(tmp_path: Path) -> None:
-    expected = {"smoke": (3, 1), "context-probe": (6, 1), "dev": (26, 1), "full": (82, 3)}
+    expected = {
+        "smoke": (3, 1),
+        "context-probe": (6, 1),
+        "coding-bench": (6, 1),
+        "dev": (26, 1),
+        "full": (82, 3),
+    }
     for name, (tasks, rollouts) in expected.items():
         profile = load_profile(name)
         assert len(profile.tasks) == tasks

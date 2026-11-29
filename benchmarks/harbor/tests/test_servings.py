@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from smith_harbor.constants import (
+    ANTHROPIC_CREDENTIAL_ENV_VAR,
     MAX_INPUT_TOKENS,
     SERVINGS,
     ZAI_CREDENTIAL_ENV_VAR,
@@ -18,6 +19,7 @@ from smith_harbor.constants import (
 def test_serving_table_pins_both_servings_and_shared_token_budgets() -> None:
     luna = load_serving("luna-max")
     glm = load_serving("glm-5.3")
+    opus = load_serving("opus-5.5")
 
     assert luna.provider == "chatgpt"
     assert luna.model == "gpt-5.6-luna"
@@ -34,16 +36,30 @@ def test_serving_table_pins_both_servings_and_shared_token_budgets() -> None:
     assert glm.allowed_hosts == ("api.z.ai",)
     assert glm.credential_env_var == ZAI_CREDENTIAL_ENV_VAR
 
+    assert opus.provider == "anthropic"
+    assert opus.provider_kind == "anthropic-messages"
+    assert opus.model == "claude-opus-5-5"
+    assert opus.effort == "high"
+    assert opus.oauth is False
+    assert opus.credential == f"env:{ANTHROPIC_CREDENTIAL_ENV_VAR}"
+    assert opus.allowed_hosts == ("api.anthropic.com",)
+    assert opus.credential_env_var == ANTHROPIC_CREDENTIAL_ENV_VAR
+    assert opus.reasoning_dialect == "anthropic-effort"
+
     # Identical input budgets; output ceilings are each model's native limit
     # and context is exactly input plus the output reserve.
-    assert luna.max_input_tokens == glm.max_input_tokens == MAX_INPUT_TOKENS
+    assert (
+        luna.max_input_tokens == glm.max_input_tokens == opus.max_input_tokens == MAX_INPUT_TOKENS
+    )
     assert luna.max_output_tokens == 16_384
     assert glm.max_output_tokens == 131_072
+    assert opus.max_output_tokens == 32_768
     assert luna.context_tokens == luna.max_input_tokens + luna.max_output_tokens
     assert glm.context_tokens == glm.max_input_tokens + glm.max_output_tokens
+    assert opus.context_tokens == opus.max_input_tokens + opus.max_output_tokens
 
     assert load_serving() is luna
-    assert set(SERVINGS) == {"luna-max", "glm-5.3"}
+    assert set(SERVINGS) == {"luna-max", "glm-5.3", "opus-5.5"}
 
 
 def test_unknown_serving_name_fails_closed() -> None:

@@ -14,6 +14,7 @@ from smith_harbor.audit import audit_job
 from smith_harbor.auth import default_auth_path, select_auth
 from smith_harbor.build_artifacts import build_all
 from smith_harbor.constants import (
+    AGENT_NAMES,
     ARTIFACT_MANIFEST_PATH,
     DEFAULT_SERVING_NAME,
     PROFILE_NAMES,
@@ -27,10 +28,12 @@ from smith_harbor.profiles import load_profile, preflight, resume_job, run_profi
 from smith_harbor.variants import VARIANTS
 
 
-def _default_job_name(profile: str, serving_name: str | None = None) -> str:
+def _default_job_name(
+    profile: str, serving_name: str | None = None, *, agent: str = "smith"
+) -> str:
     timestamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     serving = serving_name or DEFAULT_SERVING_NAME
-    return f"smith-{serving}-{profile}-{timestamp}"
+    return f"{agent}-{serving}-{profile}-{timestamp}"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -68,15 +71,17 @@ def _parser() -> argparse.ArgumentParser:
     validate = commands.add_parser("validate-profile", help="validate a frozen run profile")
     validate.add_argument("profile", choices=list(PROFILE_NAMES))
     validate.add_argument("--serving", choices=sorted(SERVINGS), default=None)
+    validate.add_argument("--agent", choices=list(AGENT_NAMES), default="smith")
 
     run = commands.add_parser("run", help="run a frozen Harbor profile")
     run.add_argument("profile", choices=list(PROFILE_NAMES))
     run.add_argument("--job-name")
     run.add_argument("--jobs-dir", type=Path, default=default_jobs_dir())
+    run.add_argument("--agent", choices=list(AGENT_NAMES), default="smith")
     run.add_argument(
         "--concurrency",
         type=int,
-        help="concurrent trials for API-key servings such as glm-5.3",
+        help="concurrent trials for API-key servings such as glm-5.3 or opus-5.5",
     )
     run.add_argument("--unsafe-concurrency", type=int)
     run.add_argument("--print-config", action="store_true")
@@ -166,11 +171,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "validate-profile":
         profile = load_profile(args.profile)
-        preflight(profile, serving_name=args.serving)
+        preflight(profile, serving_name=args.serving, agent=args.agent)
         print(
             json.dumps(
                 {
                     "schema_version": 1,
+                    "agent": args.agent,
                     "profile": profile.name,
                     "serving": (args.serving or DEFAULT_SERVING_NAME),
                     "tasks": len(profile.tasks),
@@ -182,7 +188,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     if args.command == "run":
-        job_name = args.job_name or _default_job_name(args.profile, args.serving)
+        job_name = args.job_name or _default_job_name(
+            args.profile, args.serving, agent=args.agent
+        )
         return run_profile(
             args.profile,
             job_name=job_name,
@@ -194,6 +202,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             serving_name=args.serving,
             persistence=args.enable_persistence,
             max_input_tokens=args.max_input_tokens,
+            agent=args.agent,
         )
     if args.command == "resume":
         return resume_job(args.job_path)

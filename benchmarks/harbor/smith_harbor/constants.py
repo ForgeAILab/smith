@@ -14,7 +14,14 @@ HARBOR_VERSION = "0.20.0"
 DATASET_NAME = "harbor-index/harbor-index-1.0"
 DATASET_REF = "sha256:9d4514cb93f6fafd9cf8ff352c784495ab675176c7f09671db523bd19b663584"
 DATASET_TASK_COUNT = 82
-PROFILE_NAMES: Final[tuple[str, ...]] = ("smoke", "context-probe", "dev", "full")
+PROFILE_NAMES: Final[tuple[str, ...]] = (
+    "smoke",
+    "context-probe",
+    "coding-bench",
+    "dev",
+    "full",
+)
+AGENT_NAMES: Final[tuple[str, ...]] = ("smith", "pi")
 APPROVAL = "allow-all"
 OUTPUT_SCHEMA_VERSION = 3
 RUNTIME_EVENT_SCHEMA_VERSION = 17
@@ -28,6 +35,8 @@ AUTH_FILE_MAX_BYTES = 1024 * 1024
 
 ZAI_BASE_URL = "https://api.z.ai/api/coding/paas/v4"
 ZAI_CREDENTIAL_ENV_VAR = "ZAI_API_KEY"
+ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
+ANTHROPIC_CREDENTIAL_ENV_VAR = "ANTHROPIC_API_KEY"
 CHATGPT_BASE_URL = "https://chatgpt.com/backend-api/codex"
 
 
@@ -102,6 +111,9 @@ class Serving:
     max_output_tokens: int = MAX_OUTPUT_TOKENS
     credential_env_var: str | None = None
     reasoning_only_text: bool = False
+    reasoning_dialect: str = "openai-effort"
+    reasoning_efforts: tuple[str, ...] = ("none", "low", "medium", "high", "xhigh", "max")
+    reasoning_default_effort: str = "medium"
 
     @property
     def harbor_model(self) -> str:
@@ -154,14 +166,15 @@ class Serving:
             if self.reasoning_only_text
             else ""
         )
+        efforts_toml = ", ".join(json.dumps(level) for level in self.reasoning_efforts)
         reasoning_block = (
             f"""
 [models."{self.harbor_model}".reasoning]
 mandatory = true
-efforts = ["none", "low", "medium", "high", "xhigh", "max"]
+efforts = [{efforts_toml}]
 default_enabled = true
-default_effort = "medium"
-dialect = "openai-effort"
+default_effort = "{self.reasoning_default_effort}"
+dialect = "{self.reasoning_dialect}"
 """
             if self.effort is not None
             else ""
@@ -233,6 +246,26 @@ SERVINGS: dict[str, Serving] = {
         max_output_tokens=131_072,
         credential_env_var=ZAI_CREDENTIAL_ENV_VAR,
         reasoning_only_text=True,
+    ),
+    "opus-5.5": Serving(
+        name="opus-5.5",
+        provider="anthropic",
+        provider_kind="anthropic-messages",
+        base_url=ANTHROPIC_BASE_URL,
+        model="claude-opus-5-5",
+        credential=f"env:{ANTHROPIC_CREDENTIAL_ENV_VAR}",
+        effort="high",
+        allowed_hosts=("api.anthropic.com",),
+        oauth=False,
+        canary_prompt="Reply with exactly SMITH_OPUS_55_CANARY_OK and nothing else.",
+        canary_output="SMITH_OPUS_55_CANARY_OK",
+        context_tokens=MAX_INPUT_TOKENS + 32_768,
+        max_input_tokens=MAX_INPUT_TOKENS,
+        max_output_tokens=32_768,
+        credential_env_var=ANTHROPIC_CREDENTIAL_ENV_VAR,
+        reasoning_dialect="anthropic-effort",
+        reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
+        reasoning_default_effort="high",
     ),
 }
 
