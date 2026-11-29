@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "name": "prog-bench",
+  "description": "Twelve deterministic multi-language programming tasks (Python, Go, TypeScript, C/MIPS, SWE-bench Verified/Pro, SWE-Lancer, SWT-bench, SWE-smith, and Terminal-Bench) for head-to-head agent evaluation.",
+  "dataset": "harbor-index/harbor-index-1.0",
+  "dataset_ref": "sha256:9d4514cb93f6fafd9cf8ff352c784495ab675176c7f09671db523bd19b663584",
+  "rollouts": 1,
+  "concurrency": 1,
+  "timeout_multiplier": 1.0,
+  "tasks": [
+    "harbor-index/swebenchverified-fix-span-selector-axes-limits",
+    "harbor-index/swebenchverified-fix-django-union-queryset-order",
+    "harbor-index/swebenchverified-fix-sphinx-literal-nitpick",
+    "harbor-index/swebenchverified-fix-django-mti-parent-link",
+    "harbor-index/swebenchpro-fix-teleport-k8s-session-path",
+    "harbor-index/swebenchpro-fix-teleport-mtls-ca-limit",
+    "harbor-index/swebenchpro-improve-process-signal-messages",
+    "harbor-index/swebenchpro-fix-file-suffix-chooser",
+    "harbor-index/swelancer-fix-fab-menu-enter-key",
+    "harbor-index/swtbenchverified-test-runserver-zero-address",
+    "harbor-index/swesmith-fix-oauth1-header-params",
+    "harbor-index/tb-make-doom-for-mips"
+  ]
+}

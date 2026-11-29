@@ -18,10 +18,11 @@ PROFILE_NAMES: Final[tuple[str, ...]] = (
     "smoke",
     "context-probe",
     "coding-bench",
+    "prog-bench",
     "dev",
     "full",
 )
-AGENT_NAMES: Final[tuple[str, ...]] = ("smith", "pi")
+AGENT_NAMES: Final[tuple[str, ...]] = ("smith", "pi", "claude-code", "codex")
 APPROVAL = "allow-all"
 OUTPUT_SCHEMA_VERSION = 3
 RUNTIME_EVENT_SCHEMA_VERSION = 17

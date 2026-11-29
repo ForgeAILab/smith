@@ -45,4 +45,9 @@ select = ["B", "E", "F", "I", "UP"]
 python_version = "3.12"
 strict = true
 packages = ["smith_harbor"]
-exclude = ["smith_harbor/smith_agent.py", "smith_harbor/pi_agent.py"]
+exclude = [
+  "smith_harbor/smith_agent.py",
+  "smith_harbor/pi_agent.py",
+  "smith_harbor/claude_agent.py",
+  "smith_harbor/codex_agent.py",
+]

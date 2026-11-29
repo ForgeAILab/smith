@@ -20,6 +20,7 @@ def test_frozen_profiles_have_expected_counts_and_serial_defaults(tmp_path: Path
         "smoke": (3, 1),
         "context-probe": (6, 1),
         "coding-bench": (6, 1),
+        "prog-bench": (12, 1),
         "dev": (26, 1),
         "full": (82, 3),
     }
