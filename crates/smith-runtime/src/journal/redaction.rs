@@ -119,34 +119,38 @@ impl DefaultRedactor {
     }
 
     fn scrub(&self, value: &mut Value) {
-        match value {
-            Value::Object(map) => {
-                for (key, child) in map.iter_mut() {
-                    if is_sensitive_key(key) {
-                        *child = Value::String(REDACTED.to_owned());
-                    } else {
-                        self.scrub(child);
-                    }
+        let secrets = self
+            .secrets
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        scrub_value(value, &secrets);
+    }
+}
+
+fn scrub_value(value: &mut Value, secrets: &[String]) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                if is_sensitive_key(key) && !is_cache_routing_digest(key, child) {
+                    *child = Value::String(REDACTED.to_owned());
+                } else {
+                    scrub_value(child, secrets);
                 }
             }
-            Value::Array(items) => {
-                for item in items {
-                    self.scrub(item);
-                }
-            }
-            Value::String(text) => {
-                let secrets = self
-                    .secrets
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for secret in secrets.iter() {
-                    if text.contains(secret.as_str()) {
-                        *text = text.replace(secret.as_str(), REDACTED);
-                    }
-                }
-            }
-            _ => {}
         }
+        Value::Array(items) => {
+            for item in items {
+                scrub_value(item, secrets);
+            }
+        }
+        Value::String(text) if !secrets.is_empty() => {
+            for secret in secrets {
+                if text.contains(secret.as_str()) {
+                    *text = text.replace(secret.as_str(), REDACTED);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -197,6 +201,27 @@ fn is_sensitive_key(key: &str) -> bool {
     lowered
         .split(|character: char| !character.is_ascii_alphanumeric())
         .any(|word| SENSITIVE_KEY_WORDS.contains(&word))
+}
+
+/// `CacheIdentity::provider_key` is a non-secret 32-character lowercase hex
+/// routing partition digest (or `null` when absent). Exempting only that exact
+/// field shape preserves prompt-cache continuity and redacted snapshot
+/// round-tripping without letting credential-shaped values under `provider_key`
+/// slip through; registered literal secrets still pass through `scrub`.
+fn is_cache_routing_digest(key: &str, value: &Value) -> bool {
+    if key != "provider_key" {
+        return false;
+    }
+    match value {
+        Value::Null => true,
+        Value::String(text) => {
+            text.len() == 32
+                && text
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        }
+        _ => false,
+    }
 }
 
 impl smith_module::FeedbackRedactor for DefaultRedactor {

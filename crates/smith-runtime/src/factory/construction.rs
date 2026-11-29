@@ -520,17 +520,29 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         .compactor(StructuralCompactor::new(compaction_policy))
         // Declared explicitly so the shared planner records Smith's answer
         // rather than its own "unspecified" placeholder in plan fingerprints.
-        // The answer is the adapter's own declaration: an implicit-prefix
-        // provider caches the stable run, and reporting `none` here made
-        // every plan claim the provider could reuse nothing.
-        .cache_capability(ProviderCacheCapability::from_control(
-            RegistryRevision::new(CACHE_CAPABILITY_REVISION),
-            provider_kind.clone(),
-            provider
-                .capabilities(&model)
-                .map(|capabilities| capabilities.prompt_cache)
-                .unwrap_or_default(),
-        ))
+        // The capability must carry `provider_name` (matching `provider_name`
+        // above, not `provider_kind`) so Runtime's reconciliation keeps the
+        // adapter's normalized cache contract instead of failing closed to
+        // unsupported. When no endpoint partition exists (e.g. `fake` or
+        // `command-jsonl`), stay fail-closed at `none`.
+        .cache_capability(
+            cache_endpoint_identity
+                .as_ref()
+                .and_then(|_| provider.capabilities(&model))
+                .map(|capabilities| {
+                    ProviderCacheCapability::from_contract(
+                        RegistryRevision::new(CACHE_CAPABILITY_REVISION),
+                        provider_name.clone(),
+                        capabilities.cache_contract(),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    ProviderCacheCapability::none(
+                        RegistryRevision::new(CACHE_CAPABILITY_REVISION),
+                        provider_name.clone(),
+                    )
+                }),
+        )
         .security_check(
             tool_authority,
             SecurityCheckMode::Authoritative,

@@ -642,15 +642,23 @@ impl ChildRuntimeFactory for SmithChildFactory {
             .hosted_tools(hosted_tools)
             .context_policy(route.context_policy.clone())
             .cache_capability(
-                agent_runtime::context::ProviderCacheCapability::from_control(
-                    RegistryRevision::new(CACHE_CAPABILITY_REVISION),
-                    route.provider_kind.clone(),
-                    route
-                        .provider
-                        .capabilities(&route.model)
-                        .map(|capabilities| capabilities.prompt_cache)
-                        .unwrap_or_default(),
-                ),
+                route
+                    .cache_endpoint_identity
+                    .as_ref()
+                    .and_then(|_| route.provider.capabilities(&route.model))
+                    .map(|capabilities| {
+                        agent_runtime::context::ProviderCacheCapability::from_contract(
+                            RegistryRevision::new(CACHE_CAPABILITY_REVISION),
+                            route.provider_name.clone(),
+                            capabilities.cache_contract(),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        agent_runtime::context::ProviderCacheCapability::none(
+                            RegistryRevision::new(CACHE_CAPABILITY_REVISION),
+                            route.provider_name.clone(),
+                        )
+                    }),
             )
             .security_check(
                 tool_authority,

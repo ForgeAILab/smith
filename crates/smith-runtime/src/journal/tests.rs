@@ -58,6 +58,34 @@ fn token_counters_survive_redaction() {
 }
 
 #[test]
+fn cache_routing_provider_key_digest_survives_redaction_while_secret_shaped_values_redact() {
+    let mut line = serde_json::json!({
+        "cache": {
+            "provider_key": "7ac4bc8803695973bc0f1acade2fff77",
+        },
+        "absent": {
+            "provider_key": null,
+        },
+        "untrusted": {
+            "provider_key": "sk-live-secret-not-a-digest",
+        },
+        "registered_hex": {
+            "provider_key": "0123456789abcdef0123456789abcdef",
+        },
+    });
+    DefaultRedactor::new()
+        .with_secret("0123456789abcdef0123456789abcdef")
+        .redact(&mut line);
+    assert_eq!(
+        line["cache"]["provider_key"],
+        "7ac4bc8803695973bc0f1acade2fff77"
+    );
+    assert!(line["absent"]["provider_key"].is_null());
+    assert_eq!(line["untrusted"]["provider_key"], REDACTED);
+    assert_eq!(line["registered_hex"]["provider_key"], REDACTED);
+}
+
+#[test]
 fn a_registered_secret_is_replaced_inside_free_text() {
     let mut line = serde_json::json!({"text": "use sk-live-abc for auth"});
     DefaultRedactor::new()

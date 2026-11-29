@@ -21,12 +21,18 @@ pub const CORE_TOOL_NAMES: [&str; 7] = [
     "task_stop",
 ];
 
-/// Core tools and image inspection, when mounted, in the runtime's pinned set.
+/// Core tools, image inspection, harness feedback, and artifact reading, when
+/// mounted, in the runtime's pinned set.
+///
+/// Pinning `artifact.read` whenever the session's artifact store is active
+/// prevents the first offloaded (>8 KiB) tool output from forcing a mid-turn
+/// `registry.activate` call that mutates the advertised tool list and breaks
+/// provider prompt caches.
 pub(crate) fn pinned_core(abilities: &SealedAbilities) -> Vec<RegistryId> {
     let registered = abilities.names();
     CORE_TOOL_NAMES
         .into_iter()
-        .chain(["view_image", "harness_feedback"])
+        .chain(["view_image", "harness_feedback", "artifact.read"])
         .filter(|name| registered.contains(name))
         .map(RegistryId::tool)
         .collect()

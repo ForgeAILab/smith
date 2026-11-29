@@ -42,6 +42,11 @@ struct HarnessReference {
     /// sentence of its parent.
     subject: &'static str,
     description: &'static str,
+    /// Distinctive pre-activation terms; see [`crate::skills::AUTHORED_KEYWORDS`].
+    /// Keeps built-in Smith reference outlines and sections from auto-activating
+    /// on ordinary coding prompts while leaving them discoverable via
+    /// `registry.search` (which also searches descriptions).
+    keywords: &'static str,
     body: &'static str,
 }
 
@@ -56,6 +61,7 @@ const HARNESS_REFERENCES: [HarnessReference; 4] = [
             variables, and command-line flags. Activate before editing any \
             .smith/config.toml or explaining how to configure Smith, then \
             activate the section it names.",
+        keywords: "smith smith-configuration config.toml",
         body: include_str!("../../../docs/configuration.md"),
     },
     HarnessReference {
@@ -66,6 +72,7 @@ const HARNESS_REFERENCES: [HarnessReference; 4] = [
             formats, event framing, exit behavior, and resuming sessions \
             non-interactively. Activate before scripting or integrating \
             smith -p, then activate the section it names.",
+        keywords: "smith smith-headless stream-json",
         body: include_str!("../../../docs/headless-protocol.md"),
     },
     HarnessReference {
@@ -76,6 +83,7 @@ const HARNESS_REFERENCES: [HarnessReference; 4] = [
             checkpoints, resume flow, and crash recovery behavior. Activate \
             before diagnosing saved sessions, journals, checkpoints, or \
             resume questions, then activate the section it names.",
+        keywords: "smith smith-persistence",
         body: include_str!("../../../docs/persistence-recovery.md"),
     },
     HarnessReference {
@@ -86,6 +94,7 @@ const HARNESS_REFERENCES: [HarnessReference; 4] = [
             redaction, tool containment, and why text is never authority. \
             Activate before reasoning about Smith permissions, approvals, or \
             trust behavior, then activate the section it names.",
+        keywords: "smith smith-security",
         body: include_str!("../../../docs/security.md"),
     },
 ];
@@ -269,22 +278,28 @@ pub fn harness_reference_skills() -> Vec<Skill> {
     let mut skills = Vec::new();
     for reference in &HARNESS_REFERENCES {
         let (preamble, sections) = split_sections(reference.body);
-        skills.push(Skill::inline(
-            reference.name,
-            reference.description,
-            outline(reference, preamble, &sections),
-        ));
+        skills.push(
+            Skill::inline(
+                reference.name,
+                reference.description,
+                outline(reference, preamble, &sections),
+            )
+            .with_metadata(crate::skills::AUTHORED_KEYWORDS, reference.keywords),
+        );
         for section in &sections {
-            skills.push(Skill::inline(
-                format!("{}.{}", reference.name, section.slug),
-                format!(
-                    "Smith {} reference, section \"{}\". {}",
-                    reference.subject,
-                    section.heading,
-                    first_sentence(section.body)
-                ),
-                section.body.to_owned(),
-            ));
+            skills.push(
+                Skill::inline(
+                    format!("{}.{}", reference.name, section.slug),
+                    format!(
+                        "Smith {} reference, section \"{}\". {}",
+                        reference.subject,
+                        section.heading,
+                        first_sentence(section.body)
+                    ),
+                    section.body.to_owned(),
+                )
+                .with_metadata(crate::skills::AUTHORED_KEYWORDS, reference.keywords),
+            );
         }
     }
     skills
@@ -399,6 +414,57 @@ mod tests {
                     "{} pre-activates on `{common}`",
                     guide.name
                 );
+            }
+        }
+    }
+
+    /// Reference outlines and sections must not pre-activate on everyday
+    /// coding vocabulary either; they stay reachable via `registry.search`.
+    #[test]
+    fn references_pre_activate_only_on_their_authored_keywords() {
+        let resolved = built_in_sources().resolve().expect("built-ins resolve");
+        for reference in &HARNESS_REFERENCES {
+            let mut authored = reference
+                .keywords
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            authored.sort();
+            for entry in resolved.index().iter().filter(|entry| {
+                entry.name() == reference.name
+                    || entry.name().starts_with(&format!("{}.", reference.name))
+            }) {
+                assert_eq!(
+                    entry.descriptor.card().keywords,
+                    authored,
+                    "{}",
+                    entry.name()
+                );
+                for common in [
+                    "complete",
+                    "example",
+                    "model",
+                    "models",
+                    "security",
+                    "config",
+                    "configuration",
+                    "persistence",
+                    "web",
+                    "tools",
+                    "file",
+                    "session",
+                ] {
+                    assert!(
+                        !entry
+                            .descriptor
+                            .card()
+                            .keywords
+                            .iter()
+                            .any(|keyword| keyword == common),
+                        "{} pre-activates on `{common}`",
+                        entry.name()
+                    );
+                }
             }
         }
     }

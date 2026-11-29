@@ -220,17 +220,12 @@ async fn many_medium_tool_results_in_one_task_survive_restart_without_replaying_
     host.shutdown().await.unwrap();
     drop(host);
     // Reopen through the actual protected session loader and consume a bounded
-    // artifact page through the actual advertised tool, not a test-only reader.
+    // artifact page through the pinned reader without a mid-session discovery hop.
     let id = ids.first().unwrap();
     let resumed_provider = Arc::new(FakeProvider::new(
         "example-model",
         Capabilities::basic_streaming(),
         vec![
-            tool_stream(
-                "discover-after-restart",
-                "registry.search",
-                serde_json::json!({"query": smith_runtime::tool_output::ARTIFACT_DISCOVERY_QUERY, "max_results": 1}),
-            ),
             tool_stream(
                 "read-after-restart",
                 "artifact.read",
@@ -267,23 +262,15 @@ async fn many_medium_tool_results_in_one_task_survive_restart_without_replaying_
         .await
         .unwrap();
     let resumed_requests = resumed_provider.requests();
-    assert_eq!(resumed_requests.len(), 3);
+    assert_eq!(resumed_requests.len(), 2);
     assert!(
-        !resumed_requests[0]
+        resumed_requests[0]
             .tools
             .iter()
             .any(|tool| tool.name == "artifact.read"),
-        "the fixture must exercise actual lazy discovery, not an eagerly exposed tool"
+        "pinned artifact.read must be advertised from the first request without a cache-breaking discovery hop"
     );
-    assert!(
-        resumed_requests[1]
-            .tools
-            .iter()
-            .any(|tool| tool.name == "artifact.read"),
-        "discovery must advertise the reader at the next provider boundary: {:?}",
-        resumed_requests[1].messages
-    );
-    let page = resumed_requests[2]
+    let page = resumed_requests[1]
         .messages
         .iter()
         .flat_map(|message| &message.content)
