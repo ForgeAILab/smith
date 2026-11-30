@@ -454,7 +454,7 @@ async fn existing_root_tools_are_activated_by_semantic_intent() {
         session.run(UserInput::text(input)).await.expect("turn");
         let requests = main.requests();
         assert_eq!(requests.len(), 1);
-        for name in ["agent", "write_todos", "ask_user"] {
+        for name in ["agent", "ask_user"] {
             assert_eq!(
                 requests[0].tools.iter().any(|tool| tool.name == name),
                 expected,
@@ -462,6 +462,16 @@ async fn existing_root_tools_are_activated_by_semantic_intent() {
                 requests[0].tools,
             );
         }
+        // `write_todos` is pinned into every session, so it no longer
+        // follows semantic activation.
+        assert!(
+            requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "write_todos"),
+            "write_todos is advertised from the first request: {:?}",
+            requests[0].tools,
+        );
         assert!(
             requests[0]
                 .tools

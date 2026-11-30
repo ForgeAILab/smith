@@ -21,18 +21,24 @@ pub const CORE_TOOL_NAMES: [&str; 7] = [
     "task_stop",
 ];
 
-/// Core tools, image inspection, harness feedback, and artifact reading, when
-/// mounted, in the runtime's pinned set.
+/// Core tools, image inspection, harness feedback, artifact reading, and todo
+/// tracking, when mounted, in the runtime's pinned set.
 ///
 /// Pinning `artifact.read` whenever the session's artifact store is active
 /// prevents the first offloaded (>8 KiB) tool output from forcing a mid-turn
 /// `registry.activate` call that mutates the advertised tool list and breaks
-/// provider prompt caches.
+/// provider prompt caches. Pinning `write_todos` does the same for the todo
+/// list most sessions reach for on their second request.
 pub(crate) fn pinned_core(abilities: &SealedAbilities) -> Vec<RegistryId> {
     let registered = abilities.names();
     CORE_TOOL_NAMES
         .into_iter()
-        .chain(["view_image", "harness_feedback", "artifact.read"])
+        .chain([
+            "view_image",
+            "harness_feedback",
+            "artifact.read",
+            "write_todos",
+        ])
         .filter(|name| registered.contains(name))
         .map(RegistryId::tool)
         .collect()
@@ -257,6 +263,7 @@ mod tests {
             OnceLock::new(),
         ))));
         tools.push(Arc::new(agent_runtime::harness::WriteTodosTool::new()));
+        tools.push(Arc::new(agent_runtime::harness::GetGoalTool::new()));
         let abilities = crate::abilities::seal_tool_abilities(
             tools
                 .iter()
@@ -267,6 +274,9 @@ mod tests {
         let open = activatable_tools(&tools, &abilities, &CapabilityLimits::default()).unwrap();
         assert!(open.body.contains("registry.activate"), "{}", open.body);
         assert!(open.body.contains("agent"), "{}", open.body);
+        // `write_todos` is pinned into every session, so the index never
+        // offers it for activation.
+        assert!(!open.body.contains("write_todos"), "{}", open.body);
         for core in CORE_TOOL_NAMES {
             assert!(
                 !open.body.contains(&format!(" {core},"))
@@ -281,6 +291,7 @@ mod tests {
         };
         let narrowed = activatable_tools(&tools, &abilities, &denied).unwrap();
         assert!(!narrowed.body.contains("agent"), "{}", narrowed.body);
+        assert!(narrowed.body.contains("get_goal"), "{}", narrowed.body);
         assert_ne!(open.revision, narrowed.revision);
     }
 }

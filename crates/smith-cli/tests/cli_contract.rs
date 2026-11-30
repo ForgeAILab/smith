@@ -176,8 +176,8 @@ fn json_mode_runs_through_config_and_returns_a_resumable_identity() {
         .as_array()
         .expect("a frozen activation projection");
     assert!(!activated.is_empty());
-    // The core tools are pinned from the first request; anything else still
-    // arrives only by discovery.
+    // The core tools and `write_todos` are pinned from the first request;
+    // anything else still arrives only by discovery.
     let activated = activated
         .iter()
         .filter_map(|id| id.as_str())
@@ -189,7 +189,7 @@ fn json_mode_runs_through_config_and_returns_a_resumable_identity() {
         );
     }
     assert!(
-        activated.iter().all(|id| !id.contains("write_todos")),
+        activated.iter().any(|id| id.contains("write_todos")),
         "{activated:?}"
     );
     assert!(
