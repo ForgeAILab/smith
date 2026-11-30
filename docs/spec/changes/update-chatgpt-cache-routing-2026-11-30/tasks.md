@@ -13,4 +13,4 @@ completed_at:
 ## 2. Verification
 - [x] 2.1 Smith workspace tests, clippy (Rust 1.88) and `cargo deny` for 1.1; smith-runtime tests and clippy for 1.2.
 - [x] 2.2 Three-turn luna canary on a build with both: the unkeyed request read 38,656 of 39,559 tokens (was 3,712 of 61,170), and no tool-list change.
-- [ ] 2.3 Full `--locked` workspace gate on the branch head.
+- [x] 2.3 Full `--locked` workspace gate on the branch head: 2,977 passed, 0 failed outside `smith-cli --bin smith`, which hit the known silent SIGABRT; its 440 tests passed in 2 of 3 reruns. Clippy (Rust 1.88) and `cargo deny` clean.
