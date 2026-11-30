@@ -202,11 +202,13 @@ impl<T: HttpTransport> ChatGptProvider<T> {
                 }
             }
         }
-        let cache_key = request
-            .cache_identity
-            .as_ref()
-            .map(|identity| identity.wire_cache_key().as_str())
-            .unwrap_or_else(|| session.as_str());
+        // The endpoint caches per server and routes by this key, so it stays
+        // the session's for the whole conversation, as Codex sends its
+        // conversation id. The plan's cache identity is not a routing key: it
+        // changes whenever a tool is activated and is absent when a request
+        // cannot mark its stable prefix, and keyed by it those requests went
+        // to a server that had never seen the conversation.
+        let cache_key = session.as_str();
         let mut payload = json!({
             "model": self.config.model.as_str(),
             "instructions": instructions,
@@ -418,8 +420,8 @@ impl<T: HttpTransport> Provider for ChatGptProvider<T> {
         ctx: ProviderCallContext,
     ) -> Result<ProviderStream, ProviderError> {
         // Runtime carries the exact opaque identity in both request and call
-        // context.  Older callers may provide it only in the context; copy it
-        // through rather than falling back to a request/session-derived key.
+        // context. Older callers may provide it only in the context; copy it
+        // through so the request is validated against it.
         if request.cache_identity.is_none() {
             request.cache_identity = ctx.cache_identity.clone();
         } else if ctx

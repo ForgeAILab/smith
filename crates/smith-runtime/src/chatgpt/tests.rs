@@ -470,62 +470,69 @@ fn tool_call_history_keeps_its_wire_name_when_activation_grows() {
     assert!(valid_response_tool_name(&wire));
 }
 
+/// The endpoint caches per server and routes by `prompt_cache_key`, so one
+/// session keeps one key. A turn whose plan could not mark its stable prefix
+/// carried no cache identity; keyed by the identity, that request went to
+/// another server and re-read 57K of a 61K prompt that the next request,
+/// keyed again, read from cache. Activating a tool changes the identity the
+/// same way.
 #[tokio::test]
-async fn context_only_cache_identity_reaches_the_chatgpt_routing_key() {
-    let identity = CacheIdentity::builder(
-        "chatgpt",
-        ModelId::new("gpt-5.6-terra"),
-        CacheEndpointIdentity::from_opaque("chatgpt-codex", RegistryRevision::new("endpoint-r1")),
-        RegistryRevision::new("adapter-r1"),
-        Fingerprint::of("profile-r1"),
-    )
-    .cache_control(PromptCacheControl::Implicit)
-    .provider_key(Fingerprint::of("routing-key-r1"))
-    .build();
-    let target = ProviderCredentialTarget::new("chatgpt").expect("target");
-    let provider = ChatGptProvider::new(
-        ReplayTransport::single(
-            "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
-        ),
-        ChatGptProviderConfig::new(
-            "gpt-5.6-terra",
-            Capabilities::basic_streaming(),
-            "acct_test",
-        )
-        .expect("config"),
-        target,
-        Arc::new(StaticProviderCredentialSource::new(Secret::new(
-            "access-token-canary",
-        ))) as Arc<dyn ProviderCredentialSource>,
-    );
-    let ctx = ProviderCallContext {
-        session: agent_runtime_core::ids::SessionId::new("session-must-not-be-used"),
-        request_id: RequestId::new("request-cache-identity"),
-        attempt_id: AttemptId::new("attempt-cache-identity"),
-        cache_identity: Some(identity.clone()),
-        purpose: ProviderAttemptPurpose::Ordinary,
-        cancel: Cancellation::new(),
-        deadline: Deadline::never(),
-    };
-    provider
-        .stream(
-            ProviderRequest::new(
-                ModelId::new("gpt-5.6-terra"),
-                vec![Message::user("identity propagation")],
+async fn one_session_keeps_one_routing_key_whatever_its_cache_identity() {
+    let identity = |key: &str| {
+        CacheIdentity::builder(
+            "chatgpt",
+            ModelId::new("gpt-5.6-terra"),
+            CacheEndpointIdentity::from_opaque(
+                "chatgpt-codex",
+                RegistryRevision::new("endpoint-r1"),
             ),
-            ctx,
+            RegistryRevision::new("adapter-r1"),
+            Fingerprint::of("profile-r1"),
         )
-        .await
-        .expect("stream")
-        .collect::<Vec<_>>()
-        .await;
+        .cache_control(PromptCacheControl::Implicit)
+        .provider_key(Fingerprint::of(key))
+        .build()
+    };
+    let provider = routing_provider();
+    let identities = [
+        Some(identity("activation-1")),
+        None,
+        Some(identity("activation-2")),
+    ];
+    for (index, cache_identity) in identities.into_iter().enumerate() {
+        let ctx = ProviderCallContext {
+            session: agent_runtime_core::ids::SessionId::new("session-routing-key"),
+            request_id: RequestId::new(format!("req-{}", index + 1)),
+            attempt_id: AttemptId::new(format!("attempt-{}", index + 1)),
+            cache_identity,
+            purpose: ProviderAttemptPurpose::Ordinary,
+            cancel: Cancellation::new(),
+            deadline: Deadline::never(),
+        };
+        provider
+            .stream(
+                ProviderRequest::new(
+                    ModelId::new("gpt-5.6-terra"),
+                    vec![Message::user("identity propagation")],
+                ),
+                ctx,
+            )
+            .await
+            .expect("stream")
+            .collect::<Vec<_>>()
+            .await;
+    }
 
-    let requests = provider.transport().requests();
-    let payload: Value = serde_json::from_slice(&requests[0].body).expect("payload");
-    assert_eq!(
-        payload["prompt_cache_key"],
-        identity.wire_cache_key().as_str()
-    );
+    let sent = provider.transport().requests();
+    assert_eq!(sent.len(), 3);
+    for request in &sent {
+        let payload: Value = serde_json::from_slice(&request.body).expect("payload");
+        assert_eq!(payload["prompt_cache_key"], "session-routing-key");
+        assert_eq!(
+            sent_header(request, "session-id"),
+            Some("session-routing-key")
+        );
+    }
 }
 
 /// The wire pairs a bearer with the account that issued it. When the
