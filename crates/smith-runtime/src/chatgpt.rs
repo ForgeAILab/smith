@@ -21,7 +21,7 @@ use agent_runtime_core::provider::{
     ModelDescriptor, ModelId, PromptCacheControl, Provider, ProviderAttemptPurpose,
     ProviderCacheBehavior, ProviderCacheContract, ProviderCallContext, ProviderError,
     ProviderErrorKind, ProviderRequest, ProviderStream, ProviderStreamEvent, RateLimitSnapshot,
-    RateLimitWindow, ReasoningSupport, ToolChoice,
+    RateLimitWindow, ReasoningSupport, ToolChoice, TrailingSystemPlacement,
 };
 use agent_runtime_core::provider_credential::{
     CredentialInvalidation, ProviderAuthRejection, ProviderCredentialError,

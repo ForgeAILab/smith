@@ -60,14 +60,19 @@ impl ChatGptProviderConfig {
         } else {
             PromptCacheControl::Implicit
         };
-        if unsupported_cache {
-            capabilities.cache_contract = Some(ProviderCacheContract::default());
+        let mut contract = if unsupported_cache {
+            ProviderCacheContract::default()
         } else {
             let mut contract = ProviderCacheContract::from_control(PromptCacheControl::Implicit);
             contract.evidence.stream = true;
             contract.key_revision = Some(RegistryRevision::new(CHATGPT_CACHE_KEY_REVISION));
-            capabilities.cache_contract = Some(contract);
-        }
+            contract
+        };
+        // Only a leading system message becomes `instructions`; every later
+        // one is a developer item where it stands, so a closing note does not
+        // move ahead of the history.
+        contract.trailing_system = TrailingSystemPlacement::InPlace;
+        capabilities.cache_contract = Some(contract);
         Ok(Self {
             model: ModelId::new(model),
             capabilities,

@@ -1037,6 +1037,24 @@ fn changing_tail_context_does_not_move_ahead_of_cached_chatgpt_history() {
 }
 
 #[test]
+fn chatgpt_declares_closing_system_notes_in_place() {
+    for capabilities in [
+        Capabilities::basic_streaming(),
+        Capabilities {
+            cache_contract: Some(ProviderCacheContract::default()),
+            ..Capabilities::basic_streaming()
+        },
+    ] {
+        let config = ChatGptProviderConfig::new("gpt-6-astra", capabilities, "acct_test").unwrap();
+        assert_eq!(
+            config.capabilities.cache_contract().trailing_system,
+            TrailingSystemPlacement::InPlace,
+            "the planner must keep history markers ahead of a closing note"
+        );
+    }
+}
+
+#[test]
 fn assistant_history_preserves_reasoning_text_and_tool_call_order() {
     let reasoning = |signature: &str| ContentPart::Reasoning {
         text: "[encrypted]".into(),
