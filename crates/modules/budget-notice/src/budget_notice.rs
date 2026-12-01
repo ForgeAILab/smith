@@ -234,7 +234,9 @@ impl ContextContributor for BudgetNoticeComponent {
         .optional()
         .with_priority(100)
         .with_cache_class(CacheClass::Ephemeral)
-        .with_sensitivity(Sensitivity::Internal);
+        // A fixed template and a token count: no conversation content. Public
+        // notes are the ones the runtime keeps where they were sent.
+        .with_sensitivity(Sensitivity::Public);
         self.active.store(true, Ordering::Relaxed);
         Ok(ContextPatch::new(vec![fragment]))
     }
