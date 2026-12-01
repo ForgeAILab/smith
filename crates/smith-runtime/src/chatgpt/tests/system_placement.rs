@@ -1,0 +1,127 @@
+//! Where the ChatGPT adapter puts system messages that follow the
+//! conversation: the closing run and the notes the runtime keeps in place.
+
+use super::*;
+
+#[test]
+fn changing_tail_context_does_not_move_ahead_of_cached_chatgpt_history() {
+    let provider = ChatGptProvider::new(
+        ReplayTransport::single(Vec::new()),
+        ChatGptProviderConfig::new("gpt-6-astra", Capabilities::basic_streaming(), "acct_test")
+            .unwrap(),
+        ProviderCredentialTarget::new("chatgpt").unwrap(),
+        Arc::new(StaticProviderCredentialSource::new(Secret::new(
+            "test-token",
+        ))),
+    );
+    let session = agent_runtime_core::ids::SessionId::new("cache-tail-session");
+    let mut request = ProviderRequest::new(
+        ModelId::new("gpt-6-astra"),
+        vec![
+            Message::system("Stable host instructions"),
+            Message::user("A long reference document that must keep its prefix"),
+            Message::assistant(vec![ContentPart::text("The reference is understood")]),
+            Message::system("Current todo state: implementing"),
+        ],
+    );
+    let (before, _) = provider.build_payload(&request, &session).unwrap();
+    request.messages[3] = Message::system("Current todo state: verifying");
+    let (after, _) = provider.build_payload(&request, &session).unwrap();
+
+    assert_eq!(before["instructions"], json!("Stable host instructions"));
+    assert_eq!(after["instructions"], before["instructions"]);
+    assert_eq!(after["prompt_cache_key"], before["prompt_cache_key"]);
+    let first = before["input"].as_array().unwrap();
+    let second = after["input"].as_array().unwrap();
+    assert_eq!(&first[..2], &second[..2]);
+    assert_eq!(first.len(), 3);
+    assert_eq!(
+        second[2],
+        json!({
+            "type":"message", "role":"developer",
+            "content":[{"type":"input_text","text":"Current todo state: verifying"}]
+        })
+    );
+}
+
+#[test]
+fn a_kept_note_renders_the_same_item_closing_and_in_history() {
+    let provider = ChatGptProvider::new(
+        ReplayTransport::single(Vec::new()),
+        ChatGptProviderConfig::new("gpt-6-astra", Capabilities::basic_streaming(), "acct_test")
+            .unwrap(),
+        ProviderCredentialTarget::new("chatgpt").unwrap(),
+        Arc::new(StaticProviderCredentialSource::new(Secret::new(
+            "test-token",
+        ))),
+    );
+    let session = agent_runtime_core::ids::SessionId::new("kept-note-session");
+    let note = || Message::system("About 2,000 input tokens remain.");
+    let closing = ProviderRequest::new(
+        ModelId::new("gpt-6-astra"),
+        vec![
+            Message::system("Stable host instructions"),
+            Message::user("fix the bug"),
+            note(),
+        ],
+    );
+    // The runtime keeps the note before the response on the next request.
+    let kept = ProviderRequest::new(
+        ModelId::new("gpt-6-astra"),
+        vec![
+            Message::system("Stable host instructions"),
+            Message::user("fix the bug"),
+            note(),
+            Message::assistant(vec![
+                ContentPart::Reasoning {
+                    text: "[encrypted]".into(),
+                    redacted: true,
+                    signature: Some("signed".into()),
+                    producer: None,
+                },
+                ContentPart::ToolCall(ToolCall {
+                    id: ToolCallId::new("call-1"),
+                    name: "read".into(),
+                    arguments: json!({"path": "a.rs"}),
+                }),
+            ]),
+            Message::tool_result(ToolResultBlock {
+                call_id: ToolCallId::new("call-1"),
+                name: "read".into(),
+                content: vec![ContentPart::text("contents")],
+                is_error: false,
+            }),
+        ],
+    );
+    let (first, _) = provider.build_payload(&closing, &session).unwrap();
+    let (second, _) = provider.build_payload(&kept, &session).unwrap();
+    assert_eq!(second["instructions"], first["instructions"]);
+    let first = first["input"].as_array().unwrap();
+    let second = second["input"].as_array().unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(
+        &second[..2],
+        &first[..],
+        "the kept note stays a developer item"
+    );
+    assert_eq!(second[1]["role"], "developer");
+    assert_eq!(second[2]["type"], "reasoning");
+}
+
+#[test]
+fn chatgpt_declares_closing_system_notes_in_place() {
+    for capabilities in [
+        Capabilities::basic_streaming(),
+        Capabilities {
+            cache_contract: Some(ProviderCacheContract::default()),
+            ..Capabilities::basic_streaming()
+        },
+    ] {
+        let config = ChatGptProviderConfig::new("gpt-6-astra", capabilities, "acct_test").unwrap();
+        assert_eq!(
+            config.capabilities.cache_contract().trailing_system,
+            TrailingSystemPlacement::InPlace,
+            "the planner must keep history markers ahead of a closing note"
+        );
+    }
+}
