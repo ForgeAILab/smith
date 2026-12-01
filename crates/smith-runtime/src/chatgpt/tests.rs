@@ -1,7 +1,7 @@
 use super::*;
 use agent_runtime::registry::{Fingerprint, RegistryRevision};
 use agent_runtime_core::cache::{CacheEndpointIdentity, CacheIdentity};
-use agent_runtime_core::content::ToolCall;
+use agent_runtime_core::content::{ToolCall, ToolResultBlock};
 use agent_runtime_core::ids::{AttemptId, RequestId, ToolCallId};
 use agent_runtime_core::provider::{ProviderAttemptPurpose, ToolSchema};
 use agent_runtime_core::provider_credential::StaticProviderCredentialSource;
@@ -1034,6 +1034,70 @@ fn changing_tail_context_does_not_move_ahead_of_cached_chatgpt_history() {
             "content":[{"type":"input_text","text":"Current todo state: verifying"}]
         })
     );
+}
+
+#[test]
+fn a_kept_note_renders_the_same_item_closing_and_in_history() {
+    let provider = ChatGptProvider::new(
+        ReplayTransport::single(Vec::new()),
+        ChatGptProviderConfig::new("gpt-6-astra", Capabilities::basic_streaming(), "acct_test")
+            .unwrap(),
+        ProviderCredentialTarget::new("chatgpt").unwrap(),
+        Arc::new(StaticProviderCredentialSource::new(Secret::new(
+            "test-token",
+        ))),
+    );
+    let session = agent_runtime_core::ids::SessionId::new("kept-note-session");
+    let note = || Message::system("About 2,000 input tokens remain.");
+    let closing = ProviderRequest::new(
+        ModelId::new("gpt-6-astra"),
+        vec![
+            Message::system("Stable host instructions"),
+            Message::user("fix the bug"),
+            note(),
+        ],
+    );
+    // The runtime keeps the note before the response on the next request.
+    let kept = ProviderRequest::new(
+        ModelId::new("gpt-6-astra"),
+        vec![
+            Message::system("Stable host instructions"),
+            Message::user("fix the bug"),
+            note(),
+            Message::assistant(vec![
+                ContentPart::Reasoning {
+                    text: "[encrypted]".into(),
+                    redacted: true,
+                    signature: Some("signed".into()),
+                    producer: None,
+                },
+                ContentPart::ToolCall(ToolCall {
+                    id: ToolCallId::new("call-1"),
+                    name: "read".into(),
+                    arguments: json!({"path": "a.rs"}),
+                }),
+            ]),
+            Message::tool_result(ToolResultBlock {
+                call_id: ToolCallId::new("call-1"),
+                name: "read".into(),
+                content: vec![ContentPart::text("contents")],
+                is_error: false,
+            }),
+        ],
+    );
+    let (first, _) = provider.build_payload(&closing, &session).unwrap();
+    let (second, _) = provider.build_payload(&kept, &session).unwrap();
+    assert_eq!(second["instructions"], first["instructions"]);
+    let first = first["input"].as_array().unwrap();
+    let second = second["input"].as_array().unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(
+        &second[..2],
+        &first[..],
+        "the kept note stays a developer item"
+    );
+    assert_eq!(second[1]["role"], "developer");
+    assert_eq!(second[2]["type"], "reasoning");
 }
 
 #[test]
