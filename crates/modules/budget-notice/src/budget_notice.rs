@@ -10,14 +10,14 @@
 //! So this notice sits in [`ContextLane::TailContext`], after the conversation.
 //! Two consequences, both deliberate:
 //!
-//! - **It cannot invalidate anything.** A provider cache prefix is a prefix;
-//!   adding or removing the very last block leaves every earlier byte where it
-//!   was. Recording the warning as a conversation message instead would append
-//!   to history permanently and cost a real prefix extension.
-//! - **It needs no one-shot claim flag.** Because it is re-rendered context
-//!   rather than history, it is simply present while the condition holds and
-//!   gone when it does not. That is both simpler than a claim flag and more
-//!   useful: a model that ignored the warning on one turn sees it on the next.
+//! - **It does not rewrite the prefix.** On a provider that renders system
+//!   notes in place, the runtime keeps each sent copy where the model read it
+//!   and appends a changed one after the newest message, so the cached prefix
+//!   and the thinking bound to it stay valid. On a provider that hoists system
+//!   notes, the runtime re-renders it each request instead.
+//! - **It needs no one-shot claim flag.** The module contributes it while the
+//!   condition holds and stops when it does not; the runtime decides whether a
+//!   copy is new. A model that ignored the warning still has it in context.
 //!
 //! Pressure is observed both before each provider attempt (`before_provider`)
 //! and at turn commit (`after_commit`), where the usage ledger is available,
