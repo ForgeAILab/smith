@@ -296,6 +296,14 @@ pub(in crate::factory) fn anthropic_block_binding(
         .then_some(agent_runtime::provider::anthropic::ThinkingBlockBinding::DropBlock)
 }
 
+/// Whether this endpoint may receive `system`-role messages inside
+/// `messages`. The runtime infers support from the model id, which holds only
+/// for the official endpoint; a gateway gets the `<system-reminder>` form,
+/// which every Messages-compatible endpoint accepts.
+pub(in crate::factory) fn anthropic_mid_conversation_system(endpoint: &str) -> Option<bool> {
+    (endpoint != smith_config::catalog::ANTHROPIC_CATALOG_ENDPOINT).then_some(false)
+}
+
 fn remember_image_binding(
     binding: &mut Option<ImageBackendBinding>,
     adapter: Adapter,
@@ -442,9 +450,13 @@ pub(super) fn construct(
                 .map_err(FactoryError::Transport)?;
             let endpoint = endpoint.unwrap_or_default();
             let block_binding = anthropic_block_binding(&endpoint);
+            let mid_conversation_system = anthropic_mid_conversation_system(&endpoint);
             let mut config = AnthropicConfig::new(endpoint, request.config.model.value.clone());
             if let Some(behavior) = block_binding {
                 config = config.with_thinking_block_binding(behavior);
+            }
+            if let Some(accepted) = mid_conversation_system {
+                config = config.with_mid_conversation_system(accepted);
             }
             // The resolved profile governs request validation, so the adapter
             // is told what the profile declared rather than a provider-wide
