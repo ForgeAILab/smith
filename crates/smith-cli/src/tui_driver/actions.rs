@@ -373,6 +373,21 @@ impl TuiLoop<'_> {
             self.dirty = true;
             return None;
         }
+        // An extension may take seconds to answer, or wait behind a tool call.
+        if let smith_client::commands::HostCommand::ModuleCommand {
+            qualified_name,
+            args,
+        } = command
+        {
+            self.module_commands
+                .push(Box::pin(local_command::extensions::execute(
+                    self.host,
+                    qualified_name,
+                    args,
+                )));
+            self.dirty = true;
+            return None;
+        }
         if let Some(Action::Submit { submission, target }) = handle_local_command(
             &mut self.app,
             self.host,
@@ -387,6 +402,19 @@ impl TuiLoop<'_> {
             self.on_submit(submission, target).await;
         }
         None
+    }
+
+    /// Shows a finished extension command, or submits the prompt it returned.
+    pub(super) async fn on_module_command(
+        &mut self,
+        finished: local_command::extensions::FinishedCommand,
+    ) {
+        if let Some(Action::Submit { submission, target }) =
+            local_command::extensions::present(&mut self.app, finished)
+        {
+            self.on_submit(submission, target).await;
+        }
+        self.dirty = true;
     }
 
     /// Records trust for exactly the reviewed content, then rebuilds at the

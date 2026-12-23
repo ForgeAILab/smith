@@ -9,6 +9,7 @@ use agent_runtime_core::usage::{CounterKind, UsageRecord};
 use anyhow::{Context, Result};
 use crossterm::event::{Event as TermEvent, KeyCode, KeyEventKind, KeyModifiers};
 use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 use smith_client::NoticeKind;
 use smith_client::agent_report::AgentSnapshot;
 use smith_client::commands::{SelectionCommand, SessionControl};
@@ -462,6 +463,11 @@ struct TuiLoop<'a> {
     local_tx: tokio::sync::mpsc::UnboundedSender<LocalOutcome>,
     local_rx: tokio::sync::mpsc::UnboundedReceiver<LocalOutcome>,
     pending_compaction: Option<futures_util::future::BoxFuture<'a, LocalResult>>,
+    /// Extension commands still running. The loop keeps drawing and reading
+    /// keys meanwhile, and a rebuild waits for their results.
+    module_commands: FuturesUnordered<
+        futures_util::future::BoxFuture<'a, local_command::extensions::FinishedCommand>,
+    >,
     local_shell_approvals: LocalShellApprovals,
     shell_shortcuts: ShellShortcuts,
     child_tx: tokio::sync::mpsc::UnboundedSender<(ChildId, EventEnvelope)>,
@@ -574,6 +580,10 @@ where
                 tui.pending_compaction = None;
                 tui.app.transcript.push_local(report);
                 tui.dirty = true;
+            }
+
+            Some(finished) = tui.module_commands.next(), if !tui.module_commands.is_empty() => {
+                tui.on_module_command(finished).await;
             }
 
             () = async {
@@ -708,6 +718,7 @@ impl<'a> TuiLoop<'a> {
             local_tx,
             local_rx,
             pending_compaction: None,
+            module_commands: FuturesUnordered::new(),
             local_shell_approvals,
             shell_shortcuts,
             child_tx,

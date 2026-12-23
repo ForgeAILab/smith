@@ -442,6 +442,7 @@ impl TuiLoop<'_> {
         if let Some(rebuild) = self.extension_rebuild
             && self.pending_module_switch.is_none()
             && self.pending_plugin_switch.is_none()
+            && self.module_commands.is_empty()
             && !self.app.is_busy()
             && !self.app.has_pending_input()
             && !self.app.has_pending_prompt()
@@ -455,6 +456,7 @@ impl TuiLoop<'_> {
         if (self.remote_tools_pending || self.trusted_skill_pending)
             && self.pending_module_switch.is_none()
             && self.pending_plugin_switch.is_none()
+            && self.module_commands.is_empty()
             && !self.app.is_busy()
             && !self.app.has_pending_input()
             && !self.app.has_pending_prompt()
@@ -465,6 +467,7 @@ impl TuiLoop<'_> {
         if self.catalog_update_pending
             && self.pending_module_switch.is_none()
             && self.pending_plugin_switch.is_none()
+            && self.module_commands.is_empty()
             && !self.app.is_busy()
             && !self.app.has_pending_input()
             && !self.app.has_pending_prompt()

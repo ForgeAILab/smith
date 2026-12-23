@@ -653,3 +653,73 @@ fn a_project_extension_switch_holds_in_a_subdirectory() {
     let resolution = resolve_from(fixture.home.path(), &below).expect("starts below the root");
     assert!(!resolution.config.modules["helper"].enabled.value);
 }
+
+/// A slow command must leave the terminal drawing and reading keys.
+#[cfg(all(unix, feature = "process-extensions"))]
+#[tokio::test]
+async fn a_slow_extension_command_never_blocks_the_terminal() {
+    use futures_util::StreamExt;
+
+    let fixture = ExtensionFixture::new();
+    let root = write_mock_extension(&fixture.user_extensions(), "relay", "1", None, "{}");
+    let script = std::fs::read_to_string(root.join("mock.sh")).unwrap();
+    let run = r#"*'"method":"command/run"'*)"#;
+    assert!(script.contains(run));
+    std::fs::write(
+        root.join("mock.sh"),
+        script.replace(run, &format!("{run}\n      sleep 2")),
+    )
+    .unwrap();
+    let sessions = ModuleSessions::default();
+    let (host, resources) = fixture.start(&sessions).await;
+    let app = fixture.app(&host, &resources).await;
+    let polled = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mark = |label: &'static str, key: KeyCode| {
+        let polled = polled.clone();
+        futures_util::stream::once(Box::pin(async move {
+            polled
+                .lock()
+                .unwrap()
+                .push((label, std::time::Instant::now()));
+            Ok(crossterm::event::Event::Key(KeyEvent::new(
+                key,
+                KeyModifiers::NONE,
+            )))
+        }))
+    };
+    let mut keys = futures_util::stream::iter(
+        "/relay:ping"
+            .chars()
+            .map(|ch| {
+                Ok(crossterm::event::Event::Key(KeyEvent::new(
+                    KeyCode::Char(ch),
+                    KeyModifiers::NONE,
+                )))
+            })
+            .collect::<Vec<_>>(),
+    )
+    .chain(mark("enter", KeyCode::Enter))
+    .chain(mark("next key", KeyCode::Down))
+    .chain(futures_util::stream::pending());
+    let (_, app) = Box::pin(crate::tui_driver::run_scripted_tui(
+        &host,
+        &fixture.project(),
+        &resources,
+        app,
+        &mut keys,
+        true,
+    ))
+    .await
+    .expect("the loop reaches its idle recomposition");
+    let polled = polled.lock().unwrap().clone();
+    let waited = polled[1].1 - polled[0].1;
+    assert!(
+        waited < Duration::from_secs(1),
+        "the terminal ignored keys for {waited:?}"
+    );
+    assert!(
+        matches!(last_message(&app), Some(report) if format!("{report:?}").contains("pong 1")),
+        "a rebuild waits for the command's result"
+    );
+    resources.commands.extensions().shutdown().await;
+}

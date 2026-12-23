@@ -58,7 +58,8 @@ pub(super) async fn handle_local_command(
             qualified_name,
             args,
         } => {
-            return extensions::run_module_command(app, host, &qualified_name, &args).await;
+            let finished = extensions::execute(host, qualified_name, args).await;
+            return extensions::present(app, finished);
         }
         HostCommand::Extensions(action) => {
             extensions::command(host, &commands.extensions(), action)

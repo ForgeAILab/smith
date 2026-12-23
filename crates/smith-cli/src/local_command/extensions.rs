@@ -265,26 +265,41 @@ fn runtime_label(configured: Option<&str>) -> String {
     }
 }
 
-/// Runs `/<module>:<command>` in an interactive session. A `Message` renders
-/// as a local result that never enters model history; a `SubmitPrompt`
-/// returns the ordinary submission action, so approvals and limits apply.
-pub(super) async fn run_module_command(
-    app: &mut App,
+/// One finished `/<module>:<command>`: its qualified name and outcome.
+pub(crate) type FinishedCommand = (
+    String,
+    Result<CommandOutcome, agent_runtime_core::error::RuntimeError>,
+);
+
+/// Runs `/<module>:<command>` for an interactive session, without the app, so
+/// the terminal loop can keep running beside it.
+pub(crate) async fn execute(
     host: &HostSession,
-    qualified_name: &str,
-    args: &str,
-) -> Option<Action> {
-    match host.run_module_command(qualified_name, args, true).await {
-        Ok(CommandOutcome::SubmitPrompt {
-            text,
-            display_label,
-        }) => Some(app.submit_prepared(PreparedSubmission::from_file_command(
+    qualified_name: String,
+    args: String,
+) -> FinishedCommand {
+    let outcome = host.run_module_command(&qualified_name, &args, true).await;
+    (qualified_name, outcome)
+}
+
+/// Presents a finished command. A `Message` renders as a local result that
+/// never enters model history; a `SubmitPrompt` returns the ordinary submission
+/// action, so approvals and limits apply.
+pub(crate) fn present(app: &mut App, finished: FinishedCommand) -> Option<Action> {
+    match finished {
+        (
+            qualified_name,
+            Ok(CommandOutcome::SubmitPrompt {
+                text,
+                display_label,
+            }),
+        ) => Some(app.submit_prepared(PreparedSubmission::from_file_command(
             display_label.unwrap_or_else(|| format!("/{qualified_name}")),
             text,
         ))),
-        Ok(CommandOutcome::NoOp) => None,
-        outcome => {
-            app.show_local_report(message_result(qualified_name, outcome));
+        (_, Ok(CommandOutcome::NoOp)) => None,
+        (qualified_name, outcome) => {
+            app.show_local_report(message_result(&qualified_name, outcome));
             None
         }
     }
