@@ -1034,6 +1034,9 @@ max_output_tokens = 4096
 #[path = "cli_contract/plugins.rs"]
 mod plugins;
 
+#[path = "cli_contract/extensions.rs"]
+mod extensions;
+
 #[cfg(unix)]
 #[path = "cli_contract/mcp_relay.rs"]
 mod mcp_relay;

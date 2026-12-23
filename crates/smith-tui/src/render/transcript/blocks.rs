@@ -323,6 +323,12 @@ pub(super) fn block_lines(
                     report, width, theme,
                 ));
             }
+            Block::Local(LocalResult::Extensions(report)) => {
+                lines.push(report_title("/extensions", theme));
+                lines.extend(super::extensions::render_extensions_report(
+                    report, width, theme,
+                ));
+            }
             Block::Local(LocalResult::Skills(report)) => {
                 lines.push(Line::from(Span::styled(
                     "/skills",

@@ -498,7 +498,11 @@ impl App {
         let text = self.composer.text().trim().to_owned();
         if !text.starts_with("//")
             && let Ok(parsed @ crate::commands::ParsedInput::File { .. }) =
-                crate::commands::parse_with(self.composer.text(), &self.command_catalog)
+                crate::commands::parse_in(
+                    self.composer.text(),
+                    &self.command_catalog,
+                    &self.resources.module_commands,
+                )
         {
             let mut action = self.dispatch_parsed_input(parsed)?;
             if let Action::FileCommand { queue, .. } = &mut action {

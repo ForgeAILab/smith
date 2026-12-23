@@ -57,6 +57,12 @@ pub(super) enum InteractiveExit {
     /// stale. The session is rebuilt around the same identity at the next idle
     /// boundary; the connections themselves survive it.
     CapabilitiesChanged,
+    /// Local extensions were trusted or reloaded. The session is rebuilt
+    /// around the same identity at the idle boundary; a reload also discovers
+    /// every extension afresh.
+    ExtensionsChanged {
+        reload: bool,
+    },
     /// The session's usage, plus the price reference it was resolved against
     /// (if any) — carried out here because the exit report needs the identical
     /// reference `/status` read from during the session rather than a fresh
@@ -74,6 +80,15 @@ pub(super) enum InteractiveExit {
     PluginSwitch(smith_client::commands::PluginSwitchRequest),
     Connect(String),
     Disconnect(String),
+}
+
+/// Why extensions need a safe-boundary rebuild.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExtensionRebuild {
+    /// Newly trusted content joins the composition.
+    Trusted,
+    /// Re-scan and restart every extension process.
+    Reload,
 }
 
 pub(super) struct PresentationOptions {
@@ -459,6 +474,8 @@ struct TuiLoop<'a> {
     composed_remote_tools: usize,
     remote_tools_pending: bool,
     trusted_skill_pending: bool,
+    /// A confirmed extension trust or `/extensions reload`, waiting for idle.
+    extension_rebuild: Option<ExtensionRebuild>,
     hosted_search_rebuild_pending: bool,
     pending_module_switch: Option<smith_client::commands::ModuleSwitchRequest>,
     pending_plugin_switch: Option<smith_client::commands::PluginSwitchRequest>,
@@ -581,7 +598,7 @@ where
                 tui.on_spinner();
             }
 
-            _ = tui.frame.tick(), if tui.dirty || tui.remote_tools_pending || tui.trusted_skill_pending || tui.catalog_update_pending || tui.pending_module_switch.is_some() || tui.pending_plugin_switch.is_some() => {
+            _ = tui.frame.tick(), if tui.dirty || tui.remote_tools_pending || tui.trusted_skill_pending || tui.extension_rebuild.is_some() || tui.catalog_update_pending || tui.pending_module_switch.is_some() || tui.pending_plugin_switch.is_some() => {
                 if let Some(exit) = tui.on_frame(terminal).await? {
                     break exit;
                 }
@@ -703,6 +720,7 @@ impl<'a> TuiLoop<'a> {
             composed_remote_tools,
             remote_tools_pending,
             trusted_skill_pending,
+            extension_rebuild: None,
             hosted_search_rebuild_pending: false,
             pending_module_switch: None,
             pending_plugin_switch: None,

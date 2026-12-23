@@ -668,6 +668,101 @@ pub(super) async fn write_submission_failure(
     Ok(Outcome { exit_code: 1 })
 }
 
+/// Writes an executable module command's local result. No turn exists, so
+/// the result carries an empty turn id, and nothing reached the provider.
+/// Every `Message` exits cleanly, whatever its presentation state; only a
+/// command that failed to run is a failed run.
+pub(super) async fn write_local_command(
+    host: &HostSession,
+    format: OutputFormat,
+    qualified_name: &str,
+    outcome: Result<smith_module::CommandOutcome, agent_runtime_core::error::RuntimeError>,
+    diagnostics: Vec<String>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<Outcome> {
+    use smith_module::CommandOutcome;
+    let (output, failure) = match outcome {
+        Ok(CommandOutcome::Message { body, .. }) => (body, None),
+        Ok(CommandOutcome::NoOp | CommandOutcome::SubmitPrompt { .. }) => (String::new(), None),
+        Err(error) => (String::new(), Some(format!("/{qualified_name}: {error}"))),
+    };
+    let session = host.session();
+    let (shutdown_error, cache_controller) =
+        shutdown_and_write_stream_tail(host, format, stdout).await?;
+    let error = match (failure, shutdown_error) {
+        (None, None) => None,
+        (Some(failure), None) => Some(failure),
+        (None, Some(shutdown)) => Some(format!("shutdown failed: {shutdown}")),
+        (Some(failure), Some(shutdown)) => {
+            Some(format!("{failure}; shutdown also failed: {shutdown}"))
+        }
+    };
+    let snapshot = host.snapshot();
+    let session_usage = snapshot.usage.total();
+    let final_goal = host.goal().ok().flatten();
+    let result = ResultEnvelope {
+        schema_version: OUTPUT_SCHEMA_VERSION,
+        kind: "result",
+        status: if error.is_some() {
+            ResultStatus::Failed
+        } else {
+            ResultStatus::Ok
+        },
+        session_id: session.id().as_str().to_owned(),
+        // A local command result has no turn; the required field is empty.
+        turn_id: String::new(),
+        provider: host.runtime().policy().provider_name.clone(),
+        model: host.runtime().policy().model.as_str().to_owned(),
+        output,
+        usage: UsageOutput {
+            current_turn: UsageDelta::new(),
+            current_run_bindings: Vec::new(),
+            session_provenance: UsageProvenance::of(&session_usage),
+            current_turn_provenance: UsageProvenance::Unknown,
+            session: session_usage,
+            synthetic_cache: SyntheticUsageOutput::from_records(snapshot.usage.records()),
+            modules: super::output::module_usage_output(snapshot.usage.records()),
+        },
+        lifecycle: LifecycleOutput {
+            activation: activation_output(session),
+            children: child_session_outputs(host),
+            ..LifecycleOutput::default()
+        },
+        goal_continuation_turns: final_goal.as_ref().map(|_| 0),
+        goal: final_goal,
+        artifacts: Vec::new(),
+        approval_required: None,
+        interaction_required: None,
+        recovery: recovery_output(host),
+        account: None,
+        background_exit: None,
+        reasoning: Some(ReasoningOutput::of(&host.runtime().policy().reasoning)),
+        cache: cache_controller.map(|controller| CacheOutput::from_controller(controller, None)),
+        resume_capsule: host.resume_capsule(),
+        diagnostics,
+        error: error.clone(),
+    };
+    match format {
+        OutputFormat::Text => {
+            if !result.output.is_empty() {
+                write_text(stdout, &result.output)?;
+            }
+            for diagnostic in &result.diagnostics {
+                writeln!(stderr, "{diagnostic}").context("writing diagnostic to stderr")?;
+            }
+            if let Some(error) = &error {
+                writeln!(stderr, "smith: {error}").context("writing diagnostic to stderr")?;
+            }
+            stderr.flush().context("flushing diagnostic stderr")?;
+        }
+        OutputFormat::Json | OutputFormat::StreamJson => write_json(stdout, &result)?,
+    }
+    Ok(Outcome {
+        exit_code: u8::from(error.is_some()),
+    })
+}
+
 /// Freezes a non-success host and emits the same terminal stream tail as a
 /// completed turn: canonical shutdown first, then Smith's exact retained
 /// controller projection. The returned controller is reused byte-for-byte in

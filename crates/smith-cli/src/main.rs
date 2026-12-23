@@ -14,6 +14,7 @@ mod config_command;
 mod connection;
 mod connection_review;
 mod exit_deadline;
+mod extensions;
 mod feedback_command;
 mod harness_supervise;
 mod headless;
@@ -230,16 +231,18 @@ async fn run_command(mut args: RunArgs) -> Result<u8> {
 
     match prompt {
         Some(prompt) => {
-            let prompt = {
-                let prepared = config_command::prepare(&args.selection)?;
-                let prompt = headless::prepare_prompt_with_config(
-                    &prompt,
-                    &prepared.resolution.layout.user_dir,
-                    &prepared.project,
-                    &prepared.resolution.config,
-                )?;
-                headless::prepare_image_input(prompt, &args.images, &prepared.resolution.config)?
-            };
+            let prepared = config_command::prepare(&args.selection)?;
+            let expanded = headless::prepare_prompt_with_config(
+                &prompt,
+                &prepared.resolution.layout.user_dir,
+                &prepared.project,
+                &prepared.resolution.config,
+            )?;
+            // A prompt no file command expanded may still name a mounted
+            // extension command, which only the started host can tell.
+            let module_candidate = expanded == prompt;
+            let input =
+                headless::prepare_image_input(expanded, &args.images, &prepared.resolution.config)?;
             let started = start_host(
                 &args.selection,
                 args.resume.as_deref(),
@@ -252,27 +255,50 @@ async fn run_command(mut args: RunArgs) -> Result<u8> {
             let cache_price =
                 tui_driver::resolve_price(started.host.runtime().policy(), &started.catalog)
                     .map(|price| smith_client::cache::CachePrice::from(&price.table));
-            headless::run(
-                &started.host,
-                prompt,
-                args.output,
-                headless::HeadlessBrokers {
-                    approval: started.headless_approval.as_deref(),
-                    interaction: started.headless_interaction.as_deref(),
-                    rotation: started.headless_rotation.as_deref(),
-                    credential_pool: started.credential_pool.as_ref(),
-                    cache_price,
-                    catalog: Some(&started.catalog),
-                    cache_miss_notices: started.cache_miss_notices,
-                    mcp_trust_notices: &started.mcp_trust_notices,
-                },
-                headless::background_exit_policy(
-                    args.selection.background_exit,
-                    configured_background_exit,
-                ),
-            )
-            .await
-            .map(|outcome| outcome.exit_code)
+            let brokers = headless::HeadlessBrokers {
+                approval: started.headless_approval.as_deref(),
+                interaction: started.headless_interaction.as_deref(),
+                rotation: started.headless_rotation.as_deref(),
+                credential_pool: started.credential_pool.as_ref(),
+                cache_price,
+                catalog: Some(&started.catalog),
+                cache_miss_notices: started.cache_miss_notices,
+                mcp_trust_notices: &started.mcp_trust_notices,
+            };
+            let background_exit = headless::background_exit_policy(
+                args.selection.background_exit,
+                configured_background_exit,
+            );
+            let invocation = module_candidate
+                .then(|| {
+                    headless::module_invocation(&prompt, &started.host, &started.commands.catalog())
+                })
+                .flatten();
+            let outcome = match invocation {
+                Some((name, module_args)) => {
+                    headless::run_module_command(
+                        &started.host,
+                        &name,
+                        &module_args,
+                        args.output,
+                        brokers,
+                        background_exit,
+                        |text| {
+                            headless::prepare_image_input(
+                                text,
+                                &args.images,
+                                &prepared.resolution.config,
+                            )
+                        },
+                    )
+                    .await
+                }
+                None => {
+                    headless::run(&started.host, input, args.output, brokers, background_exit).await
+                }
+            };
+            started.commands.extensions().shutdown().await;
+            outcome.map(|outcome| outcome.exit_code)
         }
         None => run_interactive_command(args, setup_notice).await,
     }

@@ -548,8 +548,9 @@ impl App {
     pub(super) fn show_command_help(&mut self) -> Option<Action> {
         self.overlay = None;
         self.accept_composer_input();
-        self.show_local_report(LocalResult::Help(Box::new(commands::help_with(
+        self.show_local_report(LocalResult::Help(Box::new(commands::help_in(
             &self.command_catalog,
+            &self.resources.module_commands,
         ))));
         None
     }
@@ -581,6 +582,21 @@ impl App {
                 };
                 self.accept_composer_input();
                 Some(action)
+            }
+            commands::ParsedInput::Module(mut command) => {
+                // Like a file command, an extension command runs during a
+                // turn; a prompt it submits takes the ordinary submission path.
+                if self.overlay.as_ref().is_some_and(Overlay::is_prompt)
+                    || !self.pending_prompts.is_empty()
+                {
+                    return None;
+                }
+                if let HostCommand::ModuleCommand { args, .. } = &mut command {
+                    *args = self.expand_pasted(args);
+                }
+                self.overlay = None;
+                self.accept_composer_input();
+                Some(Action::Command(command))
             }
         }
     }
@@ -621,24 +637,20 @@ impl App {
     }
 
     pub(super) fn dispatch_command(&mut self, parsed: ParsedCommand) -> Option<Action> {
-        let ParsedCommand { spec, command } = parsed;
+        let requires_idle = parsed.requires_idle();
+        let idle_label = parsed.idle_label();
+        let ParsedCommand { command, .. } = parsed;
 
         let prompt_waiting = self.overlay.as_ref().is_some_and(Overlay::is_prompt)
             || !self.pending_prompts.is_empty();
 
-        let context_selection_requires_idle = matches!(command, Command::Ui(UiCommand::Context(_)));
-        if (spec.requires_idle || context_selection_requires_idle)
-            && (self.is_busy() || self.has_pending_input() || prompt_waiting)
-        {
+        if requires_idle && (self.is_busy() || self.has_pending_input() || prompt_waiting) {
             if !self.overlay.as_ref().is_some_and(Overlay::is_prompt) {
                 self.overlay = None;
             }
             self.push_notice(
                 NoticeKind::CommandRefused,
-                format!(
-                    "/{name} requires an idle turn; draft preserved",
-                    name = spec.name
-                ),
+                format!("/{idle_label} requires an idle turn; draft preserved"),
             );
             return None;
         }
@@ -1266,6 +1278,35 @@ impl App {
         ));
         dialog.cancel_label = "leave withheld".to_owned();
         dialog.hint = "y trust and admit · n/esc leave withheld".to_owned();
+        self.open_overlay(Overlay::Confirm(dialog));
+    }
+
+    /// Shows one extension's content identity and requested capabilities, with
+    /// no default action. Trust lets its code run as a local process.
+    pub fn confirm_extension_trust(&mut self, name: String, content: String, digest: String) {
+        let mut body = vec![
+            "Trust permits Smith to start this extension as a local process. \
+             It runs with your OS permissions and is not sandboxed."
+                .to_owned(),
+        ];
+        body.extend(content.lines().map(str::to_owned));
+        let mut dialog = ConfirmDialog::new(
+            "trust this extension",
+            Tone::Warning,
+            body,
+            "trust and start",
+            ConfirmOutcome::Action(Action::TrustExtension {
+                name: name.clone(),
+                digest,
+            }),
+            ConfirmOutcome::Dismiss,
+        );
+        dialog.warning = Some((
+            format!("Trust extension {name}? No action is selected by default."),
+            Tone::Warning,
+        ));
+        dialog.cancel_label = "leave withheld".to_owned();
+        dialog.hint = "y trust and start · n/esc leave withheld".to_owned();
         self.open_overlay(Overlay::Confirm(dialog));
     }
 

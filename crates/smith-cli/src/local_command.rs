@@ -18,6 +18,7 @@ pub(super) mod compact;
 pub(super) mod context;
 pub(super) mod diagnostics;
 mod diff;
+pub(crate) mod extensions;
 pub(crate) mod feedback;
 pub(crate) mod file_commands;
 mod goal;
@@ -40,6 +41,9 @@ pub(super) fn tool_call_for_display(
     }
 }
 
+/// Runs one host command. Returns the submission an executable module
+/// command produced, which the caller dispatches through the ordinary turn
+/// path.
 pub(super) async fn handle_local_command(
     app: &mut App,
     host: &HostSession,
@@ -48,8 +52,17 @@ pub(super) async fn handle_local_command(
     skills: &crate::skills::SkillContext,
     commands: &file_commands::CommandContext,
     command: HostCommand,
-) {
+) -> Option<smith_tui::app::Action> {
     let report = match command {
+        HostCommand::ModuleCommand {
+            qualified_name,
+            args,
+        } => {
+            return extensions::run_module_command(app, host, &qualified_name, &args).await;
+        }
+        HostCommand::Extensions(action) => {
+            extensions::command(host, &commands.extensions(), action)
+        }
         HostCommand::Feedback(action) => feedback::command(host, action),
         HostCommand::Skills(action) => {
             skills::command(skills, host.runtime().skill_index(), action)
@@ -100,6 +113,7 @@ pub(super) async fn handle_local_command(
         HostCommand::Revert(scope) => recovery::revert_command(host, project, scope),
     };
     report.present(app);
+    None
 }
 
 /// A command's report and the surface action that presents it.
@@ -138,6 +152,11 @@ pub(super) enum CommandReport {
         preview: String,
     },
     CommandTrust {
+        name: String,
+        content: String,
+        digest: String,
+    },
+    ExtensionTrust {
         name: String,
         content: String,
         digest: String,
@@ -185,6 +204,11 @@ impl CommandReport {
                 content,
                 digest,
             } => app.confirm_command_trust(name, content, digest),
+            Self::ExtensionTrust {
+                name,
+                content,
+                digest,
+            } => app.confirm_extension_trust(name, content, digest),
             Self::ReviewConfirmation(preview) => app.confirm_review(preview),
             Self::UndoConfirmation(preview) => app.confirm_undo(preview),
             Self::RedoConfirmation(preview) => app.confirm_redo(preview),

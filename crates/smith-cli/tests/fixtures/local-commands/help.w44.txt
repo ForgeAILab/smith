@@ -71,6 +71,9 @@
   /commands      Show file commands, trust
                  one, or reload the catalog
                  [trust NAME|reload]
+  /extensions    List extensions, trust one,
+                 or reload them
+                 [trust NAME|reload]
   /diff          Inspect workspace changes
                  [SCOPE]
   /review        Run a read-only change

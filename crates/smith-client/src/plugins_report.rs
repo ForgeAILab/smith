@@ -103,7 +103,7 @@ pub fn render_plain(report: &PluginsReport) -> String {
         for (label, components) in [("loaded", &row.loaded), ("not loaded", &row.not_loaded)] {
             for component in components
                 .iter()
-                .filter(|component| component.kind == "sandboxed module")
+                .filter(|component| is_module_kind(&component.kind))
             {
                 lines.push(format!(
                     "  {label}: {} {}{}",
@@ -121,7 +121,7 @@ pub fn render_plain(report: &PluginsReport) -> String {
         for (label, components) in [("loaded", &row.loaded), ("not loaded", &row.not_loaded)] {
             for component in components
                 .iter()
-                .filter(|component| component.kind != "sandboxed module")
+                .filter(|component| !is_module_kind(&component.kind))
             {
                 lines.push(format!(
                     "  {label}: {} {}{}",
@@ -145,7 +145,17 @@ pub fn render_plain(report: &PluginsReport) -> String {
     lines.join("\n")
 }
 
-/// Joins live session mount/failure state to sandboxed inventory rows.
+/// Component kind of a sandboxed WASM module row.
+pub const SANDBOXED_MODULE_KIND: &str = "sandboxed module";
+/// Component kind of a subprocess (`process`) module row.
+pub const PROCESS_MODULE_KIND: &str = "process module";
+
+/// Whether a component row is an executable module with session state.
+pub fn is_module_kind(kind: &str) -> bool {
+    kind == SANDBOXED_MODULE_KIND || kind == PROCESS_MODULE_KIND
+}
+
+/// Joins live session mount/failure state to executable module rows.
 /// Content-only component rows remain untouched.
 pub fn apply_module_states(report: &mut PluginsReport, modules: &[smith_module::ModuleReport]) {
     for plugin in &mut report.rows {
@@ -153,7 +163,7 @@ pub fn apply_module_states(report: &mut PluginsReport, modules: &[smith_module::
             .loaded
             .iter_mut()
             .chain(&mut plugin.not_loaded)
-            .filter(|component| component.kind == "sandboxed module")
+            .filter(|component| is_module_kind(&component.kind))
         {
             if let Some(module) = modules
                 .iter()
@@ -174,7 +184,7 @@ pub fn apply_module_states(report: &mut PluginsReport, modules: &[smith_module::
         }
         let mut withheld = Vec::new();
         plugin.loaded.retain(|component| {
-            let failed = component.kind == "sandboxed module"
+            let failed = is_module_kind(&component.kind)
                 && modules
                     .iter()
                     .find(|module| module.descriptor.id == component.name)

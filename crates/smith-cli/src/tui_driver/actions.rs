@@ -184,6 +184,7 @@ impl TuiLoop<'_> {
                 }
             }
             Action::TrustMcpServer { server } => self.on_trust_mcp_server(server),
+            Action::TrustExtension { name, digest } => self.on_trust_extension(name, digest),
             Action::TrustSkill { skill: name } => self.on_trust_skill(name),
             Action::ApplyUndo => self.on_apply_undo(),
             Action::CancelUndo => self.on_cancel_undo(),
@@ -356,7 +357,23 @@ impl TuiLoop<'_> {
             self.dirty = true;
             return None;
         }
-        handle_local_command(
+        if matches!(
+            command,
+            smith_client::commands::HostCommand::Extensions(
+                smith_client::commands::ExtensionsAction::Reload
+            )
+        ) {
+            // Validation already refused a busy session; the rebuild still
+            // waits for the next idle frame so nothing in flight is cut off.
+            self.extension_rebuild = Some(super::ExtensionRebuild::Reload);
+            self.app.push_notice(
+                NoticeKind::Local,
+                "reloading extensions at the next idle boundary",
+            );
+            self.dirty = true;
+            return None;
+        }
+        if let Some(Action::Submit { submission, target }) = handle_local_command(
             &mut self.app,
             self.host,
             self.project,
@@ -365,8 +382,36 @@ impl TuiLoop<'_> {
             &self.commands,
             command,
         )
-        .await;
+        .await
+        {
+            self.on_submit(submission, target).await;
+        }
         None
+    }
+
+    /// Records trust for exactly the reviewed content, then rebuilds at the
+    /// idle boundary so the extension starts.
+    fn on_trust_extension(&mut self, name: String, digest: String) {
+        let context = self.commands.extensions();
+        match crate::extensions::record_trust(
+            context.user_root(),
+            context.project(),
+            &name,
+            &digest,
+        ) {
+            Ok(notice) => {
+                self.extension_rebuild
+                    .get_or_insert(super::ExtensionRebuild::Trusted);
+                self.app.push_notice(NoticeKind::Local, notice);
+            }
+            Err(message) => self.app.show_local_report(LocalResult::Message(Box::new(
+                smith_client::message_report::MessageReport::Error {
+                    title: "extensions".to_owned(),
+                    message,
+                },
+            ))),
+        }
+        self.dirty = true;
     }
 
     fn on_trust_mcp_server(&mut self, server: String) {

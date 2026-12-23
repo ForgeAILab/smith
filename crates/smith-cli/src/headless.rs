@@ -107,6 +107,62 @@ pub(crate) fn prepare_image_input(
     Ok(input)
 }
 
+/// The mounted executable module command `prompt` names, as
+/// `(qualified_name, args)`.
+///
+/// Decided on the raw prompt after the host starts: a `//` escape is never a
+/// command, and built-ins, file commands, and skills keep their names, exactly
+/// as the interactive registry resolves them.
+pub(crate) fn module_invocation(
+    prompt: &str,
+    host: &HostSession,
+    catalog: &smith_client::file_commands::CommandCatalog,
+) -> Option<(String, String)> {
+    if !prompt.starts_with('/') || prompt.starts_with("//") {
+        return None;
+    }
+    let descriptors = smith_client::module_commands::descriptors(&host.module_commands());
+    match smith_client::commands::parse_in(prompt, catalog, &descriptors) {
+        Ok(smith_client::commands::ParsedInput::Module(
+            smith_client::commands::HostCommand::ModuleCommand {
+                qualified_name,
+                args,
+            },
+        )) => Some((qualified_name, args)),
+        _ => None,
+    }
+}
+
+/// Runs an executable module command unattended. `Message` and `NoOp` write
+/// a bounded local result without any provider request; `SubmitPrompt` runs
+/// the returned text as an ordinary turn, built by `prompt`.
+pub(crate) async fn run_module_command(
+    host: &HostSession,
+    qualified_name: &str,
+    args: &str,
+    format: OutputFormat,
+    brokers: HeadlessBrokers<'_>,
+    background_exit: BackgroundExit,
+    prompt: impl FnOnce(String) -> Result<UserInput>,
+) -> Result<Outcome> {
+    let outcome = host.run_module_command(qualified_name, args, false).await;
+    if let Ok(smith_module::CommandOutcome::SubmitPrompt { text, .. }) = outcome {
+        return run(host, prompt(text)?, format, brokers, background_exit).await;
+    }
+    let stdout = io::stdout();
+    let stderr = io::stderr();
+    run_flow::write_local_command(
+        host,
+        format,
+        qualified_name,
+        outcome,
+        brokers.mcp_trust_notices.to_vec(),
+        &mut stdout.lock(),
+        &mut stderr.lock(),
+    )
+    .await
+}
+
 /// Runs one turn, preserving canonical event order for stream JSON.
 pub(crate) async fn run(
     host: &HostSession,

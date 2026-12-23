@@ -439,6 +439,19 @@ impl TuiLoop<'_> {
         // both join at the next idle boundary, never mid-turn:
         // swapping the ability set underneath a running turn is what
         // the epoch rules exist to prevent.
+        if let Some(rebuild) = self.extension_rebuild
+            && self.pending_module_switch.is_none()
+            && self.pending_plugin_switch.is_none()
+            && !self.app.is_busy()
+            && !self.app.has_pending_input()
+            && !self.app.has_pending_prompt()
+            && self.app.overlay.is_none()
+        {
+            self.extension_rebuild = None;
+            return Ok(Some(InteractiveExit::ExtensionsChanged {
+                reload: rebuild == super::ExtensionRebuild::Reload,
+            }));
+        }
         if (self.remote_tools_pending || self.trusted_skill_pending)
             && self.pending_module_switch.is_none()
             && self.pending_plugin_switch.is_none()

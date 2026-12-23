@@ -54,6 +54,8 @@ pub enum LocalResult {
     Modules(Box<crate::modules_report::ModulesReport>),
     /// Installed plugin admission and component outcomes.
     Plugins(Box<crate::plugins_report::PluginsReport>),
+    /// Process, WASM, and native extensions with tier, health, and stderr tails.
+    Extensions(Box<crate::extensions_report::ExtensionsReport>),
     /// Indexed skills, discovery problems, and local trust outcomes.
     Skills(Box<SkillsReport>),
     /// File command layers, discovery problems, and trust outcomes.
@@ -85,6 +87,7 @@ impl LocalResult {
             Self::Mcp(_) => "mcp",
             Self::Modules(_) => "modules",
             Self::Plugins(_) => "plugins",
+            Self::Extensions(_) => "extensions",
             Self::Skills(_) => "skills",
             Self::Commands(_) => "commands",
             Self::Diff(report) => &report.title,
@@ -139,6 +142,13 @@ impl LocalResult {
                 }
             },
             Self::Modules(_) | Self::Plugins(_) => LocalResultState::Info,
+            Self::Extensions(report) => {
+                if report.rows.is_empty() && report.problems.is_empty() {
+                    LocalResultState::Empty
+                } else {
+                    LocalResultState::Info
+                }
+            }
             Self::Skills(report) => match report.as_ref() {
                 SkillsReport::Error(_) => LocalResultState::Error,
                 SkillsReport::Empty

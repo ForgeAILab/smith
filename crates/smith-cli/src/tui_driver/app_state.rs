@@ -100,6 +100,11 @@ pub(super) async fn seed_app(
         app.transcript
             .push_notice(NoticeKind::Mcp, presentation.mcp_trust_notices.join("\n"));
     }
+    let extension_notices = resources.commands.extensions().local().diagnostics();
+    if !extension_notices.is_empty() {
+        app.transcript
+            .push_notice(NoticeKind::Smith, extension_notices.join("\n"));
+    }
     if let Some(previous) = snapshot.manifests.last().map(|entry| &entry.manifest.model)
         && (previous.provider != policy.provider_name || previous.model != policy.model)
     {
@@ -258,6 +263,10 @@ async fn seed_host_state(
         policy.harness.as_ref(),
     );
     runtime_resources.capability_denials = resources.capability_denials.clone();
+    // Mounted extensions' executable commands join the one command registry
+    // on every composition, including safe-boundary rebuilds and reloads.
+    runtime_resources.module_commands =
+        smith_client::module_commands::descriptors(&host.module_commands());
     app.set_resources(runtime_resources);
     resources
         .commands

@@ -3,6 +3,7 @@
 mod agents;
 mod blocks;
 mod changes;
+mod extensions;
 mod integrations;
 mod local_reports;
 mod previews;

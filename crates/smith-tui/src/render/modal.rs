@@ -138,7 +138,11 @@ pub(super) fn draw_palette(
     error: Option<&str>,
     theme: Theme,
 ) {
-    let matches = commands::matches_with(app.composer.text(), &app.command_catalog);
+    let matches = commands::matches_in(
+        app.composer.text(),
+        &app.command_catalog,
+        &app.resources.module_commands,
+    );
     let mut lines = Vec::new();
     if matches.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -234,7 +238,11 @@ fn palette_detail(command: commands::MenuRow<'_>) -> String {
 }
 
 pub(super) fn desired_palette_rows(app: &App, selected: usize, error: Option<&str>) -> u16 {
-    let matches = commands::matches_with(app.composer.text(), &app.command_catalog);
+    let matches = commands::matches_in(
+        app.composer.text(),
+        &app.command_catalog,
+        &app.resources.module_commands,
+    );
     let detail = matches
         .get(selected.min(matches.len().saturating_sub(1)))
         .is_some_and(|command| !palette_detail(*command).is_empty());

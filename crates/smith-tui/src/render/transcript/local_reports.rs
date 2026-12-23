@@ -347,6 +347,7 @@ pub(in crate::render) fn render_help_report(
         .chain(&report.primary)
         .chain(&report.advanced)
         .chain(&report.file_commands)
+        .chain(&report.extension_commands)
         .chain(&report.skills);
     let names = commands
         .map(|command| format!("/{}", command.name))
@@ -383,6 +384,17 @@ pub(in crate::render) fn render_help_report(
             theme.style(Tone::Heading),
         ));
         for command in &report.file_commands {
+            lines.extend(render_help_command(command, name_width, width, theme));
+        }
+    }
+    if !report.extension_commands.is_empty() {
+        lines.push(Line::default());
+        lines.extend(reports::text(
+            HelpReport::EXTENSION_COMMANDS_HEADING,
+            width,
+            theme.style(Tone::Heading),
+        ));
+        for command in &report.extension_commands {
             lines.extend(render_help_command(command, name_width, width, theme));
         }
     }

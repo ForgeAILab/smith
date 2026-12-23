@@ -16,6 +16,8 @@ pub struct HelpReport {
     pub advanced: Vec<HelpCommand>,
     /// Runnable file commands, each description labelled with its source layer.
     pub file_commands: Vec<HelpCommand>,
+    /// Executable commands of mounted extensions, labelled with their module.
+    pub extension_commands: Vec<HelpCommand>,
     /// Detected skill shortcuts with source and availability guidance.
     pub skills: Vec<HelpCommand>,
     /// Plain-text capture guidance, kept separately so terminal key wording
@@ -38,6 +40,8 @@ impl HelpReport {
     pub const ADVANCED_HEADING: &str = "Advanced";
     /// The heading for runnable file commands.
     pub const FILE_COMMANDS_HEADING: &str = "File commands";
+    /// The heading for mounted extensions' executable commands.
+    pub const EXTENSION_COMMANDS_HEADING: &str = "Extension commands";
     /// The heading for explicitly invokable detected skills.
     pub const SKILLS_HEADING: &str = "Skills";
     /// The existing heading for composer guidance.
@@ -95,6 +99,11 @@ pub fn render_plain(report: &HelpReport) -> String {
     if !report.file_commands.is_empty() {
         lines.push(HelpReport::FILE_COMMANDS_HEADING.to_owned());
         lines.extend(report.file_commands.iter().map(plain_command));
+        lines.push(String::new());
+    }
+    if !report.extension_commands.is_empty() {
+        lines.push(HelpReport::EXTENSION_COMMANDS_HEADING.to_owned());
+        lines.extend(report.extension_commands.iter().map(plain_command));
         lines.push(String::new());
     }
     if !report.skills.is_empty() {

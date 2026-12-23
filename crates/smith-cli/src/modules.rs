@@ -6,7 +6,8 @@
     feature = "module-vision",
     feature = "module-image-generation",
     feature = "module-budget-notice",
-    feature = "wasm-modules"
+    feature = "wasm-modules",
+    feature = "process-extensions"
 ))]
 use std::sync::Arc;
 
@@ -152,14 +153,159 @@ pub(crate) use switch::{commit_switch, prepare_switch, switch_outcome};
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[cfg(feature = "wasm-modules")]
+#[cfg(any(feature = "wasm-modules", feature = "process-extensions"))]
 type SessionHealthMap = std::collections::BTreeMap<String, Arc<smith_module::ModuleHealth>>;
 
-/// Session failure counters retained across safe-boundary rebuilds.
+pub(crate) mod process;
+
+/// Session failure counters and loaded process modules, retained across
+/// safe-boundary rebuilds of one session.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ModuleSessions {
-    #[cfg(feature = "wasm-modules")]
+    #[cfg(any(feature = "wasm-modules", feature = "process-extensions"))]
     health: Arc<std::sync::Mutex<SessionHealthMap>>,
+    #[cfg(feature = "process-extensions")]
+    processes: Arc<std::sync::Mutex<ProcessCache>>,
+}
+
+/// Load outcomes keyed by everything that shapes the process, each with its
+/// module id.
+#[cfg(feature = "process-extensions")]
+type ProcessOutcome = Result<Arc<smith_process_host::ProcessModule>, String>;
+
+#[cfg(feature = "process-extensions")]
+#[derive(Debug, Default)]
+struct ProcessCache {
+    loaded: std::collections::BTreeMap<String, (String, ProcessOutcome)>,
+    /// Why every process extension is withheld after a failed reload.
+    withheld: Option<String>,
+}
+
+impl ModuleSessions {
+    #[cfg(any(feature = "wasm-modules", feature = "process-extensions"))]
+    fn health(&self, key: &str) -> Arc<smith_module::ModuleHealth> {
+        self.health
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(key.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// The cached outcome for `key`, or `load`'s. Loading runs extension code,
+    /// so the lock is not held while it runs.
+    #[cfg(feature = "process-extensions")]
+    fn process_module(
+        &self,
+        id: &str,
+        key: String,
+        load: impl FnOnce() -> Result<Arc<smith_process_host::ProcessModule>, String>,
+    ) -> ProcessOutcome {
+        let cached = self
+            .processes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .loaded
+            .get(&key)
+            .map(|(_, outcome)| outcome.clone());
+        if let Some(outcome) = cached {
+            return outcome;
+        }
+        let outcome = load();
+        self.processes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .loaded
+            .insert(key, (id.to_owned(), outcome.clone()));
+        outcome
+    }
+
+    #[cfg(feature = "process-extensions")]
+    fn processes_withheld(&self) -> Option<String> {
+        self.processes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .withheld
+            .clone()
+    }
+
+    #[cfg(feature = "process-extensions")]
+    fn loaded_processes(&self) -> Vec<Arc<smith_process_host::ProcessModule>> {
+        self.processes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .loaded
+            .values()
+            .filter_map(|(_, outcome)| outcome.as_ref().ok().cloned())
+            .collect()
+    }
+
+    /// Withholds every process extension until the next reload, so a session
+    /// whose reload failed can still start.
+    pub(crate) fn withhold_processes(&self, reason: String) {
+        #[cfg(feature = "process-extensions")]
+        {
+            self.processes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .withheld = Some(reason);
+        }
+        #[cfg(not(feature = "process-extensions"))]
+        let _ = reason;
+    }
+
+    /// Forgets loaded process modules, their failure counters, and any
+    /// withholding, so the next composition discovers and starts every
+    /// extension afresh. WASM health is untouched.
+    pub(crate) fn forget_processes(&self) {
+        #[cfg(feature = "process-extensions")]
+        {
+            let mut cache = self
+                .processes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            cache.loaded.clear();
+            cache.withheld = None;
+            self.health
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .retain(|key, _| !key.starts_with(process::HEALTH_PREFIX));
+        }
+    }
+
+    /// Gracefully stops every running process of every loaded module.
+    pub(crate) async fn shutdown_processes(&self) {
+        #[cfg(feature = "process-extensions")]
+        for module in self.loaded_processes() {
+            module.shutdown().await;
+        }
+    }
+
+    /// The redacted stderr tail of a live process of module `id`.
+    pub(crate) fn stderr_tail(&self, id: &str) -> Vec<String> {
+        #[cfg(feature = "process-extensions")]
+        {
+            let modules = self
+                .processes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .loaded
+                .values()
+                .filter(|(module, _)| module == id)
+                .filter_map(|(_, outcome)| outcome.as_ref().ok().cloned())
+                .collect::<Vec<_>>();
+            modules
+                .iter()
+                .map(|module| module.stderr_tail())
+                .find(|tail| !tail.is_empty())
+                .unwrap_or_default()
+        }
+        #[cfg(not(feature = "process-extensions"))]
+        {
+            let _ = id;
+            Vec::new()
+        }
+    }
 }
 
 pub(crate) struct PluginModules {
@@ -173,6 +319,7 @@ pub(crate) fn plugin_composition(
     switches: &std::collections::BTreeMap<String, smith_config::resolve::ResolvedPlugin>,
     module_switches: &std::collections::BTreeMap<String, smith_config::resolve::ResolvedModule>,
     sessions: &ModuleSessions,
+    hosting: &process::ProcessHosting,
 ) -> anyhow::Result<PluginModules> {
     let mut composition = ModuleComposition::default();
     let mut reports = Vec::new();
@@ -231,14 +378,7 @@ pub(crate) fn plugin_composition(
             }
             #[cfg(feature = "wasm-modules")]
             {
-                let key = format!("{}/{}", component.id, inventory.digest);
-                let health = sessions
-                    .health
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .entry(key)
-                    .or_default()
-                    .clone();
+                let health = sessions.health(&format!("{}/{}", component.id, inventory.digest));
                 let loaded = (|| -> Result<Arc<smith_wasm_host::WasmModule>, String> {
                     if !selected {
                         return Err("module is off".into());
@@ -372,6 +512,19 @@ pub(crate) fn plugin_composition(
                 ));
             }
         }
+        for component in &inventory.process_modules {
+            reports.push(plugin_process_module(
+                &mut composition,
+                entry,
+                inventory,
+                component,
+                user_root,
+                switches,
+                module_switches,
+                sessions,
+                hosting,
+            ));
+        }
     }
     #[cfg(feature = "wasm-modules")]
     {
@@ -425,6 +578,137 @@ pub(crate) fn plugin_composition(
     })
 }
 
+/// A plugin `process` module, verified against its confirmed install before
+/// a spawning composition may start it.
+#[allow(clippy::too_many_arguments)]
+fn plugin_process_module(
+    composition: &mut ModuleComposition,
+    entry: &crate::plugins::PluginEntry,
+    inventory: &smith_plugin::PluginInventory,
+    component: &smith_plugin::ProcessModuleComponent,
+    user_root: &std::path::Path,
+    switches: &std::collections::BTreeMap<String, smith_config::resolve::ResolvedPlugin>,
+    module_switches: &std::collections::BTreeMap<String, smith_config::resolve::ResolvedModule>,
+    sessions: &ModuleSessions,
+    hosting: &process::ProcessHosting,
+) -> smith_module::ModuleReport {
+    let restriction = switches
+        .get(&entry.installed.name)
+        .and_then(|plugin| smith_plugin::lookup_module(&plugin.modules, &component.id));
+    // Only the digest-verified install record supplies grants; user settings
+    // intersect that authority and no other layer can add to it.
+    let confirmed = smith_plugin::lookup_module(&entry.installed.module_grants, &component.id)
+        .cloned()
+        .unwrap_or_default();
+    let granted = crate::plugins::wasm::narrow(confirmed, restriction);
+    let switch = smith_plugin::lookup_module(module_switches, &component.id);
+    let selected = switch.is_none_or(|module| module.enabled.value);
+    let uses_default = switch
+        .is_none_or(|module| module.enabled.source.layer == smith_config::resolve::Layer::BuiltIn);
+    let target = match &component.kind {
+        smith_plugin::ProcessEntryKind::Entry { path, args, .. } => process::ProcessTarget::Entry {
+            path: path.clone(),
+            args: args.clone(),
+        },
+        smith_plugin::ProcessEntryKind::Command { command, args } => {
+            process::ProcessTarget::Command {
+                command: command.clone(),
+                args: args.clone(),
+            }
+        }
+    };
+    let data_dir = crate::plugins::open_store(user_root).data_directory(&entry.installed.name);
+    let gate = if entry.status == crate::plugins::PluginStatus::Off || !selected {
+        process::Gate::Off
+    } else if entry.status != crate::plugins::PluginStatus::On {
+        process::Gate::Refused(format!("plugin is {:?}", entry.status))
+    } else if hosting.spawn == process::Spawn::Never {
+        process::Gate::Open
+    } else {
+        match verify_process_install(entry, inventory, component, user_root).and_then(|()| {
+            data_dir
+                .as_ref()
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }) {
+            Ok(()) => process::Gate::Open,
+            Err(reason) => process::Gate::Refused(reason),
+        }
+    };
+    let recheck = {
+        let (entry, inventory, component) = (entry.clone(), inventory.clone(), component.clone());
+        let user_root = user_root.to_path_buf();
+        process::Recheck(std::sync::Arc::new(move || {
+            verify_process_install(&entry, &inventory, &component, &user_root)?;
+            crate::plugins::trust_status(&user_root, &entry.installed.name, &inventory.digest)
+                .map_err(|error| error.to_string())?
+                .allows_execution()
+                .then_some(())
+                .ok_or_else(|| "plugin trust changed; confirm the plugin again".to_owned())
+        }))
+    };
+    let source = process::ProcessSource {
+        provenance: entry.installed.name.clone(),
+        id: component.id.clone(),
+        description: format!("{} ({})", component.target_label(), entry.installed.name),
+        revision: inventory.digest.as_hex().into(),
+        target,
+        working_dir: inventory.root.clone(),
+        requested: component.capabilities.clone(),
+        granted,
+        restriction: restriction.cloned(),
+        data_dir: data_dir.unwrap_or_default(),
+        recheck,
+    };
+    process::compose(
+        composition,
+        source,
+        gate,
+        uses_default,
+        hosting,
+        user_root,
+        sessions,
+    )
+}
+
+/// The confirmed install still holds exactly the inspected content.
+fn verify_process_install(
+    entry: &crate::plugins::PluginEntry,
+    inventory: &smith_plugin::PluginInventory,
+    component: &smith_plugin::ProcessModuleComponent,
+    user_root: &std::path::Path,
+) -> Result<(), String> {
+    // Every module is recorded at install, so a missing record means the id
+    // scheme changed underneath it; running it ungranted would look like the
+    // user withheld everything.
+    if smith_plugin::lookup_module(&entry.installed.module_grants, &component.id).is_none() {
+        return Err("installed under an older module id; install the plugin again".into());
+    }
+    let smith_plugin::InstalledState::Unchanged(current) = crate::plugins::open_store(user_root)
+        .load(&entry.installed.name)
+        .map_err(|error| error.to_string())?
+    else {
+        return Err("plugin content changed; confirm the plugin again".into());
+    };
+    if current.digest != inventory.digest {
+        return Err("plugin changed during discovery".into());
+    }
+    if let smith_plugin::ProcessEntryKind::Entry { path, digest, .. } = &component.kind {
+        let bytes = std::fs::read(path).map_err(|_| "process entry unavailable".to_owned())?;
+        if &smith_config::trust::ContentDigest::of(&bytes) != digest {
+            return Err("process entry changed since confirmation".into());
+        }
+    }
+    if smith_plugin::inspect(&inventory.root, &entry.installed.name)
+        .map_err(|error| error.to_string())?
+        .digest
+        != inventory.digest
+    {
+        return Err("plugin changed while verifying the process module".into());
+    }
+    Ok(())
+}
+
 fn capability_categories(
     caps: &smith_plugin::ModuleCapabilities,
 ) -> std::collections::BTreeSet<smith_module::ModuleCapability> {
@@ -444,8 +728,14 @@ fn capability_categories(
     .collect()
 }
 
+/// The broker grant type both hosts share.
 #[cfg(feature = "wasm-modules")]
-fn host_grants(caps: &smith_plugin::ModuleCapabilities) -> Vec<smith_wasm_host::CapabilityGrant> {
+type HostGrant = smith_wasm_host::CapabilityGrant;
+#[cfg(all(feature = "process-extensions", not(feature = "wasm-modules")))]
+type HostGrant = smith_process_host::CapabilityGrant;
+
+#[cfg(any(feature = "wasm-modules", feature = "process-extensions"))]
+fn host_grants(caps: &smith_plugin::ModuleCapabilities) -> Vec<HostGrant> {
     use smith_module::ModuleCapability as C;
     let mut grants = Vec::new();
     for (enabled, capability, root) in [
@@ -456,7 +746,7 @@ fn host_grants(caps: &smith_plugin::ModuleCapabilities) -> Vec<smith_wasm_host::
         (caps.session_history, C::HostRead, "session-history"),
     ] {
         if enabled {
-            grants.push(smith_wasm_host::CapabilityGrant {
+            grants.push(HostGrant {
                 capability,
                 roots: vec![root.into()],
                 hosts: vec![],
@@ -469,7 +759,7 @@ fn host_grants(caps: &smith_plugin::ModuleCapabilities) -> Vec<smith_wasm_host::
         (caps.session_notify, C::SessionNotify),
     ] {
         if enabled {
-            grants.push(smith_wasm_host::CapabilityGrant {
+            grants.push(HostGrant {
                 capability,
                 roots: vec![],
                 hosts: vec![],
@@ -482,7 +772,7 @@ fn host_grants(caps: &smith_plugin::ModuleCapabilities) -> Vec<smith_wasm_host::
         (C::DataEgress, &caps.data_egress),
     ] {
         for host in hosts {
-            grants.push(smith_wasm_host::CapabilityGrant {
+            grants.push(HostGrant {
                 capability,
                 roots: vec![],
                 hosts: vec![host.clone()],

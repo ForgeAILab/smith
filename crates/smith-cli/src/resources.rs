@@ -73,6 +73,7 @@ pub(super) fn runtime_resources(
         capability_denials: Vec::new(),
         accounts: account_entries(credential_pool),
         current_session: Some(current_session.to_owned()),
+        module_commands: Vec::new(),
     }
 }
 

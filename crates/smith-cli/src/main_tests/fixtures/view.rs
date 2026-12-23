@@ -75,6 +75,9 @@ pub(super) fn fixture_raw_and_view(
                     LocalResult::Plugins(report) => {
                         smith_client::plugins_report::render_plain(report)
                     }
+                    LocalResult::Extensions(report) => {
+                        smith_client::extensions_report::render_plain(report)
+                    }
                     LocalResult::Skills(report) => {
                         smith_client::skills_report::render_plain(report)
                     }
@@ -97,85 +100,126 @@ pub(super) fn fixture_raw_and_view(
                     "title: {title}\nstate: {state}\nbody:\n{content}\n"
                 ));
                 // Draw a normalized typed report, never a prose round-trip.
-                let normalized = match result {
-                    LocalResult::Feedback(report) => LocalResult::Feedback(report.clone()),
-                    LocalResult::Status(report) => {
-                        LocalResult::Status(Box::new(fixture_status_view(report, normalizer)))
-                    }
-                    LocalResult::Diagnostics(report) => LocalResult::Diagnostics(Box::new(
-                        fixture_diagnostics_view(report, normalizer),
-                    )),
-                    LocalResult::Context(report) => {
-                        LocalResult::Context(Box::new(fixture_context_view(report, normalizer)))
-                    }
-                    LocalResult::Help(report) => {
-                        LocalResult::Help(Box::new(fixture_help_view(report, normalizer)))
-                    }
-                    LocalResult::Timeline(report) => {
-                        LocalResult::Timeline(Box::new(fixture_timeline_view(report, normalizer)))
-                    }
-                    LocalResult::Goal(report) => {
-                        LocalResult::Goal(Box::new(fixture_goal_view(report, normalizer)))
-                    }
-                    LocalResult::Agent(report) => {
-                        LocalResult::Agent(Box::new(fixture_agent_view(report, normalizer)))
-                    }
-                    LocalResult::Mcp(report) => {
-                        LocalResult::Mcp(Box::new(fixture_mcp_view(report, normalizer)))
-                    }
-                    LocalResult::Modules(report) => {
-                        let mut report = report.clone();
-                        for row in &mut report.rows {
-                            if let Some(path) = &mut row.source.file {
-                                *path = std::path::PathBuf::from(
-                                    normalizer.normalize(&path.display().to_string()),
-                                );
-                            }
+                let normalized =
+                    match result {
+                        LocalResult::Feedback(report) => LocalResult::Feedback(report.clone()),
+                        LocalResult::Status(report) => {
+                            LocalResult::Status(Box::new(fixture_status_view(report, normalizer)))
                         }
-                        LocalResult::Modules(report)
-                    }
-                    LocalResult::Plugins(report) => {
-                        let mut report = report.clone();
-                        for row in &mut report.rows {
-                            row.source = normalizer.normalize(&row.source);
-                            row.enabled_source = normalizer.normalize(&row.enabled_source);
-                            row.digest = normalizer.normalize(&row.digest);
-                            if let smith_client::plugins_report::PluginState::Failed(reason) =
-                                &mut row.state
-                            {
-                                *reason = normalizer.normalize(reason);
-                            }
-                            for component in row.loaded.iter_mut().chain(&mut row.not_loaded) {
-                                if let Some(detail) = &mut component.detail {
-                                    *detail = normalizer.normalize(detail);
+                        LocalResult::Diagnostics(report) => LocalResult::Diagnostics(Box::new(
+                            fixture_diagnostics_view(report, normalizer),
+                        )),
+                        LocalResult::Context(report) => {
+                            LocalResult::Context(Box::new(fixture_context_view(report, normalizer)))
+                        }
+                        LocalResult::Help(report) => {
+                            LocalResult::Help(Box::new(fixture_help_view(report, normalizer)))
+                        }
+                        LocalResult::Timeline(report) => LocalResult::Timeline(Box::new(
+                            fixture_timeline_view(report, normalizer),
+                        )),
+                        LocalResult::Goal(report) => {
+                            LocalResult::Goal(Box::new(fixture_goal_view(report, normalizer)))
+                        }
+                        LocalResult::Agent(report) => {
+                            LocalResult::Agent(Box::new(fixture_agent_view(report, normalizer)))
+                        }
+                        LocalResult::Mcp(report) => {
+                            LocalResult::Mcp(Box::new(fixture_mcp_view(report, normalizer)))
+                        }
+                        LocalResult::Modules(report) => {
+                            let mut report = report.clone();
+                            for row in &mut report.rows {
+                                if let Some(path) = &mut row.source.file {
+                                    *path = std::path::PathBuf::from(
+                                        normalizer.normalize(&path.display().to_string()),
+                                    );
                                 }
                             }
+                            LocalResult::Modules(report)
                         }
-                        for unknown in &mut report.unknown {
-                            unknown.source = normalizer.normalize(&unknown.source);
+                        LocalResult::Plugins(report) => {
+                            let mut report = report.clone();
+                            for row in &mut report.rows {
+                                row.source = normalizer.normalize(&row.source);
+                                row.enabled_source = normalizer.normalize(&row.enabled_source);
+                                row.digest = normalizer.normalize(&row.digest);
+                                if let smith_client::plugins_report::PluginState::Failed(reason) =
+                                    &mut row.state
+                                {
+                                    *reason = normalizer.normalize(reason);
+                                }
+                                for component in row.loaded.iter_mut().chain(&mut row.not_loaded) {
+                                    if let Some(detail) = &mut component.detail {
+                                        *detail = normalizer.normalize(detail);
+                                    }
+                                }
+                            }
+                            for unknown in &mut report.unknown {
+                                unknown.source = normalizer.normalize(&unknown.source);
+                            }
+                            LocalResult::Plugins(report)
                         }
-                        LocalResult::Plugins(report)
-                    }
-                    LocalResult::Skills(report) => {
-                        LocalResult::Skills(Box::new(fixture_skills_view(report, normalizer)))
-                    }
-                    LocalResult::Commands(report) => LocalResult::Commands(report.clone()),
-                    LocalResult::Diff(report) => {
-                        LocalResult::Diff(Box::new(fixture_diff_view(report, normalizer)))
-                    }
-                    LocalResult::Review(report) => {
-                        LocalResult::Review(Box::new(fixture_review_view(report, normalizer)))
-                    }
-                    LocalResult::Recovery(report) => {
-                        LocalResult::Recovery(Box::new(fixture_recovery_view(report, normalizer)))
-                    }
-                    LocalResult::Shell(report) => {
-                        LocalResult::Shell(Box::new(fixture_shell_view(report, normalizer)))
-                    }
-                    LocalResult::Message(report) => {
-                        LocalResult::Message(Box::new(fixture_message_view(report, normalizer)))
-                    }
-                };
+                        LocalResult::Extensions(report) => {
+                            let mut report = report.clone();
+                            for row in &mut report.rows {
+                                row.description = normalizer.normalize(&row.description);
+                                for line in row
+                                    .diagnostics
+                                    .iter_mut()
+                                    .chain(&mut row.stderr_tail)
+                                    .chain(&mut row.capabilities)
+                                {
+                                    *line = normalizer.normalize(line);
+                                }
+                                for reason in [&mut row.status].into_iter().filter_map(|status| {
+                                    match status {
+                                    smith_client::extensions_report::ExtensionStatus::Inactive(
+                                        reason,
+                                    )
+                                    | smith_client::extensions_report::ExtensionStatus::Failed(
+                                        reason,
+                                    ) => Some(reason),
+                                    _ => None,
+                                }
+                                }) {
+                                    *reason = normalizer.normalize(reason);
+                                }
+                            }
+                            for problem in &mut report.problems {
+                                problem.reason = normalizer.normalize(&problem.reason);
+                                if let Some(path) = &mut problem.path {
+                                    *path = normalizer.normalize(path);
+                                }
+                            }
+                            if let Some(label) = &mut report.runtime_label {
+                                *label = normalizer.normalize(label);
+                            }
+                            for setting in &mut report.ignored_settings {
+                                *setting = normalizer.normalize(setting);
+                            }
+                            LocalResult::Extensions(report)
+                        }
+                        LocalResult::Skills(report) => {
+                            LocalResult::Skills(Box::new(fixture_skills_view(report, normalizer)))
+                        }
+                        LocalResult::Commands(report) => LocalResult::Commands(report.clone()),
+                        LocalResult::Diff(report) => {
+                            LocalResult::Diff(Box::new(fixture_diff_view(report, normalizer)))
+                        }
+                        LocalResult::Review(report) => {
+                            LocalResult::Review(Box::new(fixture_review_view(report, normalizer)))
+                        }
+                        LocalResult::Recovery(report) => LocalResult::Recovery(Box::new(
+                            fixture_recovery_view(report, normalizer),
+                        )),
+                        LocalResult::Shell(report) => {
+                            LocalResult::Shell(Box::new(fixture_shell_view(report, normalizer)))
+                        }
+                        LocalResult::Message(report) => {
+                            LocalResult::Message(Box::new(fixture_message_view(report, normalizer)))
+                        }
+                    };
                 view.transcript.push_local(normalized);
             }
             Block::Error { message } => {

@@ -301,6 +301,14 @@ pub enum Action {
         /// Content identity the user confirmed.
         digest: String,
     },
+    /// Record trust for exactly the extension content and capabilities shown
+    /// in confirmation; the host starts it at the next safe boundary.
+    TrustExtension {
+        /// Extension name.
+        name: String,
+        /// Content identity the user confirmed.
+        digest: String,
+    },
     /// Start the already-confirmed provider-backed read-only review.
     StartReview {
         /// Review scope.
@@ -367,6 +375,8 @@ pub struct RuntimeResources {
     pub accounts: Vec<ResourceEntry>,
     /// Active session ID.
     pub current_session: Option<String>,
+    /// Executable commands of the session's mounted extensions.
+    pub module_commands: Vec<smith_client::module_commands::ModuleCommandDescriptor>,
 }
 
 /// Which typed selection one resource picker applies.

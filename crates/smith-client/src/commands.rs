@@ -23,6 +23,7 @@ pub enum FeedbackAction {
 
 use crate::file_commands::{CatalogEntry, CommandCatalog};
 use crate::help_report::{HelpCommand, HelpKey, HelpReport};
+use crate::module_commands::ModuleCommandDescriptor;
 use crate::skill_commands::{SkillCommand, SkillInvocation};
 
 /// A command routed to the executor that can handle it.
@@ -211,6 +212,17 @@ pub enum CommandsAction {
     Reload,
 }
 
+/// Typed local extension control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtensionsAction {
+    /// List every extension with its tier, health, capabilities, and stderr tail.
+    List,
+    /// Review the named extension's content and requested capabilities for trust.
+    Trust(String),
+    /// Re-scan local extensions and rebuild the session at an idle boundary.
+    Reload,
+}
+
 /// Typed local persistent-goal control.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GoalAction {
@@ -297,6 +309,30 @@ pub struct ParsedCommand {
     pub command: Command,
 }
 
+impl ParsedCommand {
+    /// Whether this invocation must wait for a safe idle boundary.
+    ///
+    /// Most entries decide once for every form. Selecting a context window
+    /// and reloading extensions rebuild the session, while the same entries'
+    /// listings stay available during a turn.
+    pub fn requires_idle(&self) -> bool {
+        self.spec.requires_idle
+            || matches!(
+                self.command,
+                Command::Ui(UiCommand::Context(_))
+                    | Command::Host(HostCommand::Extensions(ExtensionsAction::Reload))
+            )
+    }
+
+    /// The invocation an idle-boundary refusal names, without the slash.
+    pub fn idle_label(&self) -> &'static str {
+        match self.command {
+            Command::Host(HostCommand::Extensions(ExtensionsAction::Reload)) => "extensions reload",
+            _ => self.spec.name,
+        }
+    }
+}
+
 /// A built-in or resolved file command shown by shared discovery surfaces.
 #[derive(Debug, Clone, Copy)]
 pub enum MenuRow<'a> {
@@ -306,6 +342,8 @@ pub enum MenuRow<'a> {
     File(&'a CatalogEntry),
     /// Effective skill descriptor, with its source and availability.
     Skill(&'a SkillCommand),
+    /// A mounted module's executable command under its qualified name.
+    Module(&'a ModuleCommandDescriptor),
 }
 
 impl MenuRow<'_> {
@@ -315,6 +353,7 @@ impl MenuRow<'_> {
             Self::BuiltIn(spec) => spec.name,
             Self::File(entry) => &entry.command.name,
             Self::Skill(skill) => &skill.alias,
+            Self::Module(command) => &command.qualified_name,
         }
     }
 
@@ -324,6 +363,7 @@ impl MenuRow<'_> {
             Self::BuiltIn(spec) => spec.description,
             Self::File(entry) => &entry.command.description,
             Self::Skill(skill) => &skill.description,
+            Self::Module(command) => command.summary(),
         }
     }
 
@@ -333,6 +373,7 @@ impl MenuRow<'_> {
             Self::BuiltIn(spec) => (!spec.argument_hint.is_empty()).then_some(spec.argument_hint),
             Self::File(entry) => entry.command.argument_hint.as_deref(),
             Self::Skill(_) => Some("[task]"),
+            Self::Module(_) => None,
         }
     }
 
@@ -341,6 +382,7 @@ impl MenuRow<'_> {
         match self {
             Self::BuiltIn(_) => None,
             Self::Skill(skill) => Some(&skill.source),
+            Self::Module(_) => Some(MODULE_COMMAND_LAYER),
             Self::File(entry) => Some(
                 entry
                     .command
@@ -350,6 +392,9 @@ impl MenuRow<'_> {
         }
     }
 }
+
+/// Source label shown beside executable module commands.
+pub const MODULE_COMMAND_LAYER: &str = "extension";
 
 /// Parsed routing data, before any file command is prepared or submitted.
 #[derive(Debug, Clone)]
@@ -365,6 +410,9 @@ pub enum ParsedInput {
         /// Raw arguments after removing the separating whitespace run.
         arguments: String,
     },
+    /// A mounted module's executable command, always
+    /// [`HostCommand::ModuleCommand`], routed unchanged to the local host.
+    Module(HostCommand),
 }
 
 // Collect route variants and entries in one declaration. A new host command
@@ -413,6 +461,14 @@ macro_rules! command_registry {
         $(#[$doc:meta])* Host $variant:ident; $($rest:tt)*) => {
         command_registry!(@collect
             [$($ui)*] [$($host)* $(#[$doc])* $variant,]
+            [$($confirm)*] [$($spec,)*]; $($rest)*);
+    };
+    // Executable module commands are registered at runtime, so their route
+    // has a variant but no compiled entry.
+    (@collect [$($ui:tt)*] [$($host:tt)*] [$($confirm:tt)*] [$($spec:expr,)*];
+        $(#[$doc:meta])* Host $variant:ident { $($fields:tt)* }; $($rest:tt)*) => {
+        command_registry!(@collect
+            [$($ui)*] [$($host)* $(#[$doc])* $variant { $($fields)* },]
             [$($confirm)*] [$($spec,)*]; $($rest)*);
     };
     (@collect [$($ui:tt)*] [$($host:tt)*] [$($confirm:tt)*] [$($spec:expr,)*];
@@ -681,6 +737,26 @@ command_registry! {
         usage_example: "/commands trust deploy",
         complete_without_value: false,
     },
+    /// List extensions, trust a project extension, or reload local extensions.
+    Host Extensions(ExtensionsAction) => CommandSpec {
+        name: "extensions",
+        argument_hint: "[trust NAME|reload]",
+        description: "List extensions, trust one, or reload them",
+        // Listing and trust review work during a turn; reload alone waits for
+        // an idle boundary, see `ParsedCommand::requires_idle`.
+        requires_idle: false,
+        advanced: false,
+        grammar: ArgumentGrammar::Subcommand(parse_extensions),
+        usage_example: "/extensions trust review-mode",
+        complete_without_value: true,
+    },
+    /// Run a mounted module's executable command.
+    Host ModuleCommand {
+        /// `<module>:<command>`, without the slash.
+        qualified_name: String,
+        /// Raw arguments after the separating whitespace.
+        args: String,
+    };
     /// Inspect workspace changes.
     Host Diff(DiffScope) => CommandSpec {
         name: "diff",
@@ -830,6 +906,46 @@ pub fn has_exact_name(input: &str) -> bool {
 
 /// Matches built-ins first, then resolved files, with the shared prefix rule.
 pub fn matches_with<'a>(input: &str, catalog: &'a CommandCatalog) -> Vec<MenuRow<'a>> {
+    matches_in(input, catalog, &[])
+}
+
+/// Executable module commands that keep their name in this registry.
+///
+/// Built-ins, file commands (including withheld project winners and plugin
+/// namespaces), and skill shortcuts keep their names, so a module command is
+/// offered only when no other source claims it. The first descriptor of a
+/// name wins and unqualified names are never offered.
+fn effective_module_commands<'a>(
+    catalog: &'a CommandCatalog,
+    module_commands: &'a [ModuleCommandDescriptor],
+) -> impl Iterator<Item = &'a ModuleCommandDescriptor> {
+    let mut seen = std::collections::BTreeSet::new();
+    module_commands.iter().filter(move |command| {
+        let name = command.qualified_name.as_str();
+        command.is_qualified()
+            && !crate::file_commands::is_reserved_name(name)
+            && !catalog.recognizes(name)
+            && !catalog.skills().iter().any(|skill| skill.alias == name)
+            && seen.insert(name)
+    })
+}
+
+fn module_command_named<'a>(
+    name: &str,
+    catalog: &'a CommandCatalog,
+    module_commands: &'a [ModuleCommandDescriptor],
+) -> Option<&'a ModuleCommandDescriptor> {
+    effective_module_commands(catalog, module_commands)
+        .find(|command| command.qualified_name == name)
+}
+
+/// Matches built-ins, resolved files, executable module commands, and skill
+/// shortcuts, with the shared prefix rule and description fallback.
+pub fn matches_in<'a>(
+    input: &str,
+    catalog: &'a CommandCatalog,
+    module_commands: &'a [ModuleCommandDescriptor],
+) -> Vec<MenuRow<'a>> {
     let query = input.trim().trim_start_matches('/');
     let name = query.split_whitespace().next().unwrap_or_default();
     let rows = COMMANDS
@@ -847,6 +963,7 @@ pub fn matches_with<'a>(input: &str, catalog: &'a CommandCatalog) -> Vec<MenuRow
                 })
                 .map(MenuRow::File),
         )
+        .chain(effective_module_commands(catalog, module_commands).map(MenuRow::Module))
         .chain(catalog.skills().iter().map(MenuRow::Skill))
         .collect::<Vec<_>>();
     let name_matches = rows
@@ -865,12 +982,23 @@ pub fn matches_with<'a>(input: &str, catalog: &'a CommandCatalog) -> Vec<MenuRow
 
 /// Whether the first token exactly names a built-in or resolved file command.
 pub fn has_exact_name_with(input: &str, catalog: &CommandCatalog) -> bool {
+    has_exact_name_in(input, catalog, &[])
+}
+
+/// Whether the first token exactly names any command [`matches_in`] offers.
+pub fn has_exact_name_in(
+    input: &str,
+    catalog: &CommandCatalog,
+    module_commands: &[ModuleCommandDescriptor],
+) -> bool {
     if has_exact_name(input) {
         return true;
     }
     let query = input.trim().trim_start_matches('/');
     query.split_whitespace().next().is_some_and(|name| {
-        catalog.recognizes(name) || catalog.skills().iter().any(|skill| skill.alias == name)
+        catalog.recognizes(name)
+            || catalog.skills().iter().any(|skill| skill.alias == name)
+            || module_command_named(name, catalog, module_commands).is_some()
     })
 }
 
@@ -880,6 +1008,22 @@ pub fn has_exact_name_with(input: &str, catalog: &CommandCatalog) -> bool {
 ///
 /// Preserves built-in grammar errors and the existing unknown-command diagnostic.
 pub fn parse_with(input: &str, catalog: &CommandCatalog) -> Result<ParsedInput, String> {
+    parse_in(input, catalog, &[])
+}
+
+/// Parses built-ins, then file commands, skill shortcuts, and finally
+/// executable module commands, so a module never takes another source's name.
+///
+/// Module and file arguments retain internal and trailing whitespace.
+///
+/// # Errors
+///
+/// Preserves built-in grammar errors and the existing unknown-command diagnostic.
+pub fn parse_in(
+    input: &str,
+    catalog: &CommandCatalog,
+    module_commands: &[ModuleCommandDescriptor],
+) -> Result<ParsedInput, String> {
     if has_exact_name(input) {
         let text = input.trim_start().trim_start_matches('/');
         if let Some(rest) = text.strip_prefix("skills")
@@ -895,13 +1039,19 @@ pub fn parse_with(input: &str, catalog: &CommandCatalog) -> Result<ParsedInput, 
     let Some(name) = text.split_whitespace().next() else {
         return parse(input).map(ParsedInput::BuiltIn);
     };
+    let arguments = text.strip_prefix(name).unwrap_or_default().trim_start();
     if !catalog.recognizes(name) {
         if catalog.skills().iter().any(|skill| skill.alias == name) {
             return parse_skill_invocation(text).map(ParsedInput::Skill);
         }
+        if let Some(command) = module_command_named(name, catalog, module_commands) {
+            return Ok(ParsedInput::Module(HostCommand::ModuleCommand {
+                qualified_name: command.qualified_name.clone(),
+                args: arguments.to_owned(),
+            }));
+        }
         return parse(input).map(ParsedInput::BuiltIn);
     }
-    let arguments = text.strip_prefix(name).unwrap_or_default().trim_start();
     Ok(ParsedInput::File {
         name: name.to_owned(),
         arguments: arguments.to_owned(),
@@ -924,6 +1074,7 @@ pub fn completion_with(command: MenuRow<'_>) -> String {
         MenuRow::BuiltIn(spec) => completion(spec),
         MenuRow::File(entry) => format!("/{} ", entry.command.name),
         MenuRow::Skill(skill) => format!("/{} ", skill.alias),
+        MenuRow::Module(command) => format!("/{} ", command.qualified_name),
     }
 }
 
@@ -1187,6 +1338,27 @@ fn parse_commands(argument: Option<String>, second: Option<String>) -> Result<Co
     Ok(Command::Host(HostCommand::Commands(action)))
 }
 
+fn parse_extensions(argument: Option<String>, second: Option<String>) -> Result<Command, String> {
+    let action = match (argument.as_deref(), second) {
+        (None, _) => ExtensionsAction::List,
+        (Some("trust"), Some(name)) => ExtensionsAction::Trust(name),
+        (Some("reload"), None) => ExtensionsAction::Reload,
+        (Some("trust"), None) => {
+            return Err(
+                "`/extensions trust` requires an extension name — run `/extensions` to list them"
+                    .to_owned(),
+            );
+        }
+        (Some("reload"), Some(_)) => return Err("`/extensions reload` takes no value".to_owned()),
+        (Some(other), _) => {
+            return Err(format!(
+                "`/extensions` takes no value, `trust NAME`, or `reload`; `{other}` is none of those"
+            ));
+        }
+    };
+    Ok(Command::Host(HostCommand::Extensions(action)))
+}
+
 fn parse_goal(argument: &str) -> Result<Command, String> {
     let action = if argument.is_empty() {
         GoalAction::Show
@@ -1256,6 +1428,7 @@ pub fn help() -> HelpReport {
             .map(help_command)
             .collect(),
         file_commands: Vec::new(),
+        extension_commands: Vec::new(),
         skills: Vec::new(),
         composer: [
             "? or /help shows this local guide without contacting the model.",
@@ -1283,7 +1456,23 @@ pub fn help() -> HelpReport {
 
 /// Adds runnable file winners after the built-in help groups.
 pub fn help_with(catalog: &CommandCatalog) -> HelpReport {
+    help_in(catalog, &[])
+}
+
+/// Adds file winners, executable module commands, and skill shortcuts after
+/// the built-in help groups.
+pub fn help_in(
+    catalog: &CommandCatalog,
+    module_commands: &[ModuleCommandDescriptor],
+) -> HelpReport {
     let mut report = help();
+    report.extension_commands = effective_module_commands(catalog, module_commands)
+        .map(|command| HelpCommand {
+            name: command.qualified_name.clone(),
+            argument_hint: String::new(),
+            description: format!("{} · {}", command.module, command.summary()),
+        })
+        .collect();
     report.file_commands = catalog
         .runnable()
         .filter(|entry| !crate::file_commands::is_reserved_name(&entry.command.name))
@@ -1344,3 +1533,7 @@ mod diagnostics_tests;
 #[cfg(test)]
 #[path = "commands/module_tests.rs"]
 mod module_tests;
+
+#[cfg(test)]
+#[path = "commands/extension_tests.rs"]
+mod extension_tests;

@@ -44,6 +44,25 @@ pub(crate) fn mcp_target(server: &McpDeclaration) -> String {
     })
 }
 
+/// `[process] <launch target>`: the tier badge and exactly what starts.
+pub(crate) fn process_target(module: &smith_plugin::ProcessModuleComponent) -> String {
+    let label = module.target_label();
+    format!(
+        "[process] {}",
+        label.strip_prefix("process ").unwrap_or(&label)
+    )
+}
+
+/// Requested broker capabilities in plain words, or `none`.
+pub(crate) fn requested_label(capabilities: &smith_plugin::ModuleCapabilities) -> String {
+    let labels = capabilities.labels();
+    if labels.is_empty() {
+        "none".to_owned()
+    } else {
+        labels.join(", ")
+    }
+}
+
 pub(crate) fn inventory_components(
     inventory: &PluginInventory,
     paths: PathVariables<'_>,
@@ -76,7 +95,7 @@ pub(crate) fn inventory_components(
         )
         .collect::<Vec<_>>();
     loaded.extend(inventory.modules.iter().map(|module| PluginComponent {
-        kind: "sandboxed module".into(),
+        kind: smith_client::plugins_report::SANDBOXED_MODULE_KIND.into(),
         name: module.id.clone(),
         detail: Some(format!(
             "{} · requested: {}",
@@ -84,6 +103,22 @@ pub(crate) fn inventory_components(
             module.capabilities.labels().join(", ")
         )),
     }));
+    // A subprocess runs with the user's OS access; the review says so and
+    // names exactly what starts and what it asks the broker for.
+    loaded.extend(
+        inventory
+            .process_modules
+            .iter()
+            .map(|module| PluginComponent {
+                kind: smith_client::plugins_report::PROCESS_MODULE_KIND.into(),
+                name: module.id.clone(),
+                detail: Some(format!(
+                    "{} · not sandboxed · requested: {}",
+                    process_target(module),
+                    requested_label(&module.capabilities)
+                )),
+            }),
+    );
     let mut not_loaded = inventory
         .not_loaded
         .iter()
@@ -208,10 +243,9 @@ impl ActivePlugins {
                     }
                 }));
             }
-            for component in loaded
-                .iter_mut()
-                .filter(|component| component.kind == "sandboxed module")
-            {
+            for component in loaded.iter_mut().filter(|component| {
+                component.kind == smith_client::plugins_report::SANDBOXED_MODULE_KIND
+            }) {
                 if let Some(inventory) = &entry.inventory {
                     let module = inventory
                         .modules
@@ -251,9 +285,51 @@ impl ActivePlugins {
                     ));
                 }
             }
+            for component in loaded.iter_mut().filter(|component| {
+                component.kind == smith_client::plugins_report::PROCESS_MODULE_KIND
+            }) {
+                if let Some(module) = entry.inventory.as_ref().and_then(|inventory| {
+                    inventory
+                        .process_modules
+                        .iter()
+                        .find(|module| module.id == component.name)
+                }) {
+                    let restriction = switches.get(&entry.installed.name).and_then(|plugin| {
+                        smith_plugin::lookup_module(&plugin.modules, &module.id)
+                    });
+                    let grant = super::wasm::narrow(
+                        smith_plugin::lookup_module(&entry.installed.module_grants, &module.id)
+                            .cloned()
+                            .unwrap_or_default(),
+                        restriction,
+                    );
+                    let labels = grant.labels();
+                    let withheld = module
+                        .capabilities
+                        .labels()
+                        .into_iter()
+                        .filter(|label| !labels.contains(label))
+                        .collect::<Vec<_>>();
+                    component.detail = Some(format!(
+                        "{} · granted: {}{}{}",
+                        process_target(module),
+                        requested_label(&grant),
+                        if withheld.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · withheld by the user: {}", withheld.join(", "))
+                        },
+                        if cfg!(feature = "process-extensions") {
+                            ""
+                        } else {
+                            " · not supported in this build"
+                        }
+                    ));
+                }
+            }
             if state != PluginState::On {
                 not_loaded.extend(loaded.drain(..).map(|mut component| {
-                    if component.kind == "sandboxed module" {
+                    if smith_client::plugins_report::is_module_kind(&component.kind) {
                         component.detail = Some(format!(
                             "{} · {}",
                             component.detail.as_deref().unwrap_or_default(),
@@ -296,6 +372,7 @@ impl ActivePlugins {
             switches,
             &self.module_switches,
             &crate::modules::ModuleSessions::default(),
+            &crate::modules::process::ProcessHosting::listing(),
         )?;
         smith_client::plugins_report::apply_module_states(&mut report, &modules.reports);
         Ok(report)

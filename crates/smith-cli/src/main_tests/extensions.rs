@@ -1,0 +1,596 @@
+//! Local process extensions through the production composition, the unified
+//! command registry, `/extensions`, trust, and reload.
+use super::*;
+use agent_runtime::provider::fake::{FakeProvider, ScriptedStream};
+use agent_runtime_core::provider::{Capabilities, FinishReason, ProviderStreamEvent};
+use smith_client::commands::ExtensionsAction;
+use smith_client::extensions_report::{ExtensionSourceKind, ExtensionStatus, ExtensionsReport};
+use smith_tui::app::Overlay;
+
+use crate::extensions::tests::write_mock_extension;
+use crate::modules::ModuleSessions;
+use crate::modules::process::ProcessHosting;
+use crate::tui_driver::{InteractiveResources, PresentationOptions};
+
+struct ExtensionFixture {
+    home: tempfile::TempDir,
+    project: tempfile::TempDir,
+    catalog: Arc<smith_config::catalog::CatalogSnapshot>,
+}
+
+impl ExtensionFixture {
+    fn new() -> Self {
+        let home = tempfile::tempdir().expect("home");
+        let project = tempfile::tempdir().expect("project");
+        std::fs::create_dir_all(home.path().join(".smith/extensions")).expect("user extensions");
+        std::fs::create_dir_all(project.path().join(".smith/extensions"))
+            .expect("project extensions");
+        std::fs::write(
+            project.path().join(".smith/config.toml"),
+            r#"
+default_profile = "dev"
+
+[profiles.dev]
+provider = "local"
+model = "example-model"
+
+[providers.local]
+kind = "fake"
+
+[models."local/example-model"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+"#,
+        )
+        .expect("config");
+        Self {
+            home,
+            project,
+            catalog: Arc::new(
+                serde_json::from_str(smith_runtime::model_catalog::EMBEDDED_MODELS_DEV_SEED)
+                    .expect("embedded catalog"),
+            ),
+        }
+    }
+
+    #[cfg(feature = "process-extensions")]
+    fn user_extensions(&self) -> PathBuf {
+        self.home.path().join(".smith/extensions")
+    }
+
+    fn project_extensions(&self) -> PathBuf {
+        self.project.path().join(".smith/extensions")
+    }
+
+    fn project(&self) -> PathBuf {
+        self.project.path().canonicalize().expect("project")
+    }
+
+    /// Starts a terminal host composed exactly as session start composes it.
+    async fn start(&self, sessions: &ModuleSessions) -> (HostSession, InteractiveResources) {
+        let project = self.project();
+        let resolution = resolve(
+            &crate::plugins::with_known_plugins(
+                ResolveRequest::new(&project)
+                    .with_home_dir(self.home.path())
+                    .with_known_modules(crate::modules::known_modules())
+                    .with_catalog(self.catalog.clone()),
+            )
+            .expect("known plugins"),
+        )
+        .expect("resolution");
+        let hosting = ProcessHosting::session(&resolution.config, &resolution.extensions);
+        let (mut runtime, extensions) = preflight_with_modules(
+            &resolution,
+            &project,
+            HostSurface::Terminal,
+            None,
+            sessions,
+            &hosting,
+        )
+        .expect("preflight");
+        runtime.approval = Some(Arc::new(agent_runtime_core::approval::AllowAll));
+        runtime.clock = Some(Arc::new(fixture_support::FixedClock));
+        runtime.provider = Some(Arc::new(FakeProvider::new(
+            &resolution.config.model.value,
+            Capabilities::basic_streaming(),
+            vec![ScriptedStream::new(vec![
+                ProviderStreamEvent::TextDelta {
+                    text: "answered".to_owned(),
+                },
+                ProviderStreamEvent::Finish {
+                    reason: FinishReason::Stop,
+                },
+            ])],
+        )));
+        let host = Box::pin(smith_runtime::host::start(
+            HostSessionRequest::new(runtime, &project)
+                .checkpoint_keys(Arc::new(TestCheckpointKeys)),
+        ))
+        .await
+        .expect("host");
+        host.set_goal_continuation_enabled(false);
+        let inventory =
+            local_inventory_with_catalog(&resolution, AVAILABLE_ADAPTER_KINDS, Some(&self.catalog))
+                .expect("inventory");
+        let (_, skills) = crate::skills::SkillContext::compose(
+            smith_runtime::skills::SmithSkillSources::new(),
+            &resolution.layout.user_dir,
+            &project,
+        )
+        .expect("skills");
+        let commands = local_command::file_commands::CommandContext::discover(
+            &resolution.layout.user_dir,
+            &project,
+        )
+        .expect("commands");
+        commands.set_extensions(extensions);
+        (
+            host,
+            InteractiveResources {
+                inventory,
+                agents: resolution.config.agent.clone(),
+                sessions: Vec::new(),
+                credential_pool: None,
+                catalog: self.catalog.clone(),
+                mcp: None,
+                skills: Arc::new(skills),
+                commands: Arc::new(commands),
+                capability_denials: Vec::new(),
+            },
+        )
+    }
+
+    async fn app(&self, host: &HostSession, resources: &InteractiveResources) -> App {
+        Box::pin(crate::tui_driver::prepare_interactive_app(
+            host,
+            &self.project(),
+            resources,
+            &PresentationOptions {
+                no_color: true,
+                no_motion: true,
+                reasoning_notice: None,
+                host_notice: None,
+                mcp_trust_notices: Vec::new(),
+                cache_miss_notices: false,
+            },
+            None,
+        ))
+        .await
+        .app
+    }
+
+    async fn run(
+        &self,
+        app: &mut App,
+        host: &HostSession,
+        resources: &InteractiveResources,
+        command: HostCommand,
+    ) -> Option<Action> {
+        handle_local_command(
+            app,
+            host,
+            &self.project(),
+            None,
+            &resources.skills,
+            &resources.commands,
+            command,
+        )
+        .await
+    }
+}
+
+#[cfg(feature = "process-extensions")]
+fn module_command(name: &str, args: &str) -> HostCommand {
+    HostCommand::ModuleCommand {
+        qualified_name: name.to_owned(),
+        args: args.to_owned(),
+    }
+}
+
+#[cfg(feature = "process-extensions")]
+fn last_message(app: &App) -> Option<&smith_client::message_report::MessageReport> {
+    app.transcript
+        .blocks()
+        .iter()
+        .rev()
+        .find_map(|block| match block {
+            Block::Local(LocalResult::Message(report)) => Some(report.as_ref()),
+            _ => None,
+        })
+}
+
+fn extensions_report(app: &App) -> &ExtensionsReport {
+    app.transcript
+        .blocks()
+        .iter()
+        .rev()
+        .find_map(|block| match block {
+            Block::Local(LocalResult::Extensions(report)) => Some(report.as_ref()),
+            _ => None,
+        })
+        .expect("extensions report")
+}
+
+#[cfg(all(unix, feature = "process-extensions"))]
+#[tokio::test]
+async fn extension_commands_answer_locally_submit_ordinary_turns_and_follow_reload() {
+    use futures_util::StreamExt;
+    use smith_client::commands::ParsedInput;
+    use smith_client::extensions_report::ExtensionTier;
+    use smith_client::message_report::MessageReport;
+    use smith_tui::app::SubmissionTarget;
+
+    use crate::tui_driver::InteractiveExit;
+
+    let fixture = ExtensionFixture::new();
+    write_mock_extension(&fixture.user_extensions(), "relay", "1", None, "{}");
+    let sessions = ModuleSessions::default();
+    let (host, resources) = fixture.start(&sessions).await;
+    let names = host
+        .module_commands()
+        .into_iter()
+        .map(|command| command.qualified_name)
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["relay:ping", "relay:ship", "relay:quiet"]);
+
+    // One registry: completion, help, and parsing all see the qualified names.
+    let mut app = fixture.app(&host, &resources).await;
+    let help = smith_client::help_report::render_plain(&smith_client::commands::help_in(
+        &app.command_catalog,
+        &app.resources.module_commands,
+    ));
+    assert!(help.contains("/relay:ping"), "{help}");
+    assert!(
+        smith_client::commands::matches_in(
+            "/relay",
+            &app.command_catalog,
+            &app.resources.module_commands
+        )
+        .iter()
+        .any(|row| row.name() == "relay:ping")
+    );
+    assert!(matches!(
+        smith_client::commands::parse_in(
+            "/relay:ping now",
+            &app.command_catalog,
+            &app.resources.module_commands
+        ),
+        Ok(ParsedInput::Module(HostCommand::ModuleCommand { qualified_name, args }))
+            if qualified_name == "relay:ping" && args == "now"
+    ));
+
+    // A message is a local result: no provider request, no model history.
+    assert!(
+        fixture
+            .run(
+                &mut app,
+                &host,
+                &resources,
+                module_command("relay:ping", "")
+            )
+            .await
+            .is_none()
+    );
+    assert_eq!(
+        last_message(&app),
+        Some(&MessageReport::Notice {
+            title: "relay".into(),
+            message: "pong 1".into(),
+        })
+    );
+    assert!(host.session().history().is_empty());
+
+    // A submitted prompt is an ordinary submission, labelled as asked.
+    let Some(Action::Submit { submission, target }) = fixture
+        .run(
+            &mut app,
+            &host,
+            &resources,
+            module_command("relay:ship", ""),
+        )
+        .await
+    else {
+        panic!("ship submits a prompt");
+    };
+    assert_eq!(submission.committed_text(), "shipped by relay 1");
+    assert_eq!(submission.display_text(), "relay ship");
+    assert!(matches!(target, SubmissionTarget::WholeTurn));
+
+    // No-op changes nothing visible.
+    let blocks = app.transcript.blocks().len();
+    assert!(
+        fixture
+            .run(
+                &mut app,
+                &host,
+                &resources,
+                module_command("relay:quiet", "")
+            )
+            .await
+            .is_none()
+    );
+    assert_eq!(app.transcript.blocks().len(), blocks);
+
+    fixture
+        .run(
+            &mut app,
+            &host,
+            &resources,
+            HostCommand::Extensions(ExtensionsAction::List),
+        )
+        .await;
+    let report = extensions_report(&app);
+    let row = report
+        .rows
+        .iter()
+        .find(|row| row.id == "relay")
+        .expect("relay row");
+    assert_eq!(row.tier, ExtensionTier::Process);
+    assert_eq!(row.source, ExtensionSourceKind::UserLocal);
+    assert_eq!(row.status, ExtensionStatus::Active);
+    assert_eq!(row.commands, ["relay:ping", "relay:ship", "relay:quiet"]);
+    assert!(
+        smith_client::extensions_report::render_plain(report).contains("not sandboxed"),
+        "the process tier is never described as sandboxed"
+    );
+    // Stderr is drained off the terminal and kept as a bounded tail.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let tail = loop {
+        let tail = resources.commands.extensions().stderr_tail("relay");
+        if !tail.is_empty() || std::time::Instant::now() > deadline {
+            break tail;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(
+        tail.iter().any(|line| line.contains("relay ready 1")),
+        "{tail:?}"
+    );
+
+    // `/extensions reload` waits for the idle boundary, then rebuilds.
+    let mut keys = futures_util::stream::iter(
+        "/extensions reload"
+            .chars()
+            .map(|ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE))
+            .chain([KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)])
+            .map(|key| Ok(crossterm::event::Event::Key(key))),
+    )
+    .chain(futures_util::stream::pending());
+    let (exit, _) = Box::pin(crate::tui_driver::run_scripted_tui(
+        &host,
+        &fixture.project(),
+        &resources,
+        app,
+        &mut keys,
+        false,
+    ))
+    .await
+    .expect("reload leaves the serving loop");
+    assert!(matches!(
+        exit,
+        InteractiveExit::ExtensionsChanged { reload: true }
+    ));
+
+    // The rebuild stops the old process and discovers the edited extension.
+    resources.commands.extensions().shutdown().await;
+    host.shutdown().await.expect("shutdown");
+    drop(host);
+    write_mock_extension(&fixture.user_extensions(), "relay", "2", None, "{}");
+    sessions.forget_processes();
+    let (host, resources) = fixture.start(&sessions).await;
+    let mut app = fixture.app(&host, &resources).await;
+    fixture
+        .run(
+            &mut app,
+            &host,
+            &resources,
+            module_command("relay:ping", ""),
+        )
+        .await;
+    assert_eq!(
+        last_message(&app),
+        Some(&MessageReport::Notice {
+            title: "relay".into(),
+            message: "pong 2".into(),
+        })
+    );
+    resources.commands.extensions().shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn untrusted_project_extensions_stay_inert_until_trusted() {
+    let fixture = ExtensionFixture::new();
+    let marker = fixture.home.path().join("helper-started.log");
+    write_mock_extension(
+        &fixture.project_extensions(),
+        "helper",
+        "1",
+        Some(&marker),
+        "{}",
+    );
+    let sessions = ModuleSessions::default();
+    let (host, resources) = fixture.start(&sessions).await;
+    assert!(!marker.exists(), "an untrusted project extension ran");
+    assert!(host.module_commands().is_empty());
+    let mut app = fixture.app(&host, &resources).await;
+    // The terminal names the withheld extension as Smith's own notice.
+    assert!(
+        app.transcript.blocks().iter().any(|block| matches!(
+            block,
+            Block::Notice { kind: smith_client::NoticeKind::Smith, text }
+                if text.contains("project extension `helper` withheld")
+                    && text.contains("/extensions trust helper")
+        )),
+        "{:?}",
+        app.transcript.blocks()
+    );
+    fixture
+        .run(
+            &mut app,
+            &host,
+            &resources,
+            HostCommand::Extensions(ExtensionsAction::List),
+        )
+        .await;
+    let row = extensions_report(&app)
+        .rows
+        .iter()
+        .find(|row| row.id == "helper")
+        .expect("helper row");
+    assert_eq!(row.status, ExtensionStatus::Untrusted);
+    assert_eq!(row.source, ExtensionSourceKind::ProjectLocal);
+    assert!(row.status_label().contains("/extensions trust helper"));
+
+    // Review opens a confirmation with no default; nothing runs yet.
+    fixture
+        .run(
+            &mut app,
+            &host,
+            &resources,
+            HostCommand::Extensions(ExtensionsAction::Trust("helper".into())),
+        )
+        .await;
+    assert!(matches!(app.overlay, Some(Overlay::Confirm(_))));
+    assert!(!marker.exists());
+    resources.commands.extensions().shutdown().await;
+    host.shutdown().await.expect("shutdown");
+    drop(host);
+
+    let review = crate::extensions::trust_review(
+        &fixture.home.path().join(".smith"),
+        &fixture.project(),
+        "helper",
+    )
+    .expect("review");
+    crate::extensions::record_trust(
+        &fixture.home.path().join(".smith"),
+        &fixture.project(),
+        "helper",
+        &review.digest,
+    )
+    .expect("trust");
+    let (host, resources) = fixture.start(&sessions).await;
+    if cfg!(feature = "process-extensions") {
+        assert!(marker.exists(), "a trusted project extension starts");
+        assert!(
+            host.module_commands()
+                .iter()
+                .any(|command| command.qualified_name == "helper:ping")
+        );
+    } else {
+        assert!(!marker.exists(), "this build never starts an extension");
+        assert!(host.module_commands().is_empty());
+    }
+    resources.commands.extensions().shutdown().await;
+}
+
+fn typed(text: &str) -> Vec<KeyEvent> {
+    text.chars()
+        .map(|ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE))
+        .chain([KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)])
+        .collect()
+}
+
+/// Presses `y` once the confirmation's quiet window has passed, after
+/// optionally rewriting the `other` extension under review.
+async fn confirm(rewrite: Option<PathBuf>) -> std::io::Result<crossterm::event::Event> {
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    if let Some(dir) = rewrite {
+        write_mock_extension(&dir, "other", "2", None, "{}");
+    }
+    Ok(crossterm::event::Event::Key(KeyEvent::new(
+        KeyCode::Char('y'),
+        KeyModifiers::NONE,
+    )))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn terminal_trust_rebuilds_at_idle_and_refuses_content_changed_during_review() {
+    use futures_util::StreamExt;
+
+    use crate::tui_driver::InteractiveExit;
+
+    let fixture = ExtensionFixture::new();
+    write_mock_extension(&fixture.project_extensions(), "helper", "1", None, "{}");
+    let sessions = ModuleSessions::default();
+    let (host, resources) = fixture.start(&sessions).await;
+    let app = fixture.app(&host, &resources).await;
+    let mut keys = futures_util::stream::iter(
+        typed("/extensions trust helper")
+            .into_iter()
+            .map(|key| Ok(crossterm::event::Event::Key(key))),
+    )
+    .chain(futures_util::stream::once(Box::pin(confirm(None))))
+    .chain(futures_util::stream::pending());
+    let (exit, _) = Box::pin(crate::tui_driver::run_scripted_tui(
+        &host,
+        &fixture.project(),
+        &resources,
+        app,
+        &mut keys,
+        false,
+    ))
+    .await
+    .expect("confirmed trust rebuilds");
+    assert!(matches!(
+        exit,
+        InteractiveExit::ExtensionsChanged { reload: false }
+    ));
+    let user_root = fixture.home.path().join(".smith");
+    let admitted = |name: &str| {
+        crate::extensions::LocalExtensions::discover(
+            &user_root,
+            &fixture.project(),
+            &crate::extensions::reserved_module_ids(),
+        )
+        .entries
+        .into_iter()
+        .any(|entry| {
+            entry.extension.name == name
+                && entry.admission == crate::extensions::Admission::Admitted
+        })
+    };
+    assert!(admitted("helper"));
+
+    // Content that changes between review and confirmation is not trusted.
+    write_mock_extension(&fixture.project_extensions(), "other", "1", None, "{}");
+    let app = fixture.app(&host, &resources).await;
+    let changed = fixture.project_extensions();
+    let mut keys = futures_util::stream::iter(
+        typed("/extensions trust other")
+            .into_iter()
+            .map(|key| Ok(crossterm::event::Event::Key(key))),
+    )
+    .chain(futures_util::stream::once(Box::pin(confirm(Some(changed)))))
+    .chain(futures_util::stream::pending());
+    let (exit, app) = Box::pin(crate::tui_driver::run_scripted_tui(
+        &host,
+        &fixture.project(),
+        &resources,
+        app,
+        &mut keys,
+        true,
+    ))
+    .await
+    .expect("the loop reaches its idle recomposition");
+    assert!(
+        matches!(exit, InteractiveExit::CapabilitiesChanged),
+        "a refused trust schedules no extension rebuild"
+    );
+    assert!(
+        app.transcript.blocks().iter().any(|block| matches!(
+            block,
+            Block::Local(LocalResult::Message(report))
+                if matches!(report.as_ref(), smith_client::message_report::MessageReport::Error { message, .. }
+                    if message.contains("changed during review"))
+        )),
+        "{:?}",
+        app.transcript.blocks()
+    );
+    assert!(!admitted("other"));
+    resources.commands.extensions().shutdown().await;
+}

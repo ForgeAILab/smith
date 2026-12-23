@@ -310,6 +310,40 @@ fn update(
             added.join(", ")
         )?;
     }
+    for (label, modules) in [
+        ("added", &diff.added_process_modules),
+        ("removed", &diff.removed_process_modules),
+    ] {
+        for module in modules {
+            writeln!(
+                output,
+                "  {label} process module {}: {} · requested: {}",
+                module.id,
+                crate::plugins::process_target(module),
+                crate::plugins::requested_label(&module.capabilities)
+            )?;
+        }
+    }
+    for change in &diff.changed_process_modules {
+        let old = change.old.capabilities.labels();
+        let added = change
+            .new
+            .capabilities
+            .labels()
+            .into_iter()
+            .filter(|label| !old.contains(label))
+            .collect::<Vec<_>>();
+        writeln!(
+            output,
+            "  changed process module {}: old {} [{}]; new {} [{}]; newly requested capabilities [{}] require confirmation",
+            change.name,
+            crate::plugins::process_target(&change.old),
+            old.join(", "),
+            crate::plugins::process_target(&change.new),
+            change.new.capabilities.labels().join(", "),
+            added.join(", ")
+        )?;
+    }
     let data = store.data_directory(&update.installed.name)?;
     let root =
         store.install_directory(&update.installed.name, &update.prepared.inventory().digest)?;

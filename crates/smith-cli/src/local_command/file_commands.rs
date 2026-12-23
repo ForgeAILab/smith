@@ -13,12 +13,17 @@ use smith_tui::app::{App, PreparedSubmission};
 use super::CommandReport;
 
 /// The interactive host retains the catalog and its discovery roots.
+///
+/// It also carries the composition's extension context, whose executable
+/// commands join this registry, so `/extensions` and its trust and reload
+/// decisions see exactly the extensions this host composed.
 #[derive(Debug)]
 pub(crate) struct CommandContext {
     user_root: PathBuf,
     project: PathBuf,
     catalog: Mutex<CommandCatalog>,
     plugin_config: Option<smith_config::resolve::ResolvedConfig>,
+    extensions: std::sync::OnceLock<std::sync::Arc<crate::extensions::ExtensionContext>>,
 }
 
 impl CommandContext {
@@ -26,6 +31,7 @@ impl CommandContext {
         let trust = TrustStore::open(user_root).map_err(|error| error.message)?;
         Ok(Self {
             plugin_config: None,
+            extensions: std::sync::OnceLock::new(),
             user_root: user_root.to_path_buf(),
             project: project.to_path_buf(),
             catalog: Mutex::new(CommandCatalog::discover(
@@ -44,6 +50,22 @@ impl CommandContext {
         self.plugin_config = Some(config.clone());
         self.reload()?;
         Ok(self)
+    }
+
+    /// Binds the extension context this host composed; the first binding wins.
+    pub(crate) fn set_extensions(
+        &self,
+        extensions: std::sync::Arc<crate::extensions::ExtensionContext>,
+    ) {
+        let _ = self.extensions.set(extensions);
+    }
+
+    /// The composed extension context, or an empty one for a host composed
+    /// without extension discovery.
+    pub(crate) fn extensions(&self) -> std::sync::Arc<crate::extensions::ExtensionContext> {
+        self.extensions.get().cloned().unwrap_or_else(|| {
+            crate::extensions::ExtensionContext::empty(&self.user_root, &self.project)
+        })
     }
 
     pub(crate) fn catalog(&self) -> CommandCatalog {

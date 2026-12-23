@@ -99,16 +99,21 @@ pub(super) fn preflight_request(
         surface,
         catalog,
         &crate::modules::ModuleSessions::default(),
+        &crate::modules::process::ProcessHosting::listing(),
     )
+    .map(|(request, _)| request)
 }
 
-fn preflight_with_modules(
+/// The runtime request and the extension context it composed. Process
+/// extensions start only when `hosting` allows it.
+pub(super) fn preflight_with_modules(
     resolution: &Resolution,
     project: &std::path::Path,
     surface: HostSurface,
     catalog: Option<Arc<smith_config::catalog::CatalogSnapshot>>,
     sessions: &crate::modules::ModuleSessions,
-) -> Result<RuntimeRequest> {
+    hosting: &crate::modules::process::ProcessHosting,
+) -> Result<(RuntimeRequest, Arc<crate::extensions::ExtensionContext>)> {
     let workspace = ProjectWorkspace::new(project).map_err(|error| anyhow::anyhow!("{error}"))?;
     let catalog = catalog
         .map(|snapshot| crate::model_sync::catalog_for_resolution(resolution, snapshot))
@@ -157,14 +162,65 @@ fn preflight_with_modules(
     }
     let plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
         .resolve(&resolution.config, project)?;
+    let local = crate::extensions::LocalExtensions::discover(
+        &resolution.layout.user_dir,
+        project,
+        &crate::extensions::reserved_module_ids(),
+    );
+    let (wasm_modules, reports) = extension_composition(
+        resolution,
+        &resolution.config,
+        project,
+        &plugins,
+        &local,
+        sessions,
+        hosting,
+    )?;
     request.plugin_profiles.insert(
         resolution.config.agent.profile.name.clone(),
         smith_runtime::factory::PluginProfile {
-            wasm_modules: plugins.wasm_modules(&resolution.config, sessions)?,
+            wasm_modules,
             ..Default::default()
         },
     );
-    Ok(request)
+    let context = Arc::new(crate::extensions::ExtensionContext::new(
+        &resolution.layout.user_dir,
+        project,
+        local,
+        &resolution.extensions,
+        sessions,
+        reports,
+    ));
+    Ok((request, context))
+}
+
+/// Plugin WASM and process modules plus local extensions for one profile.
+fn extension_composition(
+    resolution: &Resolution,
+    config: &smith_config::resolve::ResolvedConfig,
+    project: &std::path::Path,
+    plugins: &crate::plugins::ActivePlugins,
+    local: &crate::extensions::LocalExtensions,
+    sessions: &crate::modules::ModuleSessions,
+    hosting: &crate::modules::process::ProcessHosting,
+) -> Result<(
+    smith_module::ModuleComposition,
+    Vec<smith_module::ModuleReport>,
+)> {
+    let mut composition = plugins.extension_modules(config, sessions, hosting)?;
+    let (extensions, reports) = local.compose(
+        &resolution.extensions,
+        &config.modules,
+        hosting,
+        &resolution.layout.user_dir,
+        project,
+        sessions,
+    );
+    composition.compiled.extend(extensions.compiled);
+    composition.known.extend(extensions.known);
+    composition.enabled.extend(extensions.enabled);
+    composition.settings.extend(extensions.settings);
+    Ok((composition, reports))
 }
 
 pub(super) async fn start_host(
@@ -234,12 +290,17 @@ async fn start_host_with_modules(
     for diagnostic in plugins.diagnostics() {
         eprintln!("{diagnostic}");
     }
-    let mut runtime = preflight_with_modules(
+    let hosting = crate::modules::process::ProcessHosting::session(
+        &resolution.config,
+        &resolution.extensions,
+    );
+    let (mut runtime, extensions) = preflight_with_modules(
         &resolution,
         &project,
         surface,
         Some(catalog.clone()),
         sessions,
+        &hosting,
     )
     .context("rooting the project workspace")?;
     runtime.web_search_session = web_search_session;
@@ -266,6 +327,7 @@ async fn start_host_with_modules(
         .map_err(|error| anyhow::anyhow!("{error}"))
         .context("discovering commands")?,
     );
+    commands.set_extensions(extensions.clone());
     let command_modules = smith_client::file_commands::contribution_modules(&commands.catalog());
 
     // Connections start here, beside the rest of session start, and nothing
@@ -294,6 +356,12 @@ async fn start_host_with_modules(
         .as_ref()
         .map_or_else(Vec::new, |context| context.trust_notices());
     mcp_trust_notices.extend(plugins.mcp_trust_notices(&resolution.config));
+    // Withheld and unreadable local extensions are named in unattended
+    // results; the terminal seeds its own notice from the same context. None
+    // of them was started.
+    if surface != HostSurface::Terminal {
+        mcp_trust_notices.extend(extensions.local().diagnostics());
+    }
 
     let mut root_plugins = plugins.profile(
         &resolution.config,
@@ -362,8 +430,22 @@ async fn start_host_with_modules(
             runtime.credentials.clone(),
             mcp.as_ref(),
         )?;
-        profile_plugins.wasm_modules =
-            child_plugins.wasm_modules(&child_resolution.config, sessions)?;
+        // Child sessions mount the same extensions; the session cache reuses
+        // every process module whose launch identity is unchanged.
+        let child_hosting = crate::modules::process::ProcessHosting::session(
+            &child_resolution.config,
+            &resolution.extensions,
+        );
+        profile_plugins.wasm_modules = extension_composition(
+            &resolution,
+            &child_resolution.config,
+            &project,
+            &child_plugins,
+            extensions.local(),
+            sessions,
+            &child_hosting,
+        )?
+        .0;
         runtime
             .plugin_profiles
             .insert(profile.name.clone(), profile_plugins);
@@ -792,6 +874,8 @@ async fn run_interactive_hosts(
     )> = None;
     let mut mcp: Option<Arc<crate::mcp::McpContext>> = None;
     let mut app: Option<crate::tui_driver::InteractiveApp> = None;
+    // A pending extension rebuild; `true` when it is a full reload.
+    let mut extension_change: Option<bool> = None;
     let mut wasm_sessions = crate::modules::ModuleSessions::default();
     let mut wasm_session_id: Option<String> = None;
     let mut web_search_session = Arc::new(smith_runtime::factory::WebSearchSession::default());
@@ -891,8 +975,27 @@ async fn run_interactive_hosts(
                 host_notice = Some(format!("capabilities unchanged · {error:#}"));
                 continue;
             }
+            // Keep the session: start it once more with every process
+            // extension withheld, and say why.
+            Err(error) if extension_change.is_some() => {
+                extension_change = None;
+                wasm_sessions.withhold_processes(format!(
+                    "withheld after a failed extension reload: {error:#}"
+                ));
+                host_notice = Some(format!(
+                    "extensions reload failed · {error:#}; process extensions stay withheld until the next /extensions reload"
+                ));
+                continue;
+            }
             Err(error) => return Err(error),
         };
+        if let Some(reload) = extension_change.take() {
+            host_notice = Some(crate::extensions::rebuild_notice(
+                &started.commands.extensions(),
+                started.host.runtime().module_report(),
+                reload,
+            ));
+        }
         if let Some((committed, notice)) = compaction_change.take() {
             committed.accept();
             host_notice = Some(notice);
@@ -990,7 +1093,8 @@ async fn run_interactive_hosts(
         }
         let terminal = terminal.as_mut().expect("entered terminal");
         let keys = keys.get_or_insert_with(crate::screen_runner::terminal_events);
-        let (exit, retained) = run_interactive(
+        let extensions = commands.extensions();
+        let outcome = run_interactive(
             terminal,
             app.take(),
             &host,
@@ -1022,7 +1126,11 @@ async fn run_interactive_hosts(
                 cache_miss_notices,
             },
         )
-        .await?;
+        .await;
+        // Every exit stops this composition's extension processes before the
+        // next host starts fresh ones, or before Smith exits.
+        extensions.shutdown().await;
+        let (exit, retained) = outcome?;
         app = Some(retained);
         match exit {
             InteractiveExit::CompactionSetting(action) => {
@@ -1095,6 +1203,15 @@ async fn run_interactive_hosts(
             }
             // Keep the selection and identity while recomposing tools after
             // a connection change or an account-disabled search rejection.
+            InteractiveExit::ExtensionsChanged { reload } => {
+                if reload {
+                    wasm_sessions.forget_processes();
+                }
+                extension_change = Some(reload);
+                resume = Some(current_session);
+                frozen_catalog = Some(catalog);
+                continue;
+            }
             InteractiveExit::CapabilitiesChanged | InteractiveExit::HostedSearchUnavailable => {
                 if matches!(exit, InteractiveExit::HostedSearchUnavailable) {
                     host_notice = Some(hosted_search_fallback_notice(web_search.0, web_search.1));

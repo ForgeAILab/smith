@@ -3888,6 +3888,7 @@ dependencies = [
  "smith-module-vision",
  "smith-module-web",
  "smith-plugin",
+ "smith-process-host",
  "smith-runtime",
  "smith-test-module",
  "smith-tools",

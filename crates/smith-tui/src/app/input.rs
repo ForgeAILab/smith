@@ -665,17 +665,23 @@ impl App {
                 None
             }
             KeyCode::Tab | KeyCode::Down => {
-                let count =
-                    commands::matches_with(self.composer.text(), &self.command_catalog).len();
+                let count = commands::matches_in(
+                    self.composer.text(),
+                    &self.command_catalog,
+                    &self.resources.module_commands,
+                )
+                .len();
                 if count > 0
                     && let Some(Overlay::Palette { selected, .. }) = &mut self.overlay
                 {
                     // Tab completes the highlighted entry — the same one Enter
                     // acts on — while Down only moves the highlight.
                     if key.code == KeyCode::Tab {
-                        let command =
-                            commands::matches_with(self.composer.text(), &self.command_catalog)
-                                [*selected % count];
+                        let command = commands::matches_in(
+                            self.composer.text(),
+                            &self.command_catalog,
+                            &self.resources.module_commands,
+                        )[*selected % count];
                         self.composer.replace(commands::completion_with(command));
                         self.overlay = None;
                     } else {
@@ -685,7 +691,11 @@ impl App {
                 None
             }
             KeyCode::BackTab | KeyCode::Up => {
-                let matches = commands::matches_with(self.composer.text(), &self.command_catalog);
+                let matches = commands::matches_in(
+                    self.composer.text(),
+                    &self.command_catalog,
+                    &self.resources.module_commands,
+                );
                 if !matches.is_empty()
                     && let Some(Overlay::Palette { selected, .. }) = &mut self.overlay
                 {
@@ -705,16 +715,28 @@ impl App {
                     self.overlay = None;
                     return self.on_composer_key(key);
                 }
-                let matches = commands::matches_with(self.composer.text(), &self.command_catalog);
+                let matches = commands::matches_in(
+                    self.composer.text(),
+                    &self.command_catalog,
+                    &self.resources.module_commands,
+                );
                 let selected = match &self.overlay {
                     Some(Overlay::Palette { selected, .. }) => *selected,
                     _ => return None,
                 };
                 let input = self.composer.text().to_owned();
-                match commands::parse_with(&input, &self.command_catalog) {
+                match commands::parse_in(
+                    &input,
+                    &self.command_catalog,
+                    &self.resources.module_commands,
+                ) {
                     Ok(command) => self.dispatch_parsed_input(command),
                     Err(message)
-                        if !commands::has_exact_name_with(&input, &self.command_catalog) =>
+                        if !commands::has_exact_name_in(
+                            &input,
+                            &self.command_catalog,
+                            &self.resources.module_commands,
+                        ) =>
                     {
                         let Some(command) = matches.get(selected).copied() else {
                             if let Some(Overlay::Palette { error, .. }) = &mut self.overlay {
@@ -723,7 +745,11 @@ impl App {
                             return None;
                         };
                         let completed = commands::completion_with(command);
-                        match commands::parse_with(&completed, &self.command_catalog) {
+                        match commands::parse_in(
+                            &completed,
+                            &self.command_catalog,
+                            &self.resources.module_commands,
+                        ) {
                             Ok(command) => {
                                 // Tab's argument separator does not belong in accepted history.
                                 let completed = completed.trim_end().to_owned();
@@ -868,7 +894,11 @@ impl App {
                 // `/…` is a local command and never reaches the provider.
                 if text.starts_with('/') {
                     self.follow_newest();
-                    return match commands::parse_with(self.composer.text(), &self.command_catalog) {
+                    return match commands::parse_in(
+                        self.composer.text(),
+                        &self.command_catalog,
+                        &self.resources.module_commands,
+                    ) {
                         Ok(command) => self.dispatch_parsed_input(command),
                         Err(error) => {
                             self.transcript.push_error(error);

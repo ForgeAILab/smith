@@ -54,6 +54,17 @@ pub(super) fn text(content: &str, width: u16, style: Style) -> Vec<Line<'static>
         .collect()
 }
 
+/// Wraps one line of differently styled spans with the report indentation.
+pub(super) fn spans(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
+    word_rows(line, usize::from(width).saturating_sub(2).max(1))
+        .into_iter()
+        .map(|mut line| {
+            line.spans.insert(0, Span::raw("  "));
+            line
+        })
+        .collect()
+}
+
 fn text_rows(content: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     content
         .split('\n')

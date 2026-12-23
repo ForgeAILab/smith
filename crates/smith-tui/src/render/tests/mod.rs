@@ -290,6 +290,9 @@ mod tests {
     mod modules_report {
         include!("modules_report.rs");
     }
+    mod extensions_report {
+        include!("extensions_report.rs");
+    }
     mod module_status {
         include!("module_status.rs");
     }

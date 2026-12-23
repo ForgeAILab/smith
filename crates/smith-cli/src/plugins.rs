@@ -113,6 +113,29 @@ pub(crate) fn with_known_plugins(request: ResolveRequest) -> Result<ResolveReque
                     .map(|id| format!("modules.\"{id}\".enabled")),
             }),
     );
+    request.known_modules.extend(
+        catalog
+            .entries
+            .iter()
+            .filter_map(|entry| entry.inventory.as_ref())
+            .flat_map(|inventory| inventory.process_modules.iter())
+            .map(|module| smith_config::resolve::KnownModule {
+                id: module.id.clone(),
+                default_enabled: true,
+                compiled_in: cfg!(feature = "process-extensions"),
+                legacy_enabled_key: None,
+            }),
+    );
+    let taken = request
+        .known_modules
+        .iter()
+        .map(|module| module.id.clone())
+        .collect::<BTreeSet<_>>();
+    let local = crate::extensions::known_modules(&user_root, &request.start_dir)
+        .into_iter()
+        .filter(|module| !taken.contains(&module.id))
+        .collect::<Vec<_>>();
+    request.known_modules.extend(local);
     Ok(request.with_known_plugins(catalog.known_plugins()))
 }
 
@@ -485,23 +508,54 @@ impl ActivePlugins {
 
 mod report;
 mod switch;
-pub(crate) use report::{inventory_components, mcp_target, source_label};
+pub(crate) use report::{
+    inventory_components, mcp_target, process_target, requested_label, source_label,
+};
 pub(crate) use switch::{commit_switch, prepare_switch, switch_outcome};
 
 pub(crate) mod wasm;
 impl ActivePlugins {
+    /// Plugin WASM and process modules for listings and preflight: process
+    /// modules appear, nothing starts.
+    #[cfg(test)]
     pub(crate) fn wasm_modules(
         &self,
         config: &ResolvedConfig,
         sessions: &crate::modules::ModuleSessions,
     ) -> Result<smith_module::ModuleComposition> {
+        self.extension_modules(
+            config,
+            sessions,
+            &crate::modules::process::ProcessHosting::listing(),
+        )
+    }
+
+    /// Plugin WASM and process modules; `hosting` decides whether process
+    /// modules may start.
+    pub(crate) fn extension_modules(
+        &self,
+        config: &ResolvedConfig,
+        sessions: &crate::modules::ModuleSessions,
+        hosting: &crate::modules::process::ProcessHosting,
+    ) -> Result<smith_module::ModuleComposition> {
+        self.extension_reports(config, sessions, hosting)
+            .map(|modules| modules.composition)
+    }
+
+    /// [`Self::extension_modules`] with each module's composition state.
+    pub(crate) fn extension_reports(
+        &self,
+        config: &ResolvedConfig,
+        sessions: &crate::modules::ModuleSessions,
+        hosting: &crate::modules::process::ProcessHosting,
+    ) -> Result<crate::modules::PluginModules> {
         crate::modules::plugin_composition(
             &self.entries,
             &self.user_root,
             &config.plugins,
             &config.modules,
             sessions,
+            hosting,
         )
-        .map(|modules| modules.composition)
     }
 }

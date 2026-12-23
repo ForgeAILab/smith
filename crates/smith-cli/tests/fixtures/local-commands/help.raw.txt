@@ -31,6 +31,7 @@ Primary
 /capabilities [deny ID|allow ID] — Show capabilities, or deny one for this session
 /skills [trust NAME|use NAME [task]] — List skills, activate one, or review project skill trust
 /commands [trust NAME|reload] — Show file commands, trust one, or reload the catalog
+/extensions [trust NAME|reload] — List extensions, trust one, or reload them
 /diff [SCOPE] — Inspect workspace changes
 /review [SCOPE] — Run a read-only change review
 /undo — Undo the last attributable turn
