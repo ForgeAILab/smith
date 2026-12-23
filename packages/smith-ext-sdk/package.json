@@ -1,0 +1,17 @@
+{
+  "name": "@smith/ext-sdk",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript SDK and stdio runner for Smith smith-ext/1 process extensions.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runner": "./src/runner.ts"
+  },
+  "bin": {
+    "smith-ext-runner": "./src/runner.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit"
+  }
+}
