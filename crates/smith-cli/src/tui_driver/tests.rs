@@ -552,15 +552,19 @@ fn confirmed_module_switch_waits_for_work_and_confirmation_to_finish() {
     };
     let mut pending = Some(request.clone());
     app.status.activity = Activity::Working;
-    assert!(super::module_switch_exit(&app, &mut pending).is_none());
+    assert!(super::module_switch_exit(&app, false, &mut pending).is_none());
     assert_eq!(pending.as_ref(), Some(&request));
     app.status.activity = Activity::Idle;
     app.confirm_module_switch(request.clone(), "reviewed preview".into());
-    assert!(super::module_switch_exit(&app, &mut pending).is_none());
+    assert!(super::module_switch_exit(&app, false, &mut pending).is_none());
     assert_eq!(pending.as_ref(), Some(&request));
     app.overlay = None;
-    assert!(matches!(super::module_switch_exit(&app, &mut pending),
-        Some(super::InteractiveExit::ModuleSwitch(applied)) if applied == request));
+    // An extension command still running would lose its result.
+    assert!(super::module_switch_exit(&app, true, &mut pending).is_none());
+    assert!(
+        matches!(super::module_switch_exit(&app, false, &mut pending),
+        Some(super::InteractiveExit::ModuleSwitch(applied)) if applied == request)
+    );
     assert!(pending.is_none());
 }
 
@@ -576,15 +580,19 @@ fn confirmed_plugin_switch_waits_for_work_and_confirmation_to_finish() {
     };
     let mut pending = Some(request.clone());
     app.status.activity = Activity::Working;
-    assert!(super::plugin_switch_exit(&app, &mut pending).is_none());
+    assert!(super::plugin_switch_exit(&app, false, &mut pending).is_none());
     assert_eq!(pending.as_ref(), Some(&request));
     app.status.activity = Activity::Idle;
     app.confirm_plugin_switch(request.clone(), "reviewed preview".into());
-    assert!(super::plugin_switch_exit(&app, &mut pending).is_none());
+    assert!(super::plugin_switch_exit(&app, false, &mut pending).is_none());
     assert_eq!(pending.as_ref(), Some(&request));
     app.overlay = None;
-    assert!(matches!(super::plugin_switch_exit(&app, &mut pending),
-        Some(super::InteractiveExit::PluginSwitch(applied)) if applied == request));
+    // An extension command still running would lose its result.
+    assert!(super::plugin_switch_exit(&app, true, &mut pending).is_none());
+    assert!(
+        matches!(super::plugin_switch_exit(&app, false, &mut pending),
+        Some(super::InteractiveExit::PluginSwitch(applied)) if applied == request)
+    );
     assert!(pending.is_none());
 }
 

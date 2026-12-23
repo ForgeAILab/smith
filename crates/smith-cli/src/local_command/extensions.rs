@@ -293,10 +293,12 @@ pub(crate) fn present(app: &mut App, finished: FinishedCommand) -> Option<Action
                 text,
                 display_label,
             }),
-        ) => Some(app.submit_prepared(PreparedSubmission::from_file_command(
-            display_label.unwrap_or_else(|| format!("/{qualified_name}")),
-            text,
-        ))),
+        ) => Some(
+            app.submit_beside_draft(PreparedSubmission::from_file_command(
+                display_label.unwrap_or_else(|| format!("/{qualified_name}")),
+                text,
+            )),
+        ),
         (_, Ok(CommandOutcome::NoOp)) => None,
         (qualified_name, outcome) => {
             app.show_local_report(message_result(&qualified_name, outcome));

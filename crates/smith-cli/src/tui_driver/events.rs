@@ -480,10 +480,18 @@ impl TuiLoop<'_> {
                 return Ok(Some(InteractiveExit::CatalogChanged(snapshot)));
             }
         }
-        if let Some(exit) = super::module_switch_exit(&self.app, &mut self.pending_module_switch) {
+        if let Some(exit) = super::module_switch_exit(
+            &self.app,
+            !self.module_commands.is_empty(),
+            &mut self.pending_module_switch,
+        ) {
             return Ok(Some(exit));
         }
-        if let Some(exit) = super::plugin_switch_exit(&self.app, &mut self.pending_plugin_switch) {
+        if let Some(exit) = super::plugin_switch_exit(
+            &self.app,
+            !self.module_commands.is_empty(),
+            &mut self.pending_plugin_switch,
+        ) {
             return Ok(Some(exit));
         }
         // Re-read on the way to the screen rather than at each site

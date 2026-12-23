@@ -886,3 +886,49 @@ fn an_unknown_module_id_is_named_when_the_terminal_opens() {
         assert!(shown.contains("did you mean `web`"), "{shown}");
     });
 }
+
+/// A prompt an extension returns late must not touch what the user types.
+#[cfg(all(unix, feature = "process-extensions"))]
+#[tokio::test]
+async fn a_late_extension_prompt_leaves_the_draft_alone() {
+    use futures_util::StreamExt;
+
+    let fixture = ExtensionFixture::new();
+    let root = write_mock_extension(&fixture.user_extensions(), "relay", "1", None, "{}");
+    let script = std::fs::read_to_string(root.join("mock.sh")).unwrap();
+    let run = r#"*'"method":"command/run"'*)"#;
+    std::fs::write(
+        root.join("mock.sh"),
+        script.replace(run, &format!("{run}\n      sleep 1")),
+    )
+    .unwrap();
+    let sessions = ModuleSessions::default();
+    let (host, resources) = fixture.start(&sessions).await;
+    let app = fixture.app(&host, &resources).await;
+    let mut keys = futures_util::stream::iter(
+        typed("/relay:ship")
+            .into_iter()
+            .chain(
+                "half a thought"
+                    .chars()
+                    .map(|ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)),
+            )
+            .map(|key| Ok(crossterm::event::Event::Key(key)))
+            .collect::<Vec<_>>(),
+    )
+    .chain(futures_util::stream::pending());
+    let (_, app) = Box::pin(crate::tui_driver::run_scripted_tui(
+        &host,
+        &fixture.project(),
+        &resources,
+        app,
+        &mut keys,
+        true,
+    ))
+    .await
+    .expect("the loop reaches its idle recomposition");
+    let shown = format!("{:?}", app.transcript.blocks());
+    assert!(shown.contains("shipped by relay 1"), "{shown}");
+    assert_eq!(app.composer.text(), "half a thought");
+    resources.commands.extensions().shutdown().await;
+}

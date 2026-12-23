@@ -466,6 +466,14 @@ impl App {
 
     /// Accepts host-prepared input through the ordinary composer submission path.
     pub fn submit_prepared(&mut self, submission: PreparedSubmission) -> Action {
+        self.composer.record_current();
+        self.composer.clear();
+        self.submit_beside_draft(submission)
+    }
+
+    /// Submits a prompt that did not come from the composer and may arrive
+    /// while the user is typing something else: the draft stays as it is.
+    pub fn submit_beside_draft(&mut self, submission: PreparedSubmission) -> Action {
         let target = if self.is_busy() {
             SubmissionTarget::Steer {
                 expected_turn: self.live_turn.active_turn.clone(),
@@ -473,8 +481,6 @@ impl App {
         } else {
             SubmissionTarget::WholeTurn
         };
-        self.composer.record_current();
-        self.composer.clear();
         self.follow_newest();
         Action::Submit { submission, target }
     }

@@ -834,9 +834,14 @@ pub(super) fn reconfigure_exit(app: &mut App, command: SessionControl) -> Option
 /// Keeps a confirmed module edit pending until the serving composition is idle.
 pub(super) fn module_switch_exit(
     app: &App,
+    commands_running: bool,
     pending: &mut Option<smith_client::commands::ModuleSwitchRequest>,
 ) -> Option<InteractiveExit> {
-    if app.is_busy() || app.has_pending_input() || app.has_pending_prompt() || app.overlay.is_some()
+    if commands_running
+        || app.is_busy()
+        || app.has_pending_input()
+        || app.has_pending_prompt()
+        || app.overlay.is_some()
     {
         return None;
     }
@@ -846,9 +851,14 @@ pub(super) fn module_switch_exit(
 /// Keeps a confirmed plugin edit pending until the serving composition is idle.
 pub(super) fn plugin_switch_exit(
     app: &App,
+    commands_running: bool,
     pending: &mut Option<smith_client::commands::PluginSwitchRequest>,
 ) -> Option<InteractiveExit> {
-    if app.is_busy() || app.has_pending_input() || app.has_pending_prompt() || app.overlay.is_some()
+    if commands_running
+        || app.is_busy()
+        || app.has_pending_input()
+        || app.has_pending_prompt()
+        || app.overlay.is_some()
     {
         return None;
     }
