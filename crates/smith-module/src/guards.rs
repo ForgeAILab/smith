@@ -107,7 +107,9 @@ impl ModelInterceptor for BoundedModelPatch {
 }
 
 /// Keeps finite in-range sampling and an output ceiling no higher than the
-/// planned request's. Tool choice and reasoning changes are dropped.
+/// planned request's. A sampling value that is absent or out of range leaves
+/// the planned one, because the runtime replaces both values together. Tool
+/// choice and reasoning changes are dropped.
 pub fn narrow_model_patch(
     patch: ModelRequestPatch,
     request: &ProviderRequest,
@@ -128,10 +130,12 @@ pub fn narrow_model_patch(
         sampling: patch.sampling.map(|sampling| Sampling {
             temperature: sampling
                 .temperature
-                .filter(|value| value.is_finite() && (0.0..=2.0).contains(value)),
+                .filter(|value| value.is_finite() && (0.0..=2.0).contains(value))
+                .or(request.sampling.temperature),
             top_p: sampling
                 .top_p
-                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0),
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0)
+                .or(request.sampling.top_p),
         }),
         reasoning: None,
         max_output_tokens,
@@ -212,9 +216,21 @@ mod tests {
             }),
             ..Default::default()
         };
-        let sampling = narrow_model_patch(patch, &request(None)).sampling.unwrap();
+        let sampling = narrow_model_patch(patch.clone(), &request(None))
+            .sampling
+            .unwrap();
         assert_eq!(sampling.temperature, None);
         assert_eq!(sampling.top_p, None);
+
+        // Dropping a bad value must not clear what the user configured.
+        let mut configured = request(None);
+        configured.sampling = Sampling {
+            temperature: Some(0.3),
+            top_p: Some(0.8),
+        };
+        let sampling = narrow_model_patch(patch, &configured).sampling.unwrap();
+        assert_eq!(sampling.temperature, Some(0.3));
+        assert_eq!(sampling.top_p, Some(0.8));
     }
 
     #[test]
