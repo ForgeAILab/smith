@@ -275,6 +275,26 @@ pub struct LocalExtensionProblem {
     pub reason: String,
 }
 
+/// A launch target as reviews and listings show it: the program, then each
+/// argument, on one line.
+///
+/// Both come from a manifest the reader is about to judge. Anything that
+/// could imitate other text (a newline, an escape, an invisible or
+/// right-to-left character) is shown quoted and escaped, never as itself.
+pub fn launch_label(program: &str, args: &[String]) -> String {
+    std::iter::once(program)
+        .chain(args.iter().map(String::as_str))
+        .map(|part| {
+            let quoted = format!("{part:?}");
+            let plain = !part.is_empty()
+                && !part.contains(char::is_whitespace)
+                && quoted[1..quoted.len() - 1] == *part;
+            if plain { part.to_owned() } else { quoted }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Everything found in the user and project extension directories.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LocalExtensionDiscovery {

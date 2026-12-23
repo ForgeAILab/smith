@@ -137,12 +137,10 @@ impl ProcessModuleComponent {
             ProcessEntryKind::Entry { relative, .. } => format!("./{relative}"),
             ProcessEntryKind::Command { command, .. } => command.clone(),
         };
-        let mut label = format!("process {head}");
-        for arg in self.args() {
-            label.push(' ');
-            label.push_str(arg);
-        }
-        label
+        format!(
+            "process {}",
+            smith_config::extensions::launch_label(&head, self.args())
+        )
     }
 
     /// Declared launch arguments, for either declaration form.

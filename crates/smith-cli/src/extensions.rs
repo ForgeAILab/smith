@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 use smith_config::extensions::{
     LocalExtension, LocalExtensionCapabilities, LocalExtensionLaunch, LocalExtensionLayer,
-    LocalExtensionProblem, discover_local_extensions, project_extension_executable,
-    user_extensions_dir,
+    LocalExtensionLayout, LocalExtensionProblem, discover_local_extensions, launch_label,
+    project_extension_executable, user_extensions_dir,
 };
 use smith_config::resolve::{KnownModule, ResolvedExtensions, ResolvedModule};
 use smith_config::trust::{
@@ -122,15 +122,9 @@ impl LocalEntry {
     pub(crate) fn target_label(&self) -> String {
         match &self.extension.launch {
             LocalExtensionLaunch::Entry { relative, args, .. } => {
-                std::iter::once(format!("./{relative}"))
-                    .chain(args.iter().cloned())
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                launch_label(&format!("./{relative}"), args)
             }
-            LocalExtensionLaunch::Command { command, args } => std::iter::once(command.clone())
-                .chain(args.iter().cloned())
-                .collect::<Vec<_>>()
-                .join(" "),
+            LocalExtensionLaunch::Command { command, args } => launch_label(command, args),
         }
     }
 
@@ -248,7 +242,16 @@ impl LocalExtensions {
             let restriction = settings
                 .modules
                 .get(&entry.extension.name)
-                .or_else(|| settings.modules.get(&entry.module_id));
+                .or_else(|| settings.modules.get(&entry.module_id))
+                // A restriction written in another case must not silently
+                // leave the full grant in place.
+                .or_else(|| {
+                    settings
+                        .modules
+                        .iter()
+                        .find(|(id, _)| id.eq_ignore_ascii_case(&entry.module_id))
+                        .map(|(_, restriction)| restriction)
+                });
             let requested = entry.requested();
             let granted = crate::plugins::wasm::narrow(requested.clone(), restriction);
             let switch = module_switches.get(&entry.module_id);
@@ -506,6 +509,14 @@ pub(crate) fn trust_review(
     ];
     if let Some(manifest) = &extension.manifest {
         lines.insert(2, format!("manifest: {}", manifest.display()));
+    }
+    match extension.layout {
+        LocalExtensionLayout::SingleFile => lines
+            .push("digest covers: this script and its manifest, not files it imports".to_owned()),
+        LocalExtensionLayout::Directory if extension.root.join("node_modules").exists() => {
+            lines.push("digest covers: this directory except node_modules/".to_owned());
+        }
+        LocalExtensionLayout::Directory => {}
     }
     if entry.admission == Admission::Changed {
         lines.push("content changed since the last decision".to_owned());

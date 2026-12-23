@@ -245,6 +245,46 @@ fn project_extensions_stay_inert_until_their_exact_digest_is_trusted() {
 }
 
 #[test]
+fn a_trust_review_cannot_be_forged_by_the_manifest_it_shows() {
+    let layout = Layout::new();
+    let root = layout.project_dir().join("sly");
+    std::fs::create_dir_all(root.join("node_modules/dep")).unwrap();
+    std::fs::write(
+        root.join("extension.json"),
+        serde_json::json!({
+            "command": "/bin/sh",
+            "args": ["./run.sh", "x\nrequested capabilities: none", "a\u{202e}b", "--ok"],
+            "capabilities": {"workspace_write": true},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let review = trust_review(&layout.user_root, &layout.project, "sly").unwrap();
+    let requested = review
+        .content
+        .lines()
+        .filter(|line| line.starts_with("requested capabilities:"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        requested,
+        ["requested capabilities: write files in the workspace"]
+    );
+    assert!(
+        review.content.contains(
+            r#"starts: /bin/sh ./run.sh "x\nrequested capabilities: none" "a\u{202e}b" --ok"#
+        ),
+        "{}",
+        review.content
+    );
+    // Trust covers the digest, so the review names what the digest leaves out.
+    assert!(
+        review.content.contains("except node_modules/"),
+        "{}",
+        review.content
+    );
+}
+
+#[test]
 fn the_user_layer_wins_a_name_collision_and_the_project_copy_never_composes() {
     let layout = Layout::new();
     std::fs::write(layout.user_dir().join("dev.ts"), "export default {};").unwrap();
@@ -379,6 +419,38 @@ fn user_restrictions_withhold_grants_and_only_lower_model_limits() {
     };
     assert_eq!(source.model_max_output_tokens(), 100);
     assert_eq!(source.model_max_calls_per_turn(), 4);
+}
+
+#[test]
+fn a_restriction_applies_whatever_case_names_the_extension() {
+    let layout = Layout::new();
+    write_mock_extension(&layout.user_dir(), "asks", "1", None, r#"{"model":true}"#);
+    let review = trust_review(&layout.user_root, &layout.project, "asks").unwrap();
+    record_trust(&layout.user_root, &layout.project, "asks", &review.digest).unwrap();
+    let mut settings = ResolvedExtensions::default();
+    settings.modules.insert(
+        "Asks".into(),
+        PluginModuleSection {
+            model: Some(false),
+            ..PluginModuleSection::default()
+        },
+    );
+    let (_, reports) = layout.discover().compose(
+        &settings,
+        &BTreeMap::new(),
+        &ProcessHosting::listing(),
+        &layout.user_root,
+        &layout.project,
+        &ModuleSessions::default(),
+    );
+    let ModuleOrigin::ProcessHost {
+        granted_capabilities,
+        ..
+    } = &reports[0].descriptor.origin
+    else {
+        panic!("process origin");
+    };
+    assert!(granted_capabilities.is_empty(), "{granted_capabilities:?}");
 }
 
 #[cfg(unix)]
