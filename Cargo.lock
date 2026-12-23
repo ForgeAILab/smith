@@ -4109,6 +4109,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "smith-process-host"
+version = "0.8.2"
+dependencies = [
+ "agent-runtime",
+ "agent-runtime-core",
+ "agent-runtime-mcp",
+ "agent-runtime-registry",
+ "agent-runtime-testkit",
+ "async-trait",
+ "base64 0.22.1",
+ "jsonschema",
+ "nix 0.31.3",
+ "serde",
+ "serde_json",
+ "smith-ext-broker",
+ "smith-module",
+ "smith-runtime",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "smith-runtime"
 version = "0.8.2"
 dependencies = [

@@ -1,0 +1,45 @@
+[package]
+name = "smith-process-host"
+description = "Capability-brokered subprocess extension host (smith-ext/1) adapting extension processes onto Smith's module contract."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# Deterministic `smith-ext/1` extension used by the conformance tests. It
+# speaks the protocol over stdio exactly like a real extension process.
+[[bin]]
+name = "smith-ext-mock"
+path = "tests/fixtures/mock_extension.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+smith-module = { workspace = true }
+smith-ext-broker = { workspace = true }
+smith-runtime = { workspace = true }
+agent-runtime = { workspace = true }
+agent-runtime-core = { workspace = true }
+agent-runtime-mcp = { workspace = true }
+agent-runtime-registry = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+jsonschema = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["signal"] }
+
+[dev-dependencies]
+agent-runtime-testkit = { workspace = true }
+tempfile = { workspace = true }

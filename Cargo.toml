@@ -7,6 +7,7 @@ members = [
     "crates/smith-module",
     "crates/smith-ext-broker",
     "crates/smith-wasm-host",
+    "crates/smith-process-host",
     "crates/smith-module-sdk",
     "crates/smith-plugin",
     "crates/test-support/module-fixture",
@@ -41,6 +42,7 @@ jsonschema = { version = "=0.28.3", default-features = false }
 wit-bindgen = { version = "=0.46.0", default-features = false, features = ["macros", "realloc", "std"] }
 smith-ext-broker = { path = "crates/smith-ext-broker", version = "0.8.2" }
 smith-wasm-host = { path = "crates/smith-wasm-host", version = "0.8.2" }
+smith-process-host = { path = "crates/smith-process-host", version = "0.8.2" }
 # Patched LTS compatible with Rust 1.88; measured features only (see WASM design gate).
 wasmtime = { version = "=36.0.21", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 smith-plugin = { path = "crates/smith-plugin", version = "0.8.2" }
