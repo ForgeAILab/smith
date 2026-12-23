@@ -126,7 +126,7 @@ pub fn js_runtime_command(
     };
     let runner = text(runner)?;
     let entry = text(entry)?;
-    let args = match RuntimeKind::of(runtime) {
+    let args = match RuntimeKind::of(runtime)? {
         RuntimeKind::Deno => vec![
             "run".into(),
             "--quiet".into(),
@@ -139,9 +139,7 @@ pub fn js_runtime_command(
         RuntimeKind::Node(version) => {
             let mut args = Vec::new();
             // Type stripping is unflagged from 22.18 and 23.6.
-            if version.is_none_or(|version| {
-                version < (22, 18, 0) || ((23, 0, 0)..(23, 6, 0)).contains(&version)
-            }) {
+            if version < (22, 18, 0) || ((23, 0, 0)..(23, 6, 0)).contains(&version) {
                 args.push("--experimental-strip-types".into());
             }
             args.push("--disable-warning=ExperimentalWarning".into());
@@ -153,7 +151,6 @@ pub fn js_runtime_command(
             .map(|flag| format!("{flag}={EMPTY_CONFIG}"))
             .chain([runner, entry])
             .collect(),
-        RuntimeKind::Other => vec![runner, entry],
     };
     Ok((runtime.to_path_buf(), args))
 }
@@ -162,35 +159,30 @@ pub fn js_runtime_command(
 enum RuntimeKind {
     Bun,
     Deno,
-    Node(Option<Version>),
-    /// Something else the user configured. Smith cannot know which project
-    /// files it reads, so it gets no extra arguments.
-    Other,
+    Node(Version),
 }
 
 impl RuntimeKind {
     /// Asks the executable, because its name need not say: `bun-1.2` is Bun,
-    /// and so is the `node` that Bun installs.
-    fn of(runtime: &Path) -> Self {
-        let name = runtime
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        match name.as_str() {
-            "bun" => return Self::Bun,
-            "deno" => return Self::Deno,
+    /// and so is the `node` that Bun installs. One that does not answer is
+    /// refused: Smith cannot know which unreviewed project files it would read.
+    fn of(runtime: &Path) -> Result<Self, ProcessError> {
+        match runtime.file_stem().and_then(|stem| stem.to_str()) {
+            Some("bun") => return Ok(Self::Bun),
+            Some("deno") => return Ok(Self::Deno),
             _ => {}
         }
         let text = version_text(runtime).unwrap_or_default();
-        if text.starts_with("deno ") {
-            Self::Deno
-        } else if text.starts_with('v') || (name == "node" && parse_version(&text).is_none()) {
-            Self::Node(parse_version(&text))
-        } else if parse_version(&text).is_some() {
-            Self::Bun
-        } else {
-            Self::Other
+        match parse_version(&text) {
+            _ if text.starts_with("deno ") => Ok(Self::Deno),
+            Some(version) if text.starts_with('v') => Ok(Self::Node(version)),
+            Some(_) => Ok(Self::Bun),
+            None => Err(ProcessError::RuntimeNotFound(format!(
+                "`{}` did not say which JavaScript runtime it is when asked with `--version`, so \
+                 Smith cannot keep unreviewed project configuration away from it and does not \
+                 start it; {SETUP_HINT}",
+                runtime.display()
+            ))),
         }
     }
 }
@@ -225,23 +217,35 @@ fn node_version(node: &Path) -> Option<Version> {
     parse_version(&version_text(node)?)
 }
 
-/// `<runtime> --version`, bounded so a wedged binary cannot stall startup.
+/// `<runtime> --version`. A wedged binary cannot stall startup, and is stopped.
 fn version_text(runtime: &Path) -> Option<String> {
-    let runtime = runtime.to_path_buf();
+    use std::io::Read as _;
+
+    let mut child = std::process::Command::new(runtime)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    std::thread::Builder::new()
+    let reader = std::thread::Builder::new()
         .name("smith-ext-runtime-version".into())
         .spawn(move || {
-            let output = std::process::Command::new(runtime)
-                .arg("--version")
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .output();
-            let _ = sender.send(output);
-        })
-        .ok()?;
-    let output = receiver.recv_timeout(VERSION_PROBE).ok()?.ok()?;
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            let mut text = String::new();
+            let read = stdout.take(4096).read_to_string(&mut text);
+            let _ = sender.send(read.ok().map(|_| text));
+        });
+    let text = reader
+        .ok()
+        .and_then(|_| receiver.recv_timeout(VERSION_PROBE).ok())
+        .flatten();
+    if text.is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    Some(text?.trim().to_owned())
 }
 
 fn parse_version(text: &str) -> Option<Version> {
@@ -388,6 +392,23 @@ mod tests {
         let (_, args) =
             js_runtime_command(&shim, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
         assert_eq!(args[0], "--config=/dev/null");
+        // One that does not say gets no protection, so it does not start.
+        let started = std::time::Instant::now();
+        for (name, script) in [
+            ("silent", "#!/bin/sh\nexit 0\n"),
+            ("python", "#!/bin/sh\necho 'Python 3.14.0'\n"),
+            ("wedged", "#!/bin/sh\nexec sleep 30\n"),
+        ] {
+            let unknown = fake_bin(dir.path(), name, script);
+            let error = js_runtime_command(&unknown, Path::new("runner.ts"), Path::new("ext.ts"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(name) && error.contains("--version"),
+                "{error}"
+            );
+        }
+        assert!(started.elapsed() < Duration::from_secs(20));
         let deno = fake_bin(dir.path(), "deno", "#!/bin/sh\nexit 0\n");
         let (_, args) =
             js_runtime_command(&deno, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
