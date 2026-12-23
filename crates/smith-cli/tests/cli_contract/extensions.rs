@@ -475,7 +475,7 @@ fn processes_an_extension_started_stop_with_it() {
 #[cfg(all(unix, feature = "process-extensions"))]
 #[test]
 fn credentials_of_a_child_only_plugin_stay_out_of_extensions() {
-    let fixture = Fixture::with_private_user_config(&format!(
+    plugin_credentials_stay_out_of_extensions(&format!(
         "{}{}",
         super::CONFIG,
         r#"
@@ -488,6 +488,36 @@ use = ["child"]
 enabled = true
 "#
     ));
+}
+
+/// The advisor's own profile is neither the main one nor a child.
+#[cfg(all(unix, feature = "process-extensions"))]
+#[test]
+fn credentials_of_an_advisor_only_plugin_stay_out_of_extensions() {
+    plugin_credentials_stay_out_of_extensions(&format!(
+        "{}{}",
+        super::CONFIG.replacen(
+            "[profiles.dev]\n",
+            "[profiles.dev]\nadvisor = \"mentor\"\n",
+            1
+        ),
+        r#"
+[profiles.mentor]
+provider = "local"
+model = "example-model"
+use = ["main"]
+
+[profiles.mentor.plugins.docs]
+enabled = true
+"#
+    ));
+}
+
+/// Installs a plugin whose MCP server needs `DOCS_KEY`, switches it off for the
+/// main profile, and checks what an extension of the main session inherits.
+#[cfg(all(unix, feature = "process-extensions"))]
+fn plugin_credentials_stay_out_of_extensions(config: &str) {
+    let fixture = Fixture::with_private_user_config(config);
     let root = fixture.project.path().join("docs-plugin");
     std::fs::create_dir_all(root.join(".smith-plugin")).unwrap();
     std::fs::write(
