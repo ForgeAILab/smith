@@ -1,0 +1,16 @@
+{
+  "name": "ext-second-opinion-ts",
+  "version": "0.1.0",
+  "description": "Ask the session's active model for a second opinion using brokered session_history and model.complete",
+  "modules": [
+    {
+      "process": {
+        "entry": "./index.ts"
+      },
+      "capabilities": {
+        "model": true,
+        "session_history": true
+      }
+    }
+  ]
+}

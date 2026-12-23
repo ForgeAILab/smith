@@ -6,8 +6,9 @@ Smith does not treat every extension mechanism as the same trust boundary.
 | --- | --- | --- |
 | Smith built-in | In-process Rust | Product-trusted; prepared calls still pass central authorization |
 | Trusted native embedding | In-process `Arc<dyn Tool>` | Full ambient same-user process authority; explicitly not sandboxed |
+| Sandboxed WASM module | In-process Wasmtime component | No ambient WASI/OS access; capability-brokered host calls only |
+| Process extension (`smith-ext/1`) | Separate subprocess under watchdog | Explicit executable trust (like MCP), scrubbed credentials, off-terminal stderr, capability-brokered Smith services; labelled `process`, never `sandboxed` |
 | MCP server | Separate process or remote HTTP service | Explicit executable trust plus conservative per-tool external read/write, endpoint network, and egress authority |
-| User-installed executable plugin | Capability-brokered subprocess | Not available yet; executable declarations fail closed until the broker is running |
 | Skill | Parsed bounded content | No executable or approval authority |
 | Declarative panel | Bounded client data | No renderer memory or runtime handle |
 
@@ -52,8 +53,8 @@ one `diagnostics` line per failed server. Healthy chatter adds nothing to the
 screen. A tool call to a dead server still returns the shared MCP client's
 error; server stderr is not passed to the model.
 
-The reserved process protocol maps tool, skill, command, redaction-safe
-observer, and declarative-panel contributions into bounded messages. It must
-broker cancellation, lifecycle, filesystem handles, endpoint-scoped network,
-secret use, and approval requests. Smith exposes no public executable-plugin
-surface until that implementation exists; declarations alone grant nothing.
+The `smith-ext/1` subprocess protocol maps tools, executable slash commands,
+all six Agent Runtime harness pipeline phases, redaction-safe `SmithEvent`
+observers, watchers, and cached status items onto bounded newline-delimited
+JSON-RPC 2.0 messages, sharing `smith-ext-broker` with WASM modules. See
+[Process extensions](process-extensions.md) and [WASM modules](wasm-modules.md).

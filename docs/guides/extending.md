@@ -62,6 +62,22 @@ inactive, with the reason. When a fix is available, they also show a hint.
 `/modules <id> on` or `/modules <id> off` edits the user config, asks to
 confirm, and rebuilds the session.
 
+## Process extensions and local reload
+
+For TypeScript or polyglot extensions with tools, executable slash commands,
+harness pipeline hooks, and push event observers, place a file under
+`~/.smith/extensions/` (or `.smith/extensions/` in a project, gated by
+`/extensions trust <name>`), or declare a `"process"` module in a plugin's
+`.smith-plugin/plugin.json`:
+
+- `/extensions` lists local and plugin extensions with tier, health,
+  capabilities, and stderr tails.
+- `/extensions trust <name>` reviews and trusts a project extension.
+- `/extensions reload` re-scans local extensions and rebuilds at the next safe
+  idle boundary.
+
+See [Process extensions](../process-extensions.md).
+
 ## Capabilities
 
 `/capabilities` lists the tools and skills offered in this session.

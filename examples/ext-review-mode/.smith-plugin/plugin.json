@@ -1,0 +1,13 @@
+{
+  "name": "ext-review-mode",
+  "version": "0.1.0",
+  "description": "Toggleable read-only review mode using executable commands, ToolViewResolver, ContextContributor, EventObserver, and StatusItem",
+  "modules": [
+    {
+      "process": {
+        "entry": "./index.ts"
+      },
+      "capabilities": {}
+    }
+  ]
+}
