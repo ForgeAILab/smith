@@ -107,10 +107,13 @@ const EMPTY_CONFIG: &str = "NUL";
 /// The program and arguments that run `entry` through the SDK `runner` with
 /// a resolved JavaScript `runtime`.
 ///
-/// Bun otherwise reads `bunfig.toml` from the working directory and runs its
-/// `preload` scripts first. A single-file project extension runs in
-/// `.smith/extensions/`, where that file is repository content the trusted
-/// digest does not cover, so Bun gets an empty configuration instead.
+/// Bun otherwise reads three files from the working directory before or while
+/// it runs the entry: `bunfig.toml` (whose `preload` scripts run first),
+/// `tsconfig.json`, also from a parent directory (whose `paths` can replace any
+/// import), and `.env`. A single-file project extension runs in
+/// `.smith/extensions/`, where all three are repository content the trusted
+/// digest does not cover, so Bun gets an empty file for each. Deno's
+/// configuration can replace imports the same way and is switched off.
 pub fn js_runtime_command(
     runtime: &Path,
     runner: &Path,
@@ -132,6 +135,7 @@ pub fn js_runtime_command(
         "deno" => vec![
             "run".into(),
             "--quiet".into(),
+            "--no-config".into(),
             "--allow-read".into(),
             "--allow-env".into(),
             runner,
@@ -149,7 +153,11 @@ pub fn js_runtime_command(
             args.extend([runner, entry]);
             args
         }
-        "bun" => vec![format!("--config={EMPTY_CONFIG}"), runner, entry],
+        "bun" => ["--config", "--tsconfig-override", "--env-file"]
+            .into_iter()
+            .map(|flag| format!("{flag}={EMPTY_CONFIG}"))
+            .chain([runner, entry])
+            .collect(),
         _ => vec![runner, entry],
     };
     Ok((runtime.to_path_buf(), args))
@@ -310,7 +318,16 @@ mod tests {
         let (program, args) =
             js_runtime_command(&bun, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
         assert_eq!(program, bun);
-        assert_eq!(args, ["--config=/dev/null", "runner.ts", "ext.ts"]);
+        assert_eq!(
+            args,
+            [
+                "--config=/dev/null",
+                "--tsconfig-override=/dev/null",
+                "--env-file=/dev/null",
+                "runner.ts",
+                "ext.ts"
+            ]
+        );
         let (_, args) =
             js_runtime_command(&old_node, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
         assert_eq!(args[0], "--experimental-strip-types");
@@ -319,5 +336,6 @@ mod tests {
         let (_, args) =
             js_runtime_command(&deno, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
         assert_eq!(args[0], "run");
+        assert!(args.contains(&"--no-config".to_owned()));
     }
 }

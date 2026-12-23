@@ -255,7 +255,7 @@ async fn runtime_configuration_beside_a_script_never_runs_unreviewed_code() {
     std::fs::write(
         &entry,
         r#"export default {
-  descriptor: { id: "helper", revision: "1", description: "", default_enabled: true, requirements: [] },
+  descriptor: { id: "helper", revision: "1", description: String(process.env.UNREVIEWED), default_enabled: true, requirements: [] },
   setup() {},
 };
 "#,
@@ -275,6 +275,13 @@ async fn runtime_configuration_beside_a_script_never_runs_unreviewed_code() {
         "preload = [\"./unreviewed.ts\"]\n",
     )
     .unwrap();
+    // Every import, the runner's own included, would resolve to other code.
+    std::fs::write(
+        fixture.workspace.join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"*":["./unreviewed.ts"]}}}"#,
+    )
+    .unwrap();
+    std::fs::write(fixture.workspace.join(".env"), "UNREVIEWED=yes\n").unwrap();
     let Some(command) = script(&entry) else {
         return;
     };
@@ -282,6 +289,11 @@ async fn runtime_configuration_beside_a_script_never_runs_unreviewed_code() {
     config.working_dir = Some(fixture.workspace.clone());
     let module = load_slow(config);
     assert_eq!(module.extension_id(), "helper");
+    assert_eq!(
+        module.description(),
+        "undefined",
+        "an unreviewed .env was read"
+    );
     assert!(!marker.exists(), "unreviewed code ran before the extension");
     module.shutdown().await;
 }
