@@ -20,6 +20,9 @@ import {
 } from "./protocol.ts";
 import { ExtensionContext, type ExtensionModule, type RegisteredHandlers } from "./sdk.ts";
 
+/** How long a stopping extension waits for running handlers. */
+const STOP_GRACE_MS = 200;
+
 function requireString(obj: Record<string, unknown>, key: string): string {
   const value = obj[key];
   if (typeof value !== "string") {
@@ -78,8 +81,15 @@ export class ExtensionServer {
       }
     }
 
-    await Promise.allSettled(inFlight);
+    // No reply can arrive any more. Handlers waiting for one must fail first,
+    // or this would wait for them and they for it.
     this.#host.rejectAllPending("Extension transport closed");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((done) => {
+      timer = setTimeout(done, STOP_GRACE_MS);
+    });
+    await Promise.race([Promise.allSettled(inFlight), limit]);
+    clearTimeout(timer);
   }
 
   async #handleLine(line: string): Promise<void> {

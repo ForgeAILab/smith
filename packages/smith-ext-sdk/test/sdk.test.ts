@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import {
@@ -347,4 +349,58 @@ describe("ExtensionServer smith-ext/1 protocol", () => {
     await new Promise<void>((resolveExit) => child2.once("exit", () => resolveExit()));
     rl2.close();
   });
+});
+
+describe("the stdio runner", () => {
+  const runner = resolve(import.meta.dir, "../src/runner.ts");
+
+  async function start(source: string) {
+    const dir = await mkdtemp(join(tmpdir(), "smith-ext-"));
+    const entry = join(dir, "ext.ts");
+    await writeFile(entry, source);
+    const child = spawn(process.execPath, [runner, entry], { stdio: ["pipe", "pipe", "pipe"] });
+    const lines: string[] = [];
+    let stderr = "";
+    createInterface({ input: child.stdout }).on("line", (line) => lines.push(line));
+    child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+    const exited = new Promise<number | null>((done) => child.on("exit", done));
+    const send = (id: string, method: string, params: object) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    const until = async (ready: () => boolean) => {
+      for (let i = 0; i < 1000 && !ready(); i += 1) await Bun.sleep(10);
+      expect(ready()).toBe(true);
+    };
+    send("1", "initialize", { protocol_version: "1", mount_context: defaultMountContext });
+    await until(() => lines.some((line) => line.includes('"id":"1"')));
+    return { child, lines, stderr: () => stderr, exited, send, until };
+  }
+
+  const descriptor = `descriptor: { id: "t", revision: "1", description: "", default_enabled: true, requirements: [] }`;
+
+  test("console output never reaches the protocol stream", async () => {
+    const ext = await start(`
+      console.log("loading");
+      export default { ${descriptor}, setup() { console.info("one"); console.debug("two"); console.table([1]); } };
+    `);
+    for (const line of ext.lines) expect(() => JSON.parse(line)).not.toThrow();
+    await ext.until(() => ext.stderr().includes("two"));
+    expect(ext.stderr()).toContain("loading");
+    ext.child.kill();
+  }, 30_000);
+
+  test("shutdown ends handlers waiting on the host and open timers", async () => {
+    const ext = await start(`
+      setInterval(() => {}, 1000);
+      export default { ${descriptor}, setup(ctx) {
+        ctx.registerCommand({ name: "wait", description: "", async execute() { await ctx.host.kvGet("k"); } });
+      } };
+    `);
+    ext.send("2", "command/run", { name: "wait", session: "s", args: "", interactive: true });
+    await ext.until(() => ext.lines.some((line) => line.includes("host/kv.get")));
+    ext.send("3", "shutdown", {});
+    const code = await Promise.race([ext.exited, Bun.sleep(5000).then(() => "still running")]);
+    ext.child.kill("SIGKILL");
+    expect(code).toBe(0);
+    expect(ext.lines.some((line) => JSON.parse(line).id === "3")).toBe(true);
+  }, 30_000);
 });
