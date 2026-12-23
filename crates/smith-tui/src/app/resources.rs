@@ -1305,6 +1305,7 @@ impl App {
             format!("Trust extension {name}? No action is selected by default."),
             Tone::Warning,
         ));
+        dialog.mark_wrapped = true;
         dialog.cancel_label = "leave withheld".to_owned();
         dialog.hint = "y trust and start · n/esc leave withheld".to_owned();
         self.open_overlay(Overlay::Confirm(dialog));

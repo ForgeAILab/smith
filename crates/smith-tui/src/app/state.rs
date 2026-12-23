@@ -482,6 +482,9 @@ pub struct ConfirmDialog {
     pub warning: Option<(String, Tone)>,
     /// Complete body, wrapped and scrolled by the renderer.
     pub body: Vec<String>,
+    /// Marks every wrapped row, so text in the body that someone else wrote
+    /// cannot look like a line of its own.
+    pub mark_wrapped: bool,
     /// Existing accept label.
     pub accept_label: String,
     /// Optional third local review choice.
@@ -524,6 +527,7 @@ impl ConfirmDialog {
             tone,
             warning: None,
             body,
+            mark_wrapped: false,
             accept_label: accept_label.to_owned(),
             extra: None,
             accept_tone: tone,

@@ -491,9 +491,9 @@ pub(crate) fn trust_review(
     let entry = reviewable(&local, name)?;
     let extension = &entry.extension;
     let requested = entry.requested().labels();
-    // Everything below the extension's validated name is repository content.
-    // What the user decides on comes first, and every path is quoted, so no
-    // file name can add a line of its own or push the real ones off screen.
+    // Everything after the digest is text the repository chose. The facts the
+    // user decides on come before it, so nothing can push them off screen, and
+    // the dialog marks wrapped rows, so nothing can pass for one of them.
     let path = |path: &Path| launch_label(&path.display().to_string(), &[]);
     let mut lines = vec![
         format!(
@@ -501,7 +501,6 @@ pub(crate) fn trust_review(
             extension.name,
             extension.layer.as_str()
         ),
-        format!("starts: {}", entry.target_label()),
         format!(
             "requested capabilities: {}",
             if requested.is_empty() {
@@ -511,14 +510,17 @@ pub(crate) fn trust_review(
             }
         ),
         format!("digest: {}", extension.digest),
-        format!("digest covers: {}", digest_coverage(extension)),
-        format!("path: {}", path(&extension.root)),
     ];
-    if let Some(manifest) = &extension.manifest {
-        lines.push(format!("manifest: {}", path(manifest)));
-    }
     if entry.admission == Admission::Changed {
         lines.push("content changed since the last decision".to_owned());
+    }
+    lines.extend([
+        format!("starts: {}", entry.target_label()),
+        format!("digest covers: {}", digest_coverage(extension)),
+        format!("path: {}", path(&extension.root)),
+    ]);
+    if let Some(manifest) = &extension.manifest {
+        lines.push(format!("manifest: {}", path(manifest)));
     }
     Ok(TrustReview {
         name: extension.name.clone(),

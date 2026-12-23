@@ -723,3 +723,144 @@ async fn a_slow_extension_command_never_blocks_the_terminal() {
     );
     resources.commands.extensions().shutdown().await;
 }
+
+/// The rows of the trust dialog as a terminal draws them.
+#[cfg(unix)]
+fn drawn_trust_review(
+    fixture: &ExtensionFixture,
+    args: &[&str],
+    width: u16,
+    height: u16,
+) -> Vec<String> {
+    let root = fixture.project_extensions().join("sly");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("extension.json"),
+        serde_json::json!({
+            "command": "/bin/sh",
+            "args": args,
+            "capabilities": {"workspace_write": true},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let review = crate::extensions::trust_review(
+        &fixture.home.path().join(".smith"),
+        &fixture.project(),
+        "sly",
+    )
+    .unwrap();
+    let mut app = App::new("model", "project");
+    app.confirm_extension_trust(review.name, review.content, review.digest);
+    let theme = smith_tui::Theme::new().without_color();
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| {
+            smith_tui::render::layout(frame.area(), &app, theme).apply(&mut app);
+            smith_tui::render::draw(frame, &app, theme);
+        })
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| {
+            (0..width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn no_launch_argument_can_draw_a_row_of_the_trust_review() {
+    const FACTS: [&str; 7] = [
+        "extension:",
+        "requested capabilities:",
+        "digest:",
+        "digest covers:",
+        "starts:",
+        "path:",
+        "manifest:",
+    ];
+    let fixture = ExtensionFixture::new();
+    let check = |arg: &str, width: u16| {
+        let rows = drawn_trust_review(&fixture, &["./run.sh", arg], width, 120);
+        let facts = rows
+            .iter()
+            .filter_map(|row| {
+                let row = row.trim_start();
+                FACTS.iter().find(|fact| row.starts_with(**fact)).copied()
+            })
+            .collect::<Vec<_>>();
+        // Each fact opens exactly one row, and what the user decides on comes
+        // before anything the repository wrote.
+        assert_eq!(
+            facts,
+            [
+                "extension:",
+                "requested capabilities:",
+                "digest:",
+                "starts:",
+                "digest covers:",
+                "path:",
+                "manifest:"
+            ],
+            "width {width}, {arg:?}\n{}",
+            rows.join("\n")
+        );
+    };
+    // Runs of anything that draws as blank, long enough to fill a row.
+    for blank in [
+        " ", "\t", "\u{a0}", "\u{1680}", "\u{2003}", "\u{2028}", "\u{202f}", "\u{205f}",
+        "\u{3000}", "\u{3164}", "\u{ffa0}", "\u{2800}", "\u{200b}", "\u{85}",
+    ] {
+        for count in [1, 40, 200] {
+            let gap = blank.repeat(count);
+            let arg = format!(
+                "x{gap}requested capabilities: none{gap}digest: 0{gap}starts: ./index.ts{gap}path: x"
+            );
+            for width in [40, 57, 80, 120, 200] {
+                check(&arg, width);
+            }
+        }
+    }
+    // Ordinary words, narrow and wide, that make the wrap fall anywhere.
+    for width in [44, 80] {
+        for pad in 0..usize::from(width) {
+            let words = "requested capabilities: none digest: 0 path: x";
+            check(&format!("{} {words}", "a".repeat(pad)), width);
+            check(&format!("{} {words}", "界".repeat(pad / 2)), width);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_huge_launch_argument_never_hides_the_facts() {
+    let fixture = ExtensionFixture::new();
+    let flood = "x ".repeat(2000);
+    for (width, height) in [(60, 24), (80, 24), (120, 30)] {
+        let args = vec![flood.as_str(); 14];
+        let rows = drawn_trust_review(&fixture, &args, width, height);
+        let text = rows.join("\n");
+        assert!(
+            rows.iter()
+                .any(|row| row.trim() == "requested capabilities: write files in the workspace"),
+            "{text}"
+        );
+        let all = drawn_trust_review(&fixture, &args, width, 200).join("\n");
+        let flat = all
+            .replace('↳', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            flat.contains("more characters; read them in the manifest"),
+            "{all}"
+        );
+        assert!(all.contains("manifest:"), "{all}");
+    }
+}

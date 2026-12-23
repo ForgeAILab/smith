@@ -113,9 +113,9 @@ pub(crate) fn inventory_components(
                 kind: smith_client::plugins_report::PROCESS_MODULE_KIND.into(),
                 name: module.id.clone(),
                 detail: Some(format!(
-                    "{} · not sandboxed · requested: {}",
-                    process_target(module),
-                    requested_label(&module.capabilities)
+                    "not sandboxed · requested: {} · {}",
+                    requested_label(&module.capabilities),
+                    process_target(module)
                 )),
             }),
     );

@@ -3900,6 +3900,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing-subscriber",
+ "unicode-width",
  "url",
  "uuid",
  "zeroize",

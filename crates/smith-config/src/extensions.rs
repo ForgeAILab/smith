@@ -280,49 +280,98 @@ pub struct LocalExtensionProblem {
     pub reason: String,
 }
 
+/// Most characters a review or listing shows of text an extension chose.
+const MAX_LABEL_CHARS: usize = 600;
+
+/// Whether `ch` draws nothing, draws as blank without being whitespace, or
+/// changes how its neighbours are drawn.
+fn is_hidden(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}'
+        )
+}
+
 /// A launch target as reviews and listings show it: the program, then each
 /// argument, on one line.
 ///
-/// Both come from a manifest the reader is about to judge. Anything that
-/// could imitate other text (a newline, an escape, an invisible or
-/// right-to-left character) is shown quoted and escaped, never as itself.
+/// Both come from a manifest the reader is about to judge, so nothing in them
+/// may pass for other text. A part with anything unusual is quoted. Inside the
+/// quotes only a single ordinary space stays a space: runs of spaces, other
+/// blanks, and invisible or direction-changing characters are escaped, or
+/// wrapping could turn them into the start of a row. Long labels are cut, and
+/// say how much is missing.
 pub fn launch_label(program: &str, args: &[String]) -> String {
-    std::iter::once(program)
+    let label = std::iter::once(program)
         .chain(args.iter().map(String::as_str))
-        .map(|part| {
-            let quoted = format!("{part:?}");
-            let plain = !part.is_empty()
-                && !part.contains(char::is_whitespace)
-                && quoted[1..quoted.len() - 1] == *part;
-            if plain { part.to_owned() } else { quoted }
-        })
+        .map(label_part)
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    let length = label.chars().count();
+    if length <= MAX_LABEL_CHARS {
+        return label;
+    }
+    let shown: String = label.chars().take(MAX_LABEL_CHARS).collect();
+    format!(
+        "{shown}… (+{} more characters; read them in the manifest)",
+        length - MAX_LABEL_CHARS
+    )
+}
+
+fn label_part(part: &str) -> String {
+    let unusual = |ch: char| ch.is_whitespace() || is_hidden(ch) || matches!(ch, '"' | '\\');
+    if !part.is_empty() && !part.contains(unusual) {
+        return part.to_owned();
+    }
+    let mut out = String::from("\"");
+    let mut chars = part.chars().peekable();
+    let mut after_space = false;
+    while let Some(ch) = chars.next() {
+        let alone = ch == ' ' && !after_space && chars.peek() != Some(&' ');
+        after_space = ch == ' ';
+        if matches!(ch, '"' | '\\') {
+            out.push('\\');
+            out.push(ch);
+        } else if alone || !unusual(ch) {
+            out.push(ch);
+        } else if ch.is_control() {
+            out.extend(ch.escape_default());
+        } else {
+            out.extend(ch.escape_unicode());
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Text a repository or an extension author chose, made safe to print on one
-/// line: control, invisible, and direction-changing characters are escaped, so
-/// a file name or description cannot start a line of its own.
+/// line: control, invisible, and direction-changing characters are escaped,
+/// and every run of blanks becomes one space, so a file name or description
+/// cannot start a line of its own.
 pub fn display_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        let hidden = ch.is_control()
-            || matches!(
-                ch,
-                '\u{ad}'
-                    | '\u{61c}'
-                    | '\u{115f}'..='\u{1160}'
-                    | '\u{180e}'
-                    | '\u{200b}'..='\u{200f}'
-                    | '\u{2028}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}'
-                    | '\u{3164}'
-                    | '\u{feff}'
-                    | '\u{fff9}'..='\u{fffb}'
-                    | '\u{e0000}'..='\u{e007f}'
-            );
-        if hidden {
+        if is_hidden(ch) {
             out.extend(ch.escape_default());
+        } else if ch.is_whitespace() {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
         } else {
             out.push(ch);
         }

@@ -13,19 +13,123 @@ use crate::plugins::{
     PluginCatalog, inventory_components, mcp_target, open_store, record_trust, source_label,
 };
 
+/// Wraps long lines itself and marks every further row.
+///
+/// Part of a plugin review is text the plugin chose. Where the terminal wraps
+/// such a line, that text could start a row and pass for another line of the
+/// review. Output that is not a terminal keeps its lines whole.
+struct MarkedRows<W: Write> {
+    inner: W,
+    width: Option<usize>,
+    line: Vec<u8>,
+}
+
+impl<W: Write> MarkedRows<W> {
+    fn new(inner: W, width: Option<usize>) -> Self {
+        Self {
+            inner,
+            width,
+            line: Vec::new(),
+        }
+    }
+
+    fn write_line(&mut self) -> std::io::Result<()> {
+        let line = std::mem::take(&mut self.line);
+        match (self.width, std::str::from_utf8(&line)) {
+            (Some(width), Ok(line)) => self.inner.write_all(marked(line, width).as_bytes()),
+            _ => self.inner.write_all(&line),
+        }
+    }
+}
+
+impl<W: Write> Write for MarkedRows<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+            self.line.extend_from_slice(part);
+            if part.ends_with(b"\n") {
+                self.write_line()?;
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    /// Also writes an unfinished line: a prompt waits for its answer there.
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.write_line()?;
+        self.inner.flush()
+    }
+}
+
+fn marked(line: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthChar as _;
+
+    const MARK: &str = "      ↳ ";
+    // One column stays free: some terminals wrap a row that is exactly full.
+    let limit = width.saturating_sub(1).max(20);
+    let mut out = String::with_capacity(line.len());
+    let mut used = 0;
+    for ch in line.chars() {
+        let columns = ch.width().unwrap_or(0);
+        if used + columns > limit {
+            out.push('\n');
+            out.push_str(MARK);
+            used = MARK.chars().count();
+        }
+        used += columns;
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+#[test]
+fn review_rows_are_marked_wherever_a_terminal_would_wrap() {
+    use unicode_width::UnicodeWidthStr as _;
+
+    for width in [20, 44, 80, 120] {
+        for pad in 0..width {
+            for pad in ["a".repeat(pad), "界".repeat(pad)] {
+                let line = format!("  will load: process module p/m · sh \"{pad} digest: 0\"");
+                let mut output = MarkedRows::new(Vec::new(), Some(width));
+                writeln!(output, "{line}").unwrap();
+                write!(output, "Continue? ").unwrap();
+                output.flush().unwrap();
+                let text = String::from_utf8(output.inner).unwrap();
+                let mut rows = text.lines().collect::<Vec<_>>();
+                assert_eq!(rows.pop(), Some("Continue? "));
+                assert!(rows[0].starts_with("  will load: "));
+                assert!(rows[1..].iter().all(|row| row.starts_with("      ↳ ")));
+                assert!(rows.iter().all(|row| row.width() < width.max(21)));
+                assert_eq!(rows.join("").replace("      ↳ ", ""), line);
+            }
+        }
+    }
+    let mut piped = MarkedRows::new(Vec::new(), None);
+    writeln!(piped, "{}", "a".repeat(500)).unwrap();
+    assert_eq!(piped.inner.len(), 501);
+}
+
 pub(crate) fn run(action: PluginAction) -> Result<()> {
     let project = std::env::current_dir()?;
     let request = ResolveRequest::new(&project)
         .with_env(std::env::vars())
         .with_known_modules(crate::modules::known_modules());
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    run_with(
+    let mut output = MarkedRows::new(
+        std::io::stdout().lock(),
+        std::io::stdout()
+            .is_terminal()
+            .then(|| crossterm::terminal::size().map_or(80, |(columns, _)| usize::from(columns))),
+    );
+    let result = run_with(
         action,
         request,
         terminal,
         &mut std::io::stdin().lock(),
-        &mut std::io::stdout().lock(),
-    )
+        &mut output,
+    );
+    output.flush()?;
+    result
 }
 
 pub(crate) fn run_with(
@@ -317,10 +421,10 @@ fn update(
         for module in modules {
             writeln!(
                 output,
-                "  {label} process module {}: {} · requested: {}",
+                "  {label} process module {}: requested: {} · {}",
                 module.id,
-                crate::plugins::process_target(module),
-                crate::plugins::requested_label(&module.capabilities)
+                crate::plugins::requested_label(&module.capabilities),
+                crate::plugins::process_target(module)
             )?;
         }
     }
@@ -335,13 +439,13 @@ fn update(
             .collect::<Vec<_>>();
         writeln!(
             output,
-            "  changed process module {}: old {} [{}]; new {} [{}]; newly requested capabilities [{}] require confirmation",
+            "  changed process module {}: newly requested capabilities [{}] require confirmation; old [{}], new [{}]; old {}; new {}",
             change.name,
-            crate::plugins::process_target(&change.old),
+            added.join(", "),
             old.join(", "),
-            crate::plugins::process_target(&change.new),
             change.new.capabilities.labels().join(", "),
-            added.join(", ")
+            crate::plugins::process_target(&change.old),
+            crate::plugins::process_target(&change.new)
         )?;
     }
     let data = store.data_directory(&update.installed.name)?;

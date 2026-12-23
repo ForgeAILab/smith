@@ -757,3 +757,22 @@ fn version_control_metadata_a_git_repository_can_carry_is_digested() {
         assert_ne!(only(&fixture.discover(), "deps").digest, before, "{name}");
     }
 }
+
+#[test]
+fn launch_labels_leave_no_blank_a_wrap_could_use() {
+    let args = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        launch_label("npx", &args(&["-y", "a b", "", "界"])),
+        r#"npx -y "a b" "" 界"#
+    );
+    assert_eq!(
+        launch_label("sh", &args(&["a  b\tc\u{3000}d\u{3164}\"\\"])),
+        r#"sh "a\u{20}\u{20}b\tc\u{3000}d\u{3164}\"\\""#
+    );
+    let long = launch_label("sh", &args(&[&"y".repeat(10_000)]));
+    assert!(
+        long.ends_with("(+9403 more characters; read them in the manifest)"),
+        "{long}"
+    );
+    assert_eq!(display_text("a  \u{3000}b\nc"), "a b\\nc");
+}

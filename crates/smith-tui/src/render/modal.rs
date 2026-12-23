@@ -326,7 +326,11 @@ fn confirm_layout(area: Rect, dialog: &ConfirmDialog, theme: Theme) -> ConfirmLa
         .cloned()
         .map(Line::from)
         .collect::<Vec<_>>();
-    let body = super::wrap::wrap_lines(&body, inner);
+    let body = if dialog.mark_wrapped {
+        marked_rows(&body, inner, theme)
+    } else {
+        super::wrap::wrap_lines(&body, inner)
+    };
     let cancel = format!("{} ({})", dialog.cancel_label, dialog.cancel_key);
     let mut labels = vec![dialog.accept_label.as_str(), cancel.as_str()];
     if let Some((label, _)) = &dialog.extra {
@@ -366,6 +370,29 @@ fn confirm_layout(area: Rect, dialog: &ConfirmDialog, theme: Theme) -> ConfirmLa
         body_height: u16::try_from(room).unwrap_or(u16::MAX),
         scroll_limit,
     }
+}
+
+/// Opens every row a wrap adds, so only the first row of a line can look like
+/// one.
+const WRAPPED: &str = "  ↳ ";
+
+fn marked_rows(body: &[Line<'static>], width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let mark = u16::try_from(WRAPPED.width()).unwrap_or(u16::MAX);
+    body.iter()
+        .flat_map(|line| {
+            let rows = super::wrap::wrap_lines(
+                std::slice::from_ref(line),
+                width.saturating_sub(mark).max(1),
+            );
+            rows.into_iter().enumerate().map(|(index, mut row)| {
+                if index > 0 {
+                    row.spans
+                        .insert(0, Span::styled(WRAPPED, theme.style(Tone::Dim)));
+                }
+                row
+            })
+        })
+        .collect()
 }
 
 pub(super) fn confirm_scroll_limit(area: Rect, dialog: &ConfirmDialog, theme: Theme) -> usize {
