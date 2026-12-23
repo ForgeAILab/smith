@@ -2,8 +2,9 @@
 //!
 //! This module separates declarations, grants, and executable adapters before
 //! the single runtime factory performs provider I/O. In-process Rust remains a
-//! trusted embedding interface; user-installed executable extensions are
-//! rejected until the capability-brokered process transport exists.
+//! trusted embedding interface. User-installed executable extensions run
+//! either as sandboxed WASM or as capability-brokered subprocesses; both need
+//! user-manifest provenance, and subprocess declarations need a running broker.
 #![allow(missing_docs)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,7 +112,7 @@ pub enum ModuleTrust {
     TrustedNative,
     /// In-process WASM with no ambient authority.
     Sandboxed,
-    /// Capability-brokered subprocess. Not enabled until the broker exists.
+    /// Capability-brokered subprocess with ambient OS visibility; never sandboxed.
     BrokeredProcess,
     /// Parsed bounded content with no executable handle.
     ContentOnly,
@@ -281,11 +282,15 @@ pub struct HarnessSpec {
 
 impl HarnessSpec {
     /// Starts from a trusted host's typed runtime declaration.
+    ///
+    /// Smith ships the capability-brokered process tier, so brokered process
+    /// declarations resolve. A declaration still grants no authority: only a
+    /// module the factory mounts gets a subprocess and broker grants.
     pub fn trusted(request: RuntimeRequest) -> Self {
         Self {
             request,
             modules: Vec::new(),
-            broker_running: false,
+            broker_running: true,
         }
     }
 
@@ -388,6 +393,8 @@ pub enum HarnessResolutionError {
     InvalidMcpTrust(String),
     #[error("module `{0}` uses sandboxed execution without user-manifest provenance")]
     InvalidSandboxTrust(String),
+    #[error("module `{0}` uses brokered process execution without user-manifest provenance")]
+    InvalidProcessTrust(String),
     #[error("native dynamic library loading is unsupported for module `{0}`")]
     NativeLibraryUnsupported(String),
     #[error("the subprocess capability broker is not running for module `{0}`")]
@@ -613,7 +620,9 @@ pub(crate) fn record_mounted_modules(
         })
         .collect::<Vec<_>>();
     declarations.extend(mounted);
-    let resolved = resolve_module_specs(declarations, false)?;
+    // Every brokered process record here came from a module the factory
+    // mounted, so its subprocess host and capability broker are running.
+    let resolved = resolve_module_specs(declarations, true)?;
     let records = resolved
         .iter()
         .map(|module| format!("{module:?}"))
@@ -759,6 +768,18 @@ fn validate_module(
             module.id.as_str().to_owned(),
         ));
     }
+    if module.trust == ModuleTrust::BrokeredProcess {
+        if !matches!(module.provenance, ModuleProvenance::UserManifest(_)) {
+            return Err(HarnessResolutionError::InvalidProcessTrust(
+                module.id.as_str().to_owned(),
+            ));
+        }
+        if !broker_running {
+            return Err(HarnessResolutionError::BrokerUnavailable(
+                module.id.as_str().to_owned(),
+            ));
+        }
+    }
     for contribution in &module.contributions {
         if matches!(contribution, Contribution::NativeLibrary { .. }) {
             return Err(HarnessResolutionError::NativeLibraryUnsupported(
@@ -772,10 +793,15 @@ fn validate_module(
         }
         let required = contribution.required();
         // Approval effects are conservative declarations, not broker grants.
-        // Sandboxed tools can advertise effects without authority to use them.
-        if module.trust == ModuleTrust::Sandboxed
-            && matches!(contribution, Contribution::Tool { .. })
-        {
+        // External tools carry the unreviewed effect floor without authority
+        // to use it; their broker grants are checked on every service call.
+        if matches!(
+            module.trust,
+            ModuleTrust::Sandboxed | ModuleTrust::BrokeredProcess
+        ) && matches!(
+            contribution,
+            Contribution::Tool { .. } | Contribution::ProcessTool { .. }
+        ) {
             continue;
         }
         if !required.is_subset(&module.requested_capabilities) {
@@ -985,6 +1011,96 @@ mod tests {
             Err(HarnessResolutionError::BrokerUnavailable(_))
         ));
         validate_module(&process, true).unwrap();
+    }
+
+    #[test]
+    fn brokered_process_modules_need_user_manifests_and_a_running_broker() {
+        let floor = CapabilitySet::from([Capability::Network, Capability::ExternalWrite]);
+        let tool = Contribution::ProcessTool {
+            name: "my-ext__probe".into(),
+            required: floor,
+        };
+        let process = module(
+            ModuleTrust::BrokeredProcess,
+            ModuleProvenance::UserManifest("my-ext".into()),
+            tool.clone(),
+            CapabilitySet::new(),
+            CapabilitySet::new(),
+        );
+        // The unreviewed effect floor is an approval declaration, not a
+        // broker grant, so an extension with no grants still resolves.
+        validate_module(&process, true).unwrap();
+        assert!(matches!(
+            validate_module(&process, false),
+            Err(HarnessResolutionError::BrokerUnavailable(_))
+        ));
+        let mut command_only = process.clone();
+        command_only.contributions = vec![Contribution::Command {
+            name: "my-ext:summary".into(),
+        }];
+        assert!(matches!(
+            validate_module(&command_only, false),
+            Err(HarnessResolutionError::BrokerUnavailable(_))
+        ));
+        for provenance in [
+            ModuleProvenance::BuiltIn,
+            ModuleProvenance::CompiledThirdParty("crate".into()),
+            ModuleProvenance::TrustedHost("host".into()),
+            ModuleProvenance::McpServer("server".into()),
+        ] {
+            let mut spec = process.clone();
+            spec.provenance = provenance;
+            assert!(matches!(
+                validate_module(&spec, true),
+                Err(HarnessResolutionError::InvalidProcessTrust(_))
+            ));
+        }
+        // Native trust still validates tool authority against grants.
+        let mut native = process;
+        native.trust = ModuleTrust::TrustedNative;
+        native.provenance = ModuleProvenance::BuiltIn;
+        native.contributions = vec![Contribution::Tool {
+            name: "native".into(),
+            required: CapabilitySet::from([Capability::Network]),
+        }];
+        assert!(matches!(
+            validate_module(&native, true),
+            Err(HarnessResolutionError::UndeclaredCapability { .. })
+        ));
+    }
+
+    #[test]
+    fn mounted_process_records_are_accepted_as_broker_backed() {
+        let mut identity = HarnessIdentity {
+            revision: "original".into(),
+        };
+        let mut modules: Arc<[ResolvedModule]> = Arc::from([]);
+        let mut report = HarnessResolutionReport {
+            entries: vec![
+                "harness=original".into(),
+                "provider=fake/model".into(),
+                "output=request".into(),
+            ],
+        };
+        let process = module(
+            ModuleTrust::BrokeredProcess,
+            ModuleProvenance::UserManifest("my-ext".into()),
+            Contribution::ProcessTool {
+                name: "my-ext__probe".into(),
+                required: CapabilitySet::from([Capability::Network]),
+            },
+            CapabilitySet::new(),
+            CapabilitySet::new(),
+        );
+        record_mounted_modules(&mut identity, &mut modules, &mut report, vec![process]).unwrap();
+        assert_ne!(identity.revision, "original");
+        assert_eq!(modules[0].trust, ModuleTrust::BrokeredProcess);
+        assert!(
+            report
+                .entries
+                .iter()
+                .any(|entry| entry.contains("trust=BrokeredProcess"))
+        );
     }
 
     #[test]

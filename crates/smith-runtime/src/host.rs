@@ -289,6 +289,25 @@ impl HostSession {
         &self.runtime
     }
 
+    /// Executable module commands available in this session, by qualified name.
+    pub fn module_commands(&self) -> Vec<smith_module::ModuleCommand> {
+        self.runtime.module_commands()
+    }
+
+    /// Runs `/<module>:<command> args` for this session. A
+    /// [`smith_module::CommandOutcome::Message`] is a local result outside
+    /// model history; a `SubmitPrompt` must go through the ordinary turn path.
+    pub async fn run_module_command(
+        &self,
+        qualified_name: &str,
+        args: &str,
+        interactive: bool,
+    ) -> Result<smith_module::CommandOutcome, RuntimeError> {
+        self.runtime
+            .run_module_command(qualified_name, self.session.id().clone(), args, interactive)
+            .await
+    }
+
     /// Image-input support before runtime layering supplies text-only defaults.
     pub fn model_image_input(&self) -> smith_config::resolve::ImageInput {
         self.model_image_input

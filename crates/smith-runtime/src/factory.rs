@@ -602,6 +602,10 @@ pub struct VisionProfileRequest {
     pub provider: Option<Arc<dyn Provider>>,
 }
 
+/// Host-owned ceiling for one executable module command, matching the
+/// subprocess extension protocol's `command/run` deadline.
+pub const MODULE_COMMAND_DEADLINE: Duration = Duration::from_secs(5);
+
 /// What one composition actually mapped onto the shared builder.
 ///
 /// This is the evidence for "the TUI and `smith -p` run the same runtime": two
@@ -934,6 +938,55 @@ impl SmithRuntime {
             );
         }
         items
+    }
+
+    /// Executable module commands under their qualified `<module>:<command>`
+    /// names, in module mount order. Built-in and unprefixed user commands are
+    /// never shadowed because every name carries its module qualifier.
+    pub fn module_commands(&self) -> Vec<smith_module::ModuleCommand> {
+        smith_module::executable_commands(&self.mounted_modules)
+    }
+
+    /// Runs one executable module command for `session` under the host-owned
+    /// [`MODULE_COMMAND_DEADLINE`], refusing commands of a disabled module and
+    /// oversized arguments or outcomes. The caller renders a message outcome
+    /// locally and submits a prompt outcome as an ordinary user turn.
+    pub async fn run_module_command(
+        &self,
+        qualified_name: &str,
+        session: agent_runtime_core::ids::SessionId,
+        args: &str,
+        interactive: bool,
+    ) -> Result<smith_module::CommandOutcome, RuntimeError> {
+        let command = self
+            .module_commands()
+            .into_iter()
+            .find(|command| command.qualified_name == qualified_name)
+            .ok_or_else(|| {
+                RuntimeError::tool(format!("unknown module command `{qualified_name}`"))
+            })?;
+        if let Some(reason) = self
+            .module_report
+            .iter()
+            .find(|report| report.descriptor.id == command.module)
+            .and_then(|report| report.health.as_ref())
+            .and_then(|health| health.failure())
+        {
+            return Err(RuntimeError::tool(format!(
+                "module `{}` is disabled for this session: {reason}",
+                command.module
+            )));
+        }
+        let invocation = smith_module::CommandInvocation::new(session, args, interactive)
+            .map_err(|error| RuntimeError::tool(error.to_string()))?;
+        tokio::time::timeout(MODULE_COMMAND_DEADLINE, command.execute(invocation))
+            .await
+            .map_err(|_| {
+                RuntimeError::tool(format!(
+                    "module command `{qualified_name}` exceeded its {}s deadline",
+                    MODULE_COMMAND_DEADLINE.as_secs()
+                ))
+            })?
     }
 
     /// Canonical active-session history shared with mounted modules.

@@ -538,12 +538,7 @@ impl ChildRuntimeFactory for SmithChildFactory {
         let sandbox_names = module_plan
             .mounted
             .iter()
-            .filter(|module| {
-                matches!(
-                    module.descriptor.origin,
-                    smith_module::ModuleOrigin::Sandboxed { .. }
-                )
-            })
+            .filter(|module| module.descriptor.origin.is_external_executable())
             .flat_map(|module| {
                 module
                     .contributions

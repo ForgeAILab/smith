@@ -85,7 +85,8 @@ pub fn state_label(state: &ModuleState) -> String {
     }
 }
 
-/// Explicit origin label; native third-party code is never labeled sandboxed.
+/// Explicit origin label; native third-party code and subprocess extensions
+/// are never labeled sandboxed.
 pub fn origin_label(origin: &ModuleOrigin) -> String {
     match origin {
         ModuleOrigin::FirstParty => "first-party".into(),
@@ -95,26 +96,53 @@ pub fn origin_label(origin: &ModuleOrigin) -> String {
             capability_details,
             withheld_capabilities,
             ..
-        } => {
-            let granted = if capability_details.is_empty() {
-                format!("{granted_capabilities:?}")
-            } else {
-                capability_details.join(", ")
-            };
-            format!(
-                "sandboxed ({plugin}) · granted: {granted}{}",
-                if withheld_capabilities.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        " · withheld by the user: {}",
-                        withheld_capabilities.join(", ")
-                    )
-                }
-            )
-        }
+        } => external_label(
+            "sandboxed",
+            plugin,
+            granted_capabilities,
+            capability_details,
+            withheld_capabilities,
+        ),
+        ModuleOrigin::ProcessHost {
+            plugin,
+            granted_capabilities,
+            capability_details,
+            withheld_capabilities,
+            ..
+        } => external_label(
+            "process",
+            plugin,
+            granted_capabilities,
+            capability_details,
+            withheld_capabilities,
+        ),
         ModuleOrigin::ThirdParty { crate_name } => format!("third-party ({crate_name})"),
     }
+}
+
+fn external_label(
+    tier: &str,
+    plugin: &str,
+    granted_capabilities: &std::collections::BTreeSet<smith_module::ModuleCapability>,
+    capability_details: &[String],
+    withheld_capabilities: &[String],
+) -> String {
+    let granted = if capability_details.is_empty() {
+        format!("{granted_capabilities:?}")
+    } else {
+        capability_details.join(", ")
+    };
+    format!(
+        "{tier} ({plugin}) · granted: {granted}{}",
+        if withheld_capabilities.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " · withheld by the user: {}",
+                withheld_capabilities.join(", ")
+            )
+        }
+    )
 }
 
 /// Plain rendering shared by headless listing and transcript fixtures.
@@ -126,9 +154,7 @@ pub fn render_plain(report: &ModulesReport) -> String {
             format!(
                 "{} · {} · {}\n  {}\n  {} ← {} · {}",
                 row.id,
-                if matches!(row.origin, ModuleOrigin::Sandboxed { .. })
-                    && row.state == ModuleState::NotBuilt
-                {
+                if row.origin.is_external_executable() && row.state == ModuleState::NotBuilt {
                     "not supported in this build".into()
                 } else {
                     state_label(&row.state)

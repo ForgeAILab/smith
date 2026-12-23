@@ -10,6 +10,8 @@ use agent_runtime_core::ids::SessionId;
 use agent_runtime_core::observer::EventObserver;
 use agent_runtime_core::tool::Tool;
 
+use crate::ModuleCommandHandler;
+
 /// Executable values and bounded client declarations returned by a module.
 #[derive(Debug, Clone)]
 pub enum ModuleContribution {
@@ -24,7 +26,7 @@ pub enum ModuleContribution {
         /// Shared canonical observer implementation.
         observer: Arc<dyn EventObserver>,
     },
-    /// Declaration only; command dispatch is host-owned.
+    /// Slash command; dispatch is host-owned even when a handler is attached.
     Command(SlashCommand),
     /// Recorded watcher handle; scheduling and delivery are host-owned.
     Watcher {
@@ -85,14 +87,60 @@ impl PipelineComponent {
     }
 }
 
-/// Plain slash-command declaration; it carries no execution or renderer handle.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Slash-command declaration with an optional executable handler.
+///
+/// The handler returns a bounded [`crate::CommandOutcome`]; it receives no
+/// renderer or runtime handle, and the host registers it only under the
+/// qualified `<module>:<command>` name.
+#[derive(Debug, Clone)]
 pub struct SlashCommand {
-    /// Command name without the slash.
+    /// Command name without the slash or module qualifier.
     pub name: String,
     /// Short user-facing description.
     pub description: String,
+    /// Executable handler; absent for declaration-only commands.
+    pub handler: Option<Arc<dyn ModuleCommandHandler>>,
 }
+
+impl SlashCommand {
+    /// A declaration-only command.
+    pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            handler: None,
+        }
+    }
+
+    /// A command the host can execute through `handler`.
+    pub fn executable(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        handler: Arc<dyn ModuleCommandHandler>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            handler: Some(handler),
+        }
+    }
+
+    /// Whether a handler is attached.
+    pub fn is_executable(&self) -> bool {
+        self.handler.is_some()
+    }
+}
+
+/// Declarations compare by name, description, and whether they are executable;
+/// handler identity is not part of a declaration.
+impl PartialEq for SlashCommand {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.description == other.description
+            && self.handler.is_some() == other.handler.is_some()
+    }
+}
+impl Eq for SlashCommand {}
 
 /// Live status declaration, without a renderer or canonical state mutation.
 pub trait StatusSource: Send + Sync + fmt::Debug {

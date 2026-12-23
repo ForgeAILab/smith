@@ -3989,6 +3989,7 @@ dependencies = [
  "agent-runtime",
  "agent-runtime-core",
  "agent-runtime-testkit",
+ "async-trait",
  "serde",
 ]
 

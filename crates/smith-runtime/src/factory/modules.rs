@@ -116,28 +116,47 @@ pub(super) fn prepare(
     Ok(plan)
 }
 
-/// Guest declarations cannot classify their own authority. Use exactly the
-/// shared MCP policy for an unreviewed external service, including preparation.
+/// External (WASM and subprocess) declarations cannot classify their own
+/// authority. Use exactly the shared MCP policy for an unreviewed external
+/// service, including preparation, and guard their tool-view and model
+/// components so they can only narrow a turn.
 pub(crate) fn apply_sandbox_authority(plan: &mut MountPlan) {
     for module in &mut plan.mounted {
-        if !matches!(module.descriptor.origin, ModuleOrigin::Sandboxed { .. }) {
-            continue;
-        }
+        let scheme = match module.descriptor.origin {
+            ModuleOrigin::Sandboxed { .. } => "wasm",
+            ModuleOrigin::ProcessHost { .. } => "process",
+            ModuleOrigin::FirstParty | ModuleOrigin::ThirdParty { .. } => continue,
+        };
         let policy = agent_runtime_mcp::McpServerConfig::stdio(
             &module.descriptor.id,
-            format!("wasm:{}", module.descriptor.id),
+            format!("{scheme}:{}", module.descriptor.id),
         );
         for contribution in &mut module.contributions {
-            if let ModuleContribution::Tool(tool) = contribution {
-                let mut spec = tool.spec();
-                spec.effects = policy.resolved_effect_floor();
-                spec.permission_upper_bound = spec.effects.permission_upper_bound();
-                *tool = Arc::new(SandboxTool {
-                    inner: tool.clone(),
-                    spec,
-                });
+            match contribution {
+                ModuleContribution::Tool(tool) => {
+                    let mut spec = tool.spec();
+                    spec.effects = policy.resolved_effect_floor();
+                    spec.permission_upper_bound = spec.effects.permission_upper_bound();
+                    *tool = Arc::new(SandboxTool {
+                        inner: tool.clone(),
+                        spec,
+                    });
+                }
+                ModuleContribution::Pipeline(component) => {
+                    *component = component.clone().guarded_external();
+                }
+                _ => {}
             }
         }
+    }
+}
+
+/// Honest tier label for module diagnostics; subprocesses are never "sandboxed".
+fn external_tier(origin: &ModuleOrigin) -> &'static str {
+    match origin {
+        ModuleOrigin::Sandboxed { .. } => "sandboxed",
+        ModuleOrigin::ProcessHost { .. } => "process",
+        ModuleOrigin::FirstParty | ModuleOrigin::ThirdParty { .. } => "native",
     }
 }
 
@@ -298,9 +317,9 @@ pub(super) fn tools(plan: &MountPlan) -> Vec<(Arc<dyn Tool>, RegistrySource)> {
         .flat_map(|module| {
             let source = match module.descriptor.origin {
                 ModuleOrigin::FirstParty => RegistrySource::BuiltIn,
-                ModuleOrigin::ThirdParty { .. } | ModuleOrigin::Sandboxed { .. } => {
-                    RegistrySource::Host
-                }
+                ModuleOrigin::ThirdParty { .. }
+                | ModuleOrigin::Sandboxed { .. }
+                | ModuleOrigin::ProcessHost { .. } => RegistrySource::Host,
             };
             module
                 .contributions
@@ -318,6 +337,7 @@ pub(super) fn specs(plan: &MountPlan) -> Result<Vec<ModuleSpec>, FactoryError> {
 }
 
 fn module_spec(module: &MountedModule) -> Result<ModuleSpec, FactoryError> {
+    let process = matches!(module.descriptor.origin, ModuleOrigin::ProcessHost { .. });
     let mut required = CapabilitySet::new();
     let contributions = module
         .contributions
@@ -326,9 +346,16 @@ fn module_spec(module: &MountedModule) -> Result<ModuleSpec, FactoryError> {
             ModuleContribution::Tool(tool) => {
                 let capabilities = tool_capabilities(tool.as_ref());
                 required.extend(capabilities.iter().copied());
-                Contribution::Tool {
-                    name: tool.spec().name,
-                    required: capabilities,
+                if process {
+                    Contribution::ProcessTool {
+                        name: tool.spec().name,
+                        required: capabilities,
+                    }
+                } else {
+                    Contribution::Tool {
+                        name: tool.spec().name,
+                        required: capabilities,
+                    }
                 }
             }
             ModuleContribution::Pipeline(component) => Contribution::Pipeline {
@@ -338,8 +365,14 @@ fn module_spec(module: &MountedModule) -> Result<ModuleSpec, FactoryError> {
             ModuleContribution::Observer { name, .. } => {
                 Contribution::Observer { name: name.clone() }
             }
+            // Subprocess commands register only under `<module>:<command>`,
+            // so their evidence never collides with another module's.
             ModuleContribution::Command(command) => Contribution::Command {
-                name: command.name.clone(),
+                name: if process {
+                    smith_module::qualified_command_name(&module.descriptor.id, &command.name)
+                } else {
+                    command.name.clone()
+                },
             },
             ModuleContribution::Watcher { name, .. } => {
                 Contribution::Watcher { name: name.clone() }
@@ -357,6 +390,14 @@ fn module_spec(module: &MountedModule) -> Result<ModuleSpec, FactoryError> {
         ModuleOrigin::Sandboxed { plugin, .. } => (
             format!(
                 "wasm/{}/{}",
+                &smith_config::trust::ContentDigest::of(plugin.as_bytes()).as_hex()[..16],
+                module.descriptor.id
+            ),
+            ModuleProvenance::UserManifest(plugin.clone()),
+        ),
+        ModuleOrigin::ProcessHost { plugin, .. } => (
+            format!(
+                "process/{}/{}",
                 &smith_config::trust::ContentDigest::of(plugin.as_bytes()).as_hex()[..16],
                 module.descriptor.id
             ),
@@ -381,7 +422,19 @@ fn module_spec(module: &MountedModule) -> Result<ModuleSpec, FactoryError> {
             requested_capabilities.clone(),
             granted_capabilities.clone(),
         ),
-        _ => (ModuleTrust::TrustedNative, required.clone(), required),
+        // A subprocess is never labelled sandboxed or trusted native.
+        ModuleOrigin::ProcessHost {
+            requested_capabilities,
+            granted_capabilities,
+            ..
+        } => (
+            ModuleTrust::BrokeredProcess,
+            requested_capabilities.clone(),
+            granted_capabilities.clone(),
+        ),
+        ModuleOrigin::FirstParty | ModuleOrigin::ThirdParty { .. } => {
+            (ModuleTrust::TrustedNative, required.clone(), required)
+        }
     };
     Ok(ModuleSpec {
         id: ModuleId::parse(id)?,
@@ -517,7 +570,7 @@ pub(crate) fn reject_sandbox_tool_names(
         .collect::<std::collections::BTreeSet<_>>();
     // Native modules keep their existing registration semantics and take precedence.
     for module in &plan.mounted {
-        if !matches!(module.descriptor.origin, ModuleOrigin::Sandboxed { .. }) {
+        if !module.descriptor.origin.is_external_executable() {
             taken.extend(module.contributions.iter().filter_map(|c| match c {
                 ModuleContribution::Tool(tool) => Some(provider_tool_name(&tool.spec().name)),
                 _ => None,
@@ -525,7 +578,7 @@ pub(crate) fn reject_sandbox_tool_names(
         }
     }
     plan.mounted.retain(|module| {
-        if !matches!(module.descriptor.origin, ModuleOrigin::Sandboxed { .. }) {
+        if !module.descriptor.origin.is_external_executable() {
             return true;
         }
         let names = module
@@ -540,7 +593,10 @@ pub(crate) fn reject_sandbox_tool_names(
             .iter()
             .find(|name| taken.contains(&provider_tool_name(name)))
         {
-            let reason = format!("sandboxed tool collision: {name}");
+            let reason = format!(
+                "{} tool collision: {name}",
+                external_tier(&module.descriptor.origin)
+            );
             if let Some(report) = plan
                 .report
                 .iter_mut()
@@ -563,7 +619,7 @@ pub(crate) fn reject_sandbox_tool_names(
 
 pub(crate) fn reject_sandbox_pipeline_ordering(plan: &mut MountPlan) {
     let has_guest_pipeline = |module: &MountedModule| {
-        matches!(module.descriptor.origin, ModuleOrigin::Sandboxed { .. })
+        module.descriptor.origin.is_external_executable()
             && module
                 .contributions
                 .iter()
@@ -609,7 +665,10 @@ pub(crate) fn reject_sandbox_pipeline_ordering(plan: &mut MountPlan) {
                 .iter_mut()
                 .find(|r| r.descriptor.id == module.descriptor.id)
             {
-                let reason = format!("sandboxed pipeline ordering rejected: {error}");
+                let reason = format!(
+                    "{} pipeline ordering rejected: {error}",
+                    external_tier(&module.descriptor.origin)
+                );
                 if let Some(health) = &report.health {
                     health.fail(reason.clone());
                 }
@@ -630,7 +689,7 @@ pub(crate) fn sandbox_health_filter(
     let modules = plan
         .mounted
         .iter()
-        .filter(|module| matches!(module.descriptor.origin, ModuleOrigin::Sandboxed { .. }))
+        .filter(|module| module.descriptor.origin.is_external_executable())
         .filter_map(|module| {
             let health = composition
                 .compiled

@@ -159,10 +159,7 @@ impl Module for FixtureModule {
                 name: "fixture.events".into(),
                 observer: hooks.clone(),
             },
-            ModuleContribution::Command(SlashCommand {
-                name: "fixture".into(),
-                description: "fixture command".into(),
-            }),
+            ModuleContribution::Command(SlashCommand::new("fixture", "fixture command")),
             ModuleContribution::StatusItem {
                 name: "pressure".into(),
                 source: hooks.clone(),
@@ -247,7 +244,9 @@ async fn mounted_values_reach_registry_pipeline_observer_and_evidence() {
         let record = &runtime.harness_modules()[0];
         assert_eq!(record.trust, crate::harness::ModuleTrust::TrustedNative);
         match origin {
-            ModuleOrigin::Sandboxed { .. } => unreachable!("this test supplies native origins"),
+            ModuleOrigin::Sandboxed { .. } | ModuleOrigin::ProcessHost { .. } => {
+                unreachable!("this test supplies native origins")
+            }
             ModuleOrigin::FirstParty => {
                 assert_eq!(record.id.as_str(), "smith/fixture");
                 assert_eq!(record.provenance, crate::harness::ModuleProvenance::BuiltIn);
@@ -1201,6 +1200,7 @@ async fn a_child_rebuild_omits_disabled_wasm_schemas_without_disabling_siblings(
     );
 }
 
+mod process;
 mod web;
 
 #[tokio::test]

@@ -1,6 +1,8 @@
 //! Value-returning module contracts, independent of Smith configuration and hosts.
 
+mod commands;
 mod contributions;
+mod guards;
 mod http;
 mod model;
 pub use http::{
@@ -25,9 +27,20 @@ use agent_runtime_core::error::RuntimeError;
 use agent_runtime_core::ids::SessionId;
 use agent_runtime_core::provider_credential::{ProviderCredentialSource, ProviderCredentialTarget};
 
+pub use commands::{
+    CommandBoundsError, CommandInvocation, CommandMessageState, CommandOutcome,
+    MAX_COMMAND_ARGS_BYTES, MAX_COMMAND_BODY_BYTES, MAX_COMMAND_LABEL_CHARS,
+    MAX_COMMAND_NAME_BYTES, MAX_COMMAND_PROMPT_BYTES, MAX_COMMAND_TITLE_CHARS, ModuleCommand,
+    ModuleCommandFuture, ModuleCommandHandler, executable_commands, qualified_command_name,
+    valid_command_name,
+};
 pub use contributions::{
     MAX_STATUS_LABEL_CHARS, ModuleContribution, ModuleNotice, ModulePollFuture, ModuleWatcher,
     PipelineComponent, SlashCommand, StatusItem, StatusSeverity, StatusSource,
+};
+pub use guards::{
+    BoundedModelPatch, MAX_EXTERNAL_ROUTING_HINT_BYTES, MAX_EXTERNAL_ROUTING_HINTS,
+    MAX_EXTERNAL_TOOL_DENIALS, NarrowingToolView, narrow_model_patch, narrow_tool_view_patch,
 };
 pub use planner::{
     ModuleBlockReason, ModuleReport, ModuleState, MountPlan, MountedModule, mount_modules,
@@ -414,6 +427,52 @@ pub enum ModuleOrigin {
         /// Crate compiled into this binary.
         crate_name: String,
     },
+    /// Capability-brokered subprocess extension. It runs in its own OS process
+    /// with ambient host visibility, so it is never described as sandboxed.
+    ProcessHost {
+        /// Digest-trusted plugin or local extension source.
+        plugin: String,
+        /// Manifest requests, before narrowing.
+        requested_capabilities: BTreeSet<ModuleCapability>,
+        /// Effective broker grants; tool approval effects are separate.
+        granted_capabilities: BTreeSet<ModuleCapability>,
+        /// Plain descriptions of exact effective scopes.
+        capability_details: Vec<String>,
+        /// Confirmed capabilities withheld by user restrictions.
+        withheld_capabilities: Vec<String>,
+    },
+}
+
+impl ModuleOrigin {
+    /// Whether the module is user-installed executable code outside Smith's
+    /// trusted native build: a WASM component or a brokered subprocess.
+    /// Such modules receive the unreviewed tool authority floor and guards.
+    pub fn is_external_executable(&self) -> bool {
+        matches!(self, Self::Sandboxed { .. } | Self::ProcessHost { .. })
+    }
+
+    /// The installing plugin or extension source of an external module.
+    pub fn external_source(&self) -> Option<&str> {
+        match self {
+            Self::Sandboxed { plugin, .. } | Self::ProcessHost { plugin, .. } => Some(plugin),
+            Self::FirstParty | Self::ThirdParty { .. } => None,
+        }
+    }
+
+    /// Effective broker grants of an external module.
+    pub fn granted_capabilities(&self) -> Option<&BTreeSet<ModuleCapability>> {
+        match self {
+            Self::Sandboxed {
+                granted_capabilities,
+                ..
+            }
+            | Self::ProcessHost {
+                granted_capabilities,
+                ..
+            } => Some(granted_capabilities),
+            Self::FirstParty | Self::ThirdParty { .. } => None,
+        }
+    }
 }
 
 /// Plain catalog entry, including first-party modules omitted from this build.
@@ -481,6 +540,50 @@ impl ModuleComposition {
             known,
             enabled,
             settings: BTreeMap::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grants() -> BTreeSet<ModuleCapability> {
+        BTreeSet::from([ModuleCapability::Model])
+    }
+
+    #[test]
+    fn process_and_wasm_origins_are_external_while_native_origins_are_not() {
+        let process = ModuleOrigin::ProcessHost {
+            plugin: "my-ext".into(),
+            requested_capabilities: grants(),
+            granted_capabilities: grants(),
+            capability_details: Vec::new(),
+            withheld_capabilities: Vec::new(),
+        };
+        let wasm = ModuleOrigin::Sandboxed {
+            plugin: "wasm-plugin".into(),
+            requested_capabilities: grants(),
+            granted_capabilities: BTreeSet::new(),
+            capability_details: Vec::new(),
+            withheld_capabilities: vec!["model".into()],
+        };
+        assert!(process.is_external_executable());
+        assert!(wasm.is_external_executable());
+        assert_eq!(process.external_source(), Some("my-ext"));
+        assert_eq!(wasm.external_source(), Some("wasm-plugin"));
+        assert_eq!(process.granted_capabilities(), Some(&grants()));
+        assert_eq!(wasm.granted_capabilities(), Some(&BTreeSet::new()));
+        assert_ne!(process, wasm);
+        for native in [
+            ModuleOrigin::FirstParty,
+            ModuleOrigin::ThirdParty {
+                crate_name: "external".into(),
+            },
+        ] {
+            assert!(!native.is_external_executable());
+            assert_eq!(native.external_source(), None);
+            assert_eq!(native.granted_capabilities(), None);
         }
     }
 }

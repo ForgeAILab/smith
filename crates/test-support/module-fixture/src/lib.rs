@@ -21,10 +21,7 @@ impl Module for ThirdPartyModule {
     }
     fn mount(&self, _: &ModuleContext) -> Result<Mounted, ModuleError> {
         Ok(Mounted::Contributions(vec![ModuleContribution::Command(
-            SlashCommand {
-                name: "native-fixture".into(),
-                description: "Test-only native command declaration".into(),
-            },
+            SlashCommand::new("native-fixture", "Test-only native command declaration"),
         )]))
     }
 }

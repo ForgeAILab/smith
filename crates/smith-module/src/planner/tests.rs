@@ -82,10 +82,7 @@ fn fixture(
             id,
             requires,
             outcome: Ok(Mounted::Contributions(vec![ModuleContribution::Command(
-                SlashCommand {
-                    name: id.into(),
-                    description: "fixture command".into(),
-                },
+                SlashCommand::new(id, "fixture command"),
             )])),
             calls: calls.clone(),
         }),

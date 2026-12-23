@@ -11,9 +11,7 @@ use agent_runtime::runtime::{
 use agent_runtime_core::content::{InternalTurnInput, InternalTurnSensitivity, InternalTurnSource};
 use agent_runtime_core::event::RuntimeEvent;
 use futures_util::StreamExt;
-use smith_module::{
-    ModuleCapability, ModuleContribution, ModuleHealth, ModuleOrigin, ModuleWatcher,
-};
+use smith_module::{ModuleCapability, ModuleContribution, ModuleHealth, ModuleWatcher};
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -53,15 +51,14 @@ impl WatcherSchedule {
             .mounted_modules()
             .iter()
             .filter_map(|module| {
-                let ModuleOrigin::Sandboxed {
-                    plugin,
-                    granted_capabilities,
-                    ..
-                } = &module.descriptor.origin
-                else {
-                    return None;
-                };
-                if !granted_capabilities.contains(&ModuleCapability::SessionNotify) {
+                // Only external (WASM or subprocess) modules granted
+                // session_notify may deliver notices into the session.
+                let origin = &module.descriptor.origin;
+                let plugin = origin.external_source()?;
+                if !origin
+                    .granted_capabilities()
+                    .is_some_and(|granted| granted.contains(&ModuleCapability::SessionNotify))
+                {
                     return None;
                 }
                 let sources = module
@@ -80,7 +77,7 @@ impl WatcherSchedule {
                     .iter()
                     .find(|report| report.descriptor.id == module.descriptor.id)
                     .and_then(|report| report.health.clone());
-                Some(Watchers::new(plugin.clone(), sources, health))
+                Some(Watchers::new(plugin.to_owned(), sources, health))
             })
             .collect::<Vec<_>>();
         if modules.is_empty() {
