@@ -21,8 +21,10 @@ use tokio::sync::oneshot;
 use crate::ProcessError;
 use crate::stderr::{self, StderrTail};
 
-/// How long a watchdog-supervised process gets to stop after SIGTERM.
-const SUPERVISED_GRACE: Duration = Duration::from_secs(1);
+/// How long a watchdog gets to stop its extension after SIGTERM. It needs up to
+/// 600 ms itself; killing it earlier, on a loaded machine, would strand what is
+/// left of the extension's process group.
+const SUPERVISED_GRACE: Duration = Duration::from_secs(2);
 /// How long a direct child gets between SIGTERM and SIGKILL.
 const TERM_GRACE: Duration = Duration::from_millis(300);
 /// How long reaping waits after SIGKILL.

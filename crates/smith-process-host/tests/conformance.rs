@@ -1250,3 +1250,35 @@ async fn a_hook_that_lost_its_budget_in_the_queue_is_not_a_failure() {
     }
     assert!(mounted.health.failure().is_none());
 }
+
+/// The watchdog stops the extension's whole group before it exits itself.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_watchdog_is_given_time_to_finish_its_cleanup() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let cleaned = fixture.data.join("cleaned");
+    let watchdog = fixture.data.join("watchdog.sh");
+    // Drops `mcp-watchdog --parent <pid> --group --` and runs the rest.
+    std::fs::write(
+        &watchdog,
+        format!(
+            "#!/bin/sh\nshift 5\ntrap 'sleep 1.3; echo done > \"{}\"; exit 0' TERM\nexec 3<&0\n\"$@\" <&3 &\nexec 3<&-\nwhile :; do sleep 0.05; done\n",
+            cleaned.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&watchdog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = fixture.mock("full", vec![]);
+    config.watchdog_executable = Some(watchdog);
+    let module = load(config);
+    std::fs::remove_file(&cleaned).ok();
+    let mounted = mount(&module, &fixture.context(Services::default()));
+    call_tool(&mounted.tool("echo"), json!({})).await.unwrap();
+    module.shutdown().await;
+    assert!(
+        cleaned.exists(),
+        "the watchdog was killed during its cleanup"
+    );
+}
