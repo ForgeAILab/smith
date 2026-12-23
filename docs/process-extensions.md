@@ -56,7 +56,9 @@ frames (UTF-8, 1 MiB aggregate frame limit).
   shadowing built-ins). Returns `message` (rendered inline, excluded from
   canonical model history), `submit_prompt` (submitted as an ordinary user
   turn), or `no_op`.
-- **All six Agent Runtime harness pipeline phases** (500 ms deadline each):
+- **All six Agent Runtime harness pipeline phases** (500 ms deadline each,
+  including the wait while another call holds the extension; a hook skipped for
+  that reason is named in `/extensions`, and the turn goes on without it):
   - `pipeline/history_project` (`HistoryProjector` — reads the view; Smith
     ignores replacement messages, because only its own summaries may replace
     canonical history)
@@ -120,7 +122,11 @@ Smith resolves `.ts` / `.js` entrypoints using `bun`, `node` (>= 22.6), or
 Only absolute `PATH` entries are searched. Runtime configuration beside the
 extension or in the project is ignored, because it could run code or change
 settings the review did not cover: `bunfig.toml`, `tsconfig.json`, and `.env`
-for Bun, and `deno.json` for Deno.
+for Bun, and `deno.json` for Deno. Smith asks the runtime which one it is, so
+the file's name does not matter. A configured runtime that is none of the three
+gets no such protection, because Smith cannot know what it reads. Bun may still
+install a missing package while running, in a version a `package.json` above the
+script chooses; ship `node_modules` or avoid package imports to prevent that.
 
 The runner sends `console` output to standard error, which `/extensions`
 shows. Never write to `process.stdout`: it carries the protocol.
@@ -163,7 +169,8 @@ Smith discovers local extensions in two layers:
   Names equal to a built-in module id, or differing from another extension's
   name only in case, are refused.
 - `modules.<name>.enabled = false` switches a local extension off. In a project
-  without that extension the setting does nothing, and Smith says so at start.
+  without that extension the setting does nothing. Smith says so in the startup
+  notice and in headless `diagnostics`, and suggests the closest known id.
 - Builds without the `process-extensions` feature list local and plugin
   process extensions as not supported in this build and never start them.
 
@@ -191,9 +198,11 @@ During an interactive session:
 - `/extensions` lists local and plugin extensions with tier, health,
   capabilities, withheld capabilities, commands, and stderr tails, plus
   discovery problems, the script runtime, and ignored settings.
-- `/extensions trust <name>` shows the extension's layer, path, launch
-  command, digest, and requested capabilities, and records trust only for the
-  content shown. The extension starts at the next idle boundary.
+- `/extensions trust <name>` shows the extension's layer, requested
+  capabilities, and digest first, then its launch command, what the digest
+  covers, and its paths. Unusual characters are escaped, long commands are cut
+  with a count of what is missing, and wrapped rows are marked with `↳`. It
+  records trust only for the content shown. The extension starts at the next idle boundary.
 - `/extensions reload` re-scans local extensions and plugins and rebuilds at
   the next safe idle boundary, cleanly shutting down replaced subprocesses. If
   the rebuilt session cannot start, Smith keeps the session with every process
