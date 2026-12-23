@@ -123,8 +123,8 @@ Only absolute `PATH` entries are searched. Runtime configuration beside the
 extension or in the project is ignored, because it could run code or change
 settings the review did not cover: `bunfig.toml`, `tsconfig.json`, and `.env`
 for Bun, and `deno.json` for Deno. Smith asks the runtime which one it is, so
-the file's name does not matter. A configured runtime that is none of the three
-gets no such protection, because Smith cannot know what it reads. Bun may still
+the file's name does not matter, and refuses one that does not say it is Bun,
+Node.js, or Deno. Bun may still
 install a missing package while running, in a version a `package.json` above the
 script chooses; ship `node_modules` or avoid package imports to prevent that.
 
@@ -199,9 +199,10 @@ During an interactive session:
   capabilities, withheld capabilities, commands, and stderr tails, plus
   discovery problems, the script runtime, and ignored settings.
 - `/extensions trust <name>` shows the extension's layer, requested
-  capabilities, and digest first, then its launch command, what the digest
-  covers, and its paths. Unusual characters are escaped, long commands are cut
-  with a count of what is missing, and wrapped rows are marked with `↳`. It
+  capabilities, and digest first, then its launch command, the hosts it may
+  contact, what the digest covers, and its paths. Unusual characters are
+  escaped, long commands are cut in the middle with a count of what is missing,
+  only the first few hosts are named, and wrapped rows are marked with `↳`. It
   records trust only for the content shown. The extension starts at the next idle boundary.
 - `/extensions reload` re-scans local extensions and plugins and rebuilds at
   the next safe idle boundary, cleanly shutting down replaced subprocesses. If
