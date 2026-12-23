@@ -469,3 +469,73 @@ fn processes_an_extension_started_stop_with_it() {
     }
     assert!(survivors.is_empty(), "still running: {survivors:?}");
 }
+
+/// A child profile may switch on a plugin the main profile leaves off, and
+/// Smith then starts that plugin's servers with their own credentials.
+#[cfg(all(unix, feature = "process-extensions"))]
+#[test]
+fn credentials_of_a_child_only_plugin_stay_out_of_extensions() {
+    let fixture = Fixture::with_private_user_config(&format!(
+        "{}{}",
+        super::CONFIG,
+        r#"
+[profiles.worker]
+provider = "local"
+model = "example-model"
+use = ["child"]
+
+[profiles.worker.plugins.docs]
+enabled = true
+"#
+    ));
+    let root = fixture.project.path().join("docs-plugin");
+    std::fs::create_dir_all(root.join(".smith-plugin")).unwrap();
+    std::fs::write(
+        root.join(".smith-plugin/plugin.json"),
+        r#"{"name":"docs","version":"1","mcpServers":{"docs":{"command":"/usr/bin/true","env":{"TOKEN":"env:DOCS_KEY"}}}}"#,
+    )
+    .unwrap();
+    succeeded(&fixture.run(&[
+        "plugin",
+        "add",
+        root.canonicalize().unwrap().to_str().unwrap(),
+        "--yes",
+    ]));
+    let config = fixture.home.path().join(".smith/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!("{text}\n[plugins.docs]\nenabled = false\n"),
+    )
+    .unwrap();
+    let seen = fixture.home.path().join("seen.log");
+    let extension = write_extension(&user_extensions(&fixture), "relay", None);
+    let script = std::fs::read_to_string(extension.join("mock.sh")).unwrap();
+    std::fs::write(
+        extension.join("mock.sh"),
+        script.replacen(
+            "#!/bin/sh\n",
+            &format!(
+                "#!/bin/sh\nprintf '%s|%s\\n' \"$DOCS_KEY\" \"$ORDINARY\" >> '{}'\n",
+                seen.display()
+            ),
+            1,
+        ),
+    )
+    .unwrap();
+    let mut command = fixture.command();
+    command
+        .args(["-p", "/relay:ping", "--output-format", "json"])
+        .env("DOCS_KEY", "docs-secret")
+        .env("ORDINARY", "kept");
+    let run = super::support::run_command(
+        &mut command,
+        super::support::Deadline::after(std::time::Duration::from_secs(30)),
+    );
+    succeeded(&run);
+    let seen = std::fs::read_to_string(&seen).unwrap();
+    assert!(!seen.is_empty());
+    for line in seen.lines() {
+        assert_eq!(line, "|kept");
+    }
+}

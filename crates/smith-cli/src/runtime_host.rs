@@ -252,11 +252,11 @@ async fn start_host_with_modules(
     }
     // Every profile is resolved before the first extension starts, so none of
     // their credentials is left in an extension's environment.
-    let children = profiles::children(selection, &agents, &catalog)?;
+    let children = profiles::children(selection, &agents, &catalog, &project)?;
     let advisor = if matches!(surface, HostSurface::Child) {
         None
     } else {
-        profiles::advisor(selection, &resolution, &catalog)?
+        profiles::advisor(selection, &resolution, &catalog, &project)?
     };
     let mut hosting = crate::modules::process::ProcessHosting::session(
         &resolution.config,
@@ -264,8 +264,7 @@ async fn start_host_with_modules(
     );
     profiles::scrub(
         &mut hosting,
-        &resolution,
-        plugins.mcp_servers(),
+        (&resolution, &plugins),
         &children,
         advisor.as_ref(),
     );
@@ -374,8 +373,7 @@ async fn start_host_with_modules(
         ) {
             catalog_sources.push(source);
         }
-        let child_plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
-            .resolve(&child_resolution.config, &project)?;
+        let child_plugins = child.plugins;
         let mut profile_plugins = child_plugins.profile(
             &child_resolution.config,
             &resolution.layout.user_dir,
@@ -403,7 +401,8 @@ async fn start_host_with_modules(
         });
     }
 
-    if let Some(advisor_resolution) = advisor {
+    if let Some(advisor) = advisor {
+        let advisor_resolution = advisor.resolution;
         let mut catalog_sources = Vec::new();
         if let Some(source) = runtime_catalog_source(
             &catalog,
@@ -418,8 +417,7 @@ async fn start_host_with_modules(
         ) {
             catalog_sources.push(source);
         }
-        let advisor_plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
-            .resolve(&advisor_resolution.config, &project)?;
+        let advisor_plugins = advisor.plugins;
         let mut profile_plugins = advisor_plugins.profile(
             &advisor_resolution.config,
             &resolution.layout.user_dir,
