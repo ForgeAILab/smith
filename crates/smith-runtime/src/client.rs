@@ -325,6 +325,8 @@ pub enum SmithEventKind {
         preserved_prefix_tokens: u32,
         invalidated_prefix_tokens: u32,
         provider_cache_supported: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_divergence: Option<agent_runtime_core::event::RequestDivergence>,
     },
     BudgetFailure {
         category: BudgetCategory,
@@ -890,6 +892,7 @@ mod tests {
                 invalidated_prefix_tokens: 0,
                 provider_cache_supported: true,
                 first_changed_fragment: None,
+                request_divergence: None,
             },
             BudgetFailure {
                 category: BudgetCategory::Context,

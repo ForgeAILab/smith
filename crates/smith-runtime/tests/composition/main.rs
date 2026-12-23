@@ -63,6 +63,7 @@ mod fallback;
 mod mcp;
 mod model_catalog;
 mod preflight;
+mod prompt_cache;
 mod prompts;
 mod retries;
 mod skills_and_memory;

@@ -272,11 +272,23 @@ async fn prepare_inner(request: &RuntimeRequest) -> Result<PreparedFallbacks, Fa
             .hosted_tools(hosted)
             .context_policy(prepared.context_policy.clone())
             .compactor(StructuralCompactor::new(prepared.compaction_policy.clone()))
-            .cache_capability(ProviderCacheCapability::from_control(
-                RegistryRevision::new(CACHE_CAPABILITY_REVISION),
-                prepared.provider_name.clone(),
-                prepared.profile.profile.capabilities.prompt_cache,
-            ))
+            .cache_capability(
+                endpoint_identity
+                    .as_ref()
+                    .map(|_| {
+                        ProviderCacheCapability::from_contract(
+                            RegistryRevision::new(CACHE_CAPABILITY_REVISION),
+                            prepared.provider_name.clone(),
+                            prepared.profile.profile.capabilities.cache_contract(),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        ProviderCacheCapability::none(
+                            RegistryRevision::new(CACHE_CAPABILITY_REVISION),
+                            prepared.provider_name.clone(),
+                        )
+                    }),
+            )
             .clock(
                 request
                     .clock

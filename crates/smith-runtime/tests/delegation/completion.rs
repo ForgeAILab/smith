@@ -67,6 +67,7 @@ async fn a_spawned_child_completes_and_its_result_reaches_the_parent_model() {
     // The child keeps live descriptor routing after the coordinator narrows
     // the executable view: at least one relevant read tool plus the protected
     // discovery bootstrap, and never a mutation/delegation/question surface.
+    // `write_todos` is pinned into every session, read-only children included.
     let child_request = &provider.requests()[0];
     let child_wire = serde_json::to_string(&child_request.messages).expect("child messages");
     assert!(
@@ -87,7 +88,7 @@ async fn a_spawned_child_completes_and_its_result_reaches_the_parent_model() {
     assert!(
         names.iter().all(|name| matches!(
             *name,
-            "read" | "list" | "search" | "registry.search" | "registry.activate"
+            "read" | "list" | "search" | "registry.search" | "registry.activate" | "write_todos"
         )),
         "a narrowed child exposed a broader or orphaned descriptor: {names:?}"
     );

@@ -165,6 +165,11 @@ async fn activates_when_semantic_summary_is_disabled_and_scales_threshold_for_sm
     let [fragment] = armed.fragments.as_slice() else {
         panic!("expected notice at scaled threshold: {armed:?}");
     };
+    // Public, so an in-place provider keeps each sent copy where it was read.
+    assert_eq!(
+        fragment.sensitivity,
+        agent_runtime::context::Sensitivity::Public
+    );
     match &fragment.content {
         FragmentContent::Text(body) => {
             assert!(body.contains("1600"), "{body}");

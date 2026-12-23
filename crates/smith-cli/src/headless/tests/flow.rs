@@ -971,19 +971,23 @@ max_output_tokens = 4096
         .collect::<Vec<_>>();
     let events = &lines[..lines.len() - 1];
     assert!(
-        events.iter().any(|line| {
-            line["event"]["payload"]["event"] == "provider_attempt_output_discarded"
-        })
+        events
+            .iter()
+            .any(|line| line["event"]["payload"]["event"] == "provider_attempt_output_discarded")
     );
     assert!(
         events.iter().any(|line| {
             line["event"]["payload"]["event"] == "provider_attempt_output_committed"
         })
     );
+    // The input's tools (`write_todos`, `shell`) are all pinned from the first
+    // request now, so nothing is staged mid-flow and no `capabilities_activated`
+    // event fires; the retrieval projection is the capability event that
+    // remains, and the final envelope still carries the activation list.
     assert!(
         events
             .iter()
-            .any(|line| line["event"]["payload"]["event"] == "capabilities_activated")
+            .any(|line| line["event"]["payload"]["event"] == "capability_retrieval_performed")
     );
     assert!(
         events

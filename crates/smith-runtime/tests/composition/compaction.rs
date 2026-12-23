@@ -1,6 +1,8 @@
 use super::*;
 
 /// A deliberately small budget that reaches compaction on the third turn.
+/// Sized so the session's pinned tools (`write_todos` included) still fit
+/// under the high watermark once compaction has dropped optional history.
 const COMPACTION_CONFIG: &str = r#"
 default_profile = "dev"
 
@@ -12,8 +14,8 @@ model = "example-model"
 kind = "fake"
 
 [models."local/example-model"]
-context_tokens = 1000
-max_input_tokens = 1000
+context_tokens = 1100
+max_input_tokens = 1100
 max_output_tokens = 100
 
 [context]
@@ -55,8 +57,8 @@ async fn the_shared_factory_compacts_optional_history_before_an_over_budget_turn
     };
     let smith = factory::build_request(request).await.expect("a runtime");
 
-    assert_eq!(smith.policy().compaction_policy.high_watermark, 765);
-    assert_eq!(smith.policy().compaction_policy.low_watermark, 540);
+    assert_eq!(smith.policy().compaction_policy.high_watermark, 850);
+    assert_eq!(smith.policy().compaction_policy.low_watermark, 600);
 
     let session = smith
         .runtime()
@@ -89,7 +91,7 @@ async fn the_shared_factory_compacts_optional_history_before_an_over_budget_turn
         })
         .next_back()
         .expect("a context plan");
-    assert_eq!(last_plan.1, 900);
+    assert_eq!(last_plan.1, 1000);
     assert!(
         last_plan.0 <= smith.policy().compaction_policy.high_watermark,
         "the compacted request used {} tokens and remained above the {}-token pressure boundary",

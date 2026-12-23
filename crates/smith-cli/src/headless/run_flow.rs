@@ -247,6 +247,18 @@ async fn run_inner(
     let (background_exit_error, background_exit_output) =
         apply_background_exit_policy(host.background_tasks(), session.id(), background_exit).await;
 
+    // TurnCompleted is emitted before the turn finishes its terminal snapshot
+    // and protected checkpoint. Wait for the turn handle to release active
+    // admission (still immediately interruptible by stop signals) so host
+    // shutdown does not race or abort a completed turn inside the exit budget.
+    if !stop.interrupted() && fold.finish.is_some() {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => {}
+            () = turn.completed() => {}
+        }
+    }
+
     let shutdown_error = crate::exit_deadline::shutdown_host(host)
         .await
         .err()

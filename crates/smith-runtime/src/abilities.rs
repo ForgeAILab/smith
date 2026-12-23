@@ -243,18 +243,9 @@ fn keywords(name: &str) -> Vec<&'static str> {
         // Disjoint from the reader's words, so a read query never also
         // surfaces the lister and a lost-id query never surfaces the reader.
         ARTIFACT_LIST_TOOL_NAME => vec!["inventory", "catalog", "ids", "lost", "missing"],
-        GET_GOAL_TOOL_NAME => vec!["goal", "persistent", "status", "objective", "budget"],
-        CREATE_GOAL_TOOL_NAME => vec!["goal", "persistent", "create", "objective", "multi-turn"],
-        UPDATE_GOAL_TOOL_NAME => vec![
-            "goal",
-            "persistent",
-            "create",
-            "objective",
-            "multi-turn",
-            "complete",
-            "blocked",
-            "finish",
-        ],
+        GET_GOAL_TOOL_NAME => vec!["goal", "goals", "persistent", "objective"],
+        CREATE_GOAL_TOOL_NAME => vec!["goal", "goals", "persistent", "objective", "multi-turn"],
+        UPDATE_GOAL_TOOL_NAME => vec!["goal", "goals", "persistent", "objective", "multi-turn"],
         _ => Vec::new(),
     }
 }
