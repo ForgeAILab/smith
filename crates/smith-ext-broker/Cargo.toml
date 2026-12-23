@@ -1,0 +1,28 @@
+[package]
+name = "smith-ext-broker"
+description = "Transport-independent capability broker shared by Smith's WASM and process extension hosts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+smith-module = { workspace = true }
+agent-runtime-core = { workspace = true }
+cap-std = { workspace = true }
+rustix = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+agent-runtime-testkit = { workspace = true }
+tempfile = { workspace = true }

@@ -88,22 +88,59 @@ impl WasmError {
     }
 }
 
+impl WasmLimits {
+    /// The transport-independent broker ceilings carried by these limits.
+    pub(crate) fn broker(&self) -> smith_ext_broker::BrokerLimits {
+        smith_ext_broker::BrokerLimits {
+            payload_bytes: self.payload_bytes,
+            model_max_output_tokens: self.model_max_output_tokens,
+            model_max_calls_per_turn: self.model_max_calls_per_turn,
+            model_deadline: self.model_deadline,
+        }
+    }
+}
+
+impl From<smith_ext_broker::BoundsError> for WasmError {
+    fn from(error: smith_ext_broker::BoundsError) -> Self {
+        match error {
+            smith_ext_broker::BoundsError::Oversized(field) => Self::OversizedPayload(field),
+            smith_ext_broker::BoundsError::Malformed(reason) => Self::MalformedResult(reason),
+        }
+    }
+}
+
+impl From<smith_ext_broker::BrokerFault> for WasmError {
+    fn from(fault: smith_ext_broker::BrokerFault) -> Self {
+        use smith_ext_broker::BrokerFault as F;
+        match fault {
+            F::CapabilityDenied(capability) => Self::CapabilityDenied(format!("{capability:?}")),
+            F::Oversized(field) => Self::OversizedPayload(field),
+            F::Malformed(reason) => Self::MalformedResult(reason),
+            F::Deadline => Self::Deadline,
+        }
+    }
+}
+
+impl From<smith_ext_broker::GrantError> for WasmError {
+    fn from(error: smith_ext_broker::GrantError) -> Self {
+        use smith_ext_broker::GrantError as G;
+        match error {
+            G::ScopesTooLarge => Self::OversizedPayload("grant scopes".into()),
+            G::Root(error) => error.into(),
+            G::InvalidHost => Self::MalformedResult("invalid exact host or HTTP origin".into()),
+            G::NeverGranted(capability) => {
+                Self::CapabilityDenied(format!("{capability:?} is never granted in v0.1"))
+            }
+            G::ExceedsRequest => Self::CapabilityDenied("grant exceeds manifest request".into()),
+        }
+    }
+}
+
 pub(crate) fn bounded<T: Serialize>(value: &T, limits: &WasmLimits) -> Result<(), WasmError> {
     crate::bounds::bounded(value, limits)
 }
 pub(crate) fn identifier(id: &str) -> Result<(), WasmError> {
-    if id.len() > 128 {
-        return Err(WasmError::OversizedPayload("identifier".into()));
-    }
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-    {
-        Err(WasmError::MalformedResult("invalid identifier".into()))
-    } else {
-        Ok(())
-    }
+    smith_ext_broker::identifier(id).map_err(WasmError::from)
 }
 
 // The ABI carries ToolOutcome as one opaque JSON string, not a WIT list/tree.
@@ -121,11 +158,5 @@ pub(crate) fn bounded_outcome(
 }
 
 pub(crate) fn revision(revision: &str) -> Result<(), WasmError> {
-    if revision.len() > 128 {
-        return Err(WasmError::OversizedPayload("revision".into()));
-    }
-    if revision.trim().is_empty() {
-        return Err(WasmError::MalformedResult("empty revision".into()));
-    }
-    Ok(())
+    smith_ext_broker::revision(revision).map_err(WasmError::from)
 }

@@ -24,18 +24,8 @@ use wasmtime::component::Component;
 /// Reserved cache subtree below the private host state directory.
 pub const COMPONENT_CACHE_DIRECTORY: &str = "plugins/wasm-cache";
 
-/// Host-owned capability scopes. Alias and host lists never come from guest claims.
-#[derive(Debug, Clone)]
-pub struct CapabilityGrant {
-    /// Granted authority category.
-    pub capability: ModuleCapability,
-    /// Opaque root aliases (`workspace`, `plugin-data`, `session-history`).
-    pub roots: Vec<String>,
-    /// Exact canonical DNS hosts.
-    pub hosts: Vec<String>,
-    /// Explicit user permission to use HTTP instead of HTTPS.
-    pub allow_http: bool,
-}
+/// Host-owned capability scopes, shared with the process extension host's broker.
+pub use smith_ext_broker::CapabilityGrant;
 /// Installation facts supplied by the plugin host at the sole loading seam.
 #[derive(Debug, Clone)]
 pub struct WasmModuleConfig {
@@ -211,65 +201,8 @@ impl Module for WasmModule {
     }
 }
 fn validate_grants(config: &WasmModuleConfig) -> Result<(), WasmError> {
-    for grant in config
-        .requested_capabilities
-        .iter()
-        .chain(&config.granted_capabilities)
-    {
-        if grant.roots.len() > 32 || grant.hosts.len() > 32 {
-            return Err(WasmError::OversizedPayload("grant scopes".into()));
-        }
-        for root in &grant.roots {
-            identifier(root)?;
-        }
-        for host in &grant.hosts {
-            let http_origin = url::Url::parse(host).ok().is_some_and(|url| {
-                grant.allow_http
-                    && host.len() <= 253
-                    && url.scheme() == "http"
-                    && url.origin().ascii_serialization() == *host
-                    && url.username().is_empty()
-                    && url.password().is_none()
-            });
-            if !http_origin
-                && (host.len() > 253
-                    || host.is_empty()
-                    || host != &host.to_ascii_lowercase()
-                    || !host.bytes().all(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b)
-                    }))
-            {
-                return Err(WasmError::MalformedResult(
-                    "invalid exact host or HTTP origin".into(),
-                ));
-            }
-        }
-    }
-    for grant in &config.granted_capabilities {
-        if matches!(
-            grant.capability,
-            ModuleCapability::Process
-                | ModuleCapability::Credential
-                | ModuleCapability::Approval
-                | ModuleCapability::Provider
-        ) {
-            return Err(WasmError::CapabilityDenied(format!(
-                "{:?} is never granted in v0.1",
-                grant.capability
-            )));
-        }
-        if !config.requested_capabilities.iter().any(|r| {
-            r.capability == grant.capability
-                && grant.roots.iter().all(|v| r.roots.contains(v))
-                && grant.hosts.iter().all(|v| r.hosts.contains(v))
-                && (!grant.allow_http || r.allow_http)
-        }) {
-            return Err(WasmError::CapabilityDenied(
-                "grant exceeds manifest request".into(),
-            ));
-        }
-    }
-    Ok(())
+    smith_ext_broker::validate_grants(&config.requested_capabilities, &config.granted_capabilities)
+        .map_err(WasmError::from)
 }
 struct Session {
     _engine: WasmEngine,

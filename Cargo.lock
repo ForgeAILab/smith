@@ -3946,6 +3946,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "smith-ext-broker"
+version = "0.8.2"
+dependencies = [
+ "agent-runtime-core",
+ "agent-runtime-testkit",
+ "cap-std",
+ "rustix",
+ "serde",
+ "serde_json",
+ "smith-module",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "smith-host"
 version = "0.8.2"
 dependencies = [
@@ -4201,19 +4219,18 @@ dependencies = [
  "agent-runtime-registry",
  "agent-runtime-testkit",
  "async-trait",
- "cap-std",
  "futures-util",
  "jsonschema",
  "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "smith-ext-broker",
  "smith-module",
  "tempfile",
  "thiserror 2.0.19",
  "tokio",
  "tracing",
- "url",
  "wasmtime",
 ]
 

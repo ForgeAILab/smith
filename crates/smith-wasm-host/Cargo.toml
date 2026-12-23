@@ -18,6 +18,7 @@ all = { level = "warn", priority = -1 }
 
 [dependencies]
 smith-module = { workspace = true }
+smith-ext-broker = { workspace = true }
 wasmtime = { workspace = true }
 agent-runtime = { workspace = true }
 agent-runtime-core = { workspace = true }
@@ -31,8 +32,6 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 futures-util = { workspace = true }
-url = { workspace = true }
-cap-std = { workspace = true }
 
 tracing = { workspace = true }
 rustix = { workspace = true }
