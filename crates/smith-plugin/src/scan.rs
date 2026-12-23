@@ -79,6 +79,8 @@ pub struct PluginInventory {
     pub mcp_servers: Vec<McpDeclaration>,
     /// Sandboxed component declarations, without loading an engine.
     pub modules: Vec<crate::WasmModuleComponent>,
+    /// Subprocess component declarations, without spawning anything.
+    pub process_modules: Vec<crate::ProcessModuleComponent>,
     /// Recognised unsupported or failed components, sorted and deduplicated.
     pub not_loaded: Vec<NotLoadedComponent>,
     /// Content identity, independent of the installation directory.
@@ -125,7 +127,8 @@ pub fn inspect(root: &Path, fallback_name: &str) -> Result<PluginInventory> {
         skills,
         commands,
         mcp_servers,
-        modules,
+        modules: modules.wasm,
+        process_modules: modules.process,
         not_loaded,
         digest,
     })

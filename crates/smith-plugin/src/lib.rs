@@ -11,8 +11,8 @@ mod marketplace;
 mod mcp;
 mod modules;
 pub use modules::{
-    ModuleCapabilities, WasmModuleComponent, endpoint_parts, lookup_module, module_id_alias,
-    module_id_matches,
+    ModuleCapabilities, ProcessEntryKind, ProcessModuleComponent, WasmModuleComponent,
+    endpoint_parts, lookup_module, module_id_alias, module_id_matches,
 };
 mod scan;
 mod source;

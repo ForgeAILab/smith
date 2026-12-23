@@ -42,6 +42,12 @@ pub struct InventoryDifference {
     pub removed_modules: Vec<crate::WasmModuleComponent>,
     /// Changed paths or capability requests, retaining both inventories.
     pub changed_modules: Vec<ComponentChange<crate::WasmModuleComponent>>,
+    /// Added subprocess components, with all requested capabilities.
+    pub added_process_modules: Vec<crate::ProcessModuleComponent>,
+    /// Removed subprocess components.
+    pub removed_process_modules: Vec<crate::ProcessModuleComponent>,
+    /// Changed entry, command, arguments, or capability requests.
+    pub changed_process_modules: Vec<ComponentChange<crate::ProcessModuleComponent>>,
     /// Newly present components that will not load.
     pub added_not_loaded: Vec<NotLoadedComponent>,
     /// Components no longer listed as not loaded.
@@ -140,6 +146,28 @@ impl InventoryDifference {
                     })
             })
             .collect();
+        let old_process: BTreeMap<_, _> = old
+            .process_modules
+            .iter()
+            .map(|m| (m.id.clone(), m))
+            .collect();
+        let new_process: BTreeMap<_, _> = new
+            .process_modules
+            .iter()
+            .map(|m| (m.id.clone(), m))
+            .collect();
+        // Installation paths differ between snapshots; compare portable declarations.
+        let changed_process_modules = new_process
+            .iter()
+            .filter_map(|(id, module)| {
+                let prior = old_process.get(id)?;
+                process_module_changed(prior, module).then(|| ComponentChange {
+                    name: id.clone(),
+                    old: (*prior).clone(),
+                    new: (*module).clone(),
+                })
+            })
+            .collect();
         Self {
             added_modules: new_modules
                 .iter()
@@ -152,6 +180,17 @@ impl InventoryDifference {
                 .map(|(_, m)| (*m).clone())
                 .collect(),
             changed_modules,
+            added_process_modules: new_process
+                .iter()
+                .filter(|(id, _)| !old_process.contains_key(*id))
+                .map(|(_, m)| (*m).clone())
+                .collect(),
+            removed_process_modules: old_process
+                .iter()
+                .filter(|(id, _)| !new_process.contains_key(*id))
+                .map(|(_, m)| (*m).clone())
+                .collect(),
+            changed_process_modules,
             added_skills,
             removed_skills,
             changed_skills,
@@ -189,6 +228,39 @@ fn command_path(inventory: &PluginInventory, source: &CommandSource) -> Option<S
         CommandSource::File(path) => crate::manifest::relative(&inventory.root, path).ok(),
         CommandSource::Inline(_) => None,
     }
+}
+
+/// Whether a process module's declaration changed, ignoring its absolute path.
+fn process_module_changed(
+    prior: &crate::ProcessModuleComponent,
+    module: &crate::ProcessModuleComponent,
+) -> bool {
+    prior.capabilities != module.capabilities
+        || prior.name != module.name
+        || match (&prior.kind, &module.kind) {
+            (
+                crate::ProcessEntryKind::Entry {
+                    relative,
+                    digest,
+                    args,
+                    ..
+                },
+                crate::ProcessEntryKind::Entry {
+                    relative: new_relative,
+                    digest: new_digest,
+                    args: new_args,
+                    ..
+                },
+            ) => relative != new_relative || digest != new_digest || args != new_args,
+            (
+                crate::ProcessEntryKind::Command { command, args },
+                crate::ProcessEntryKind::Command {
+                    command: new_command,
+                    args: new_args,
+                },
+            ) => command != new_command || args != new_args,
+            _ => true,
+        }
 }
 
 fn names<T: PartialEq>(

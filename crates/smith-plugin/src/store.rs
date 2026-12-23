@@ -458,6 +458,13 @@ impl PluginStore {
                     .modules
                     .iter()
                     .map(|module| (module.id.clone(), module.capabilities.clone()))
+                    .chain(
+                        prepared
+                            .inventory
+                            .process_modules
+                            .iter()
+                            .map(|module| (module.id.clone(), module.capabilities.clone())),
+                    )
                     .collect(),
                 name: name.clone(),
                 version: inventory.manifest.version.clone(),
