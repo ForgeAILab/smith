@@ -1,6 +1,6 @@
 //! Explicit plugin transactions: print the inspected snapshot before trusting it.
 
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, IsTerminal};
 use std::path::Path;
 
 use anyhow::Result;
@@ -8,106 +8,14 @@ use smith_config::resolve::{ConfigReadiness, ResolveRequest, inspect, resolve_pl
 use smith_config::trust::{ExecutableKind, TrustDecision, TrustStore};
 use smith_plugin::{PathVariables, PluginSource, PluginStore, PreparedPlugin, PreparedUpdate};
 
+mod review;
+pub(crate) use review::Review;
+
 use crate::cli::{MarketplaceAction, PluginAction};
 use crate::plugins::{
-    PluginCatalog, inventory_components, mcp_target, open_store, record_trust, source_label,
+    PluginCatalog, capability_parts, inventory_components, mcp_target, open_store, process_target,
+    record_trust, source_label,
 };
-
-/// Wraps long lines itself and marks every further row.
-///
-/// Part of a plugin review is text the plugin chose. Where the terminal wraps
-/// such a line, that text could start a row and pass for another line of the
-/// review. Output that is not a terminal keeps its lines whole.
-struct MarkedRows<W: Write> {
-    inner: W,
-    width: Option<usize>,
-    line: Vec<u8>,
-}
-
-impl<W: Write> MarkedRows<W> {
-    fn new(inner: W, width: Option<usize>) -> Self {
-        Self {
-            inner,
-            width,
-            line: Vec::new(),
-        }
-    }
-
-    fn write_line(&mut self) -> std::io::Result<()> {
-        let line = std::mem::take(&mut self.line);
-        match (self.width, std::str::from_utf8(&line)) {
-            (Some(width), Ok(line)) => self.inner.write_all(marked(line, width).as_bytes()),
-            _ => self.inner.write_all(&line),
-        }
-    }
-}
-
-impl<W: Write> Write for MarkedRows<W> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
-            self.line.extend_from_slice(part);
-            if part.ends_with(b"\n") {
-                self.write_line()?;
-            }
-        }
-        Ok(bytes.len())
-    }
-
-    /// Also writes an unfinished line: a prompt waits for its answer there.
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.write_line()?;
-        self.inner.flush()
-    }
-}
-
-fn marked(line: &str, width: usize) -> String {
-    use unicode_width::UnicodeWidthChar as _;
-
-    const MARK: &str = "      ↳ ";
-    // One column stays free: some terminals wrap a row that is exactly full.
-    let limit = width.saturating_sub(1).max(20);
-    let mut out = String::with_capacity(line.len());
-    let mut used = 0;
-    for ch in line.chars() {
-        let columns = ch.width().unwrap_or(0);
-        if used + columns > limit {
-            out.push('\n');
-            out.push_str(MARK);
-            used = MARK.chars().count();
-        }
-        used += columns;
-        out.push(ch);
-    }
-    out
-}
-
-#[cfg(test)]
-#[test]
-fn review_rows_are_marked_wherever_a_terminal_would_wrap() {
-    use unicode_width::UnicodeWidthStr as _;
-
-    for width in [20, 44, 80, 120] {
-        for pad in 0..width {
-            for pad in ["a".repeat(pad), "界".repeat(pad)] {
-                let line = format!("  will load: process module p/m · sh \"{pad} digest: 0\"");
-                let mut output = MarkedRows::new(Vec::new(), Some(width));
-                writeln!(output, "{line}").unwrap();
-                write!(output, "Continue? ").unwrap();
-                output.flush().unwrap();
-                let text = String::from_utf8(output.inner).unwrap();
-                let mut rows = text.lines().collect::<Vec<_>>();
-                assert_eq!(rows.pop(), Some("Continue? "));
-                assert!(rows[0].starts_with("  will load: "));
-                assert!(rows[1..].iter().all(|row| row.starts_with("      ↳ ")));
-                assert!(rows.iter().all(|row| row.width() < width.max(21)));
-                assert_eq!(rows.join("").replace("      ↳ ", ""), line);
-            }
-        }
-    }
-    let mut piped = MarkedRows::new(Vec::new(), None);
-    writeln!(piped, "{}", "a".repeat(500)).unwrap();
-    assert_eq!(piped.inner.len(), 501);
-}
 
 pub(crate) fn run(action: PluginAction) -> Result<()> {
     let project = std::env::current_dir()?;
@@ -115,29 +23,42 @@ pub(crate) fn run(action: PluginAction) -> Result<()> {
         .with_env(std::env::vars())
         .with_known_modules(crate::modules::known_modules());
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    let mut output = MarkedRows::new(
-        std::io::stdout().lock(),
-        std::io::stdout()
-            .is_terminal()
-            .then(|| crossterm::terminal::size().map_or(80, |(columns, _)| usize::from(columns))),
-    );
-    let result = run_with(
+    let width = std::io::stdout()
+        .is_terminal()
+        .then(|| crossterm::terminal::size().map_or(80, |(columns, _)| usize::from(columns)));
+    review_with(
         action,
         request,
         terminal,
         &mut std::io::stdin().lock(),
-        &mut output,
-    );
-    output.flush()?;
-    result
+        &mut Review::new(&mut std::io::stdout().lock(), width),
+    )
 }
 
+/// [`run`] for tests, with whole lines as output that is not a terminal gets.
+#[cfg(test)]
 pub(crate) fn run_with(
+    action: PluginAction,
+    request: ResolveRequest,
+    terminal: bool,
+    input: &mut impl BufRead,
+    output: &mut impl std::io::Write,
+) -> Result<()> {
+    review_with(
+        action,
+        request,
+        terminal,
+        input,
+        &mut Review::new(output, None),
+    )
+}
+
+pub(crate) fn review_with(
     action: PluginAction,
     mut request: ResolveRequest,
     terminal: bool,
     input: &mut impl BufRead,
-    output: &mut impl Write,
+    output: &mut Review<'_>,
 ) -> Result<()> {
     let user_root = match &request.home_dir {
         Some(home) => home.join(".smith"),
@@ -174,7 +95,7 @@ pub(crate) fn run_with(
                         &installed.digest,
                         TrustDecision::Allow,
                     )?;
-                    writeln!(output, "Installed and trusted `{}`", installed.name)?;
+                    output.line(&format!("Installed and trusted `{}`", installed.name))?;
                 }
             }
         }
@@ -207,11 +128,9 @@ pub(crate) fn run_with(
                 }
                 ConfigReadiness::Invalid(error) => return Err(error.into()),
             };
-            writeln!(
-                output,
-                "{}",
-                smith_client::plugins_report::render_plain(&report)
-            )?;
+            for line in smith_client::plugins_report::render_plain(&report).lines() {
+                output.line(line)?;
+            }
         }
         PluginAction::Update { name, yes } => {
             let names = match name {
@@ -223,7 +142,7 @@ pub(crate) fn run_with(
                     .collect(),
             };
             if names.is_empty() {
-                writeln!(output, "no plugins are installed")?;
+                output.line("no plugins are installed")?;
             }
             for name in names {
                 update(
@@ -246,11 +165,10 @@ pub(crate) fn run_with(
                 ExecutableKind::Extension,
                 &installed.name,
             )?;
-            writeln!(
-                output,
+            output.line(&format!(
                 "Removed `{name}`; data {}",
                 if delete_data { "deleted" } else { "kept" }
-            )?;
+            ))?;
         }
         PluginAction::Marketplace(action) => marketplace(&store, action, output)?,
     }
@@ -262,7 +180,7 @@ fn confirm(
     yes: bool,
     terminal: bool,
     input: &mut impl BufRead,
-    output: &mut impl Write,
+    output: &mut Review<'_>,
 ) -> Result<bool> {
     if yes {
         return Ok(true);
@@ -271,13 +189,12 @@ fn confirm(
         terminal,
         "plugin installation and trust require a terminal confirmation; pass --yes to confirm the printed inventory without a terminal"
     );
-    write!(output, "{prompt} ")?;
-    output.flush()?;
+    output.prompt(prompt)?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
     let accepted = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
     if !accepted {
-        writeln!(output, "Cancelled; installed content and trust unchanged")?;
+        output.line("Cancelled; installed content and trust unchanged")?;
     }
     Ok(accepted)
 }
@@ -286,28 +203,27 @@ fn show_inventory(
     store: &PluginStore,
     project: &Path,
     prepared: &PreparedPlugin,
-    output: &mut impl Write,
+    output: &mut Review<'_>,
 ) -> Result<()> {
     let inventory = prepared.inventory();
     let name = &inventory.manifest.name;
     let root = store.install_directory(name, &inventory.digest)?;
     let data = store.data_directory(name)?;
-    writeln!(
-        output,
+    output.line(&format!(
         "Plugin {name} · version {}",
         inventory
             .manifest
             .version
             .as_deref()
             .unwrap_or("unspecified")
-    )?;
-    writeln!(output, "source: {}", source_label(prepared.source()))?;
-    writeln!(
-        output,
+    ))?;
+    output.line(&format!("digest: {}", inventory.digest))?;
+    output.line(&format!("source: {}", source_label(prepared.source())))?;
+    output.line(&format!(
         "resolved commit: {}",
         prepared.resolved_commit().unwrap_or("none (local source)")
-    )?;
-    let (loaded, not_loaded) = inventory_components(
+    ))?;
+    let (mut loaded, not_loaded) = inventory_components(
         inventory,
         PathVariables {
             plugin_root: &root,
@@ -315,20 +231,54 @@ fn show_inventory(
             project_dir: project,
         },
     );
+    // Code that runs comes first; a bundle may hold any number of skills.
+    loaded.sort_by_key(|component| match component.kind.as_str() {
+        smith_client::plugins_report::PROCESS_MODULE_KIND => 0,
+        smith_client::plugins_report::SANDBOXED_MODULE_KIND => 1,
+        "MCP server" => 2,
+        _ => 3,
+    });
     for (label, components) in [("will load", loaded), ("will not load", not_loaded)] {
         for component in components {
-            writeln!(
-                output,
+            output.line(&format!(
                 "  {label}: {} {}{}",
                 component.kind,
                 component.name,
                 component
                     .detail
                     .map_or_else(String::new, |detail| format!(" · {detail}"))
-            )?;
+            ))?;
         }
     }
-    writeln!(output, "digest: {}", inventory.digest)?;
+    Ok(())
+}
+
+/// One changed module: what is newly requested, then what starts, then the
+/// complete old and new capabilities.
+fn write_capability_change(
+    output: &mut Review<'_>,
+    tier: &str,
+    name: &str,
+    old: &[String],
+    new: &[String],
+    added: &[String],
+    targets: Option<(String, String)>,
+) -> Result<()> {
+    let (summary, hosts) = capability_parts(added);
+    output.line(&format!(
+        "  changed {tier} module {name}: newly requested capabilities [{summary}] require confirmation"
+    ))?;
+    if let Some((old, new)) = targets {
+        output.line(&format!("    old: {old}"))?;
+        output.line(&format!("    new: {new}"))?;
+    }
+    for (label, labels) in [("old", old), ("new", new)] {
+        let (summary, _) = capability_parts(labels);
+        output.line(&format!("    {label}: capabilities [{summary}]"))?;
+    }
+    if !hosts.is_empty() {
+        output.line(&format!("    new: hosts{hosts}"))?;
+    }
     Ok(())
 }
 
@@ -341,7 +291,7 @@ fn update(
     yes: bool,
     terminal: bool,
     input: &mut impl BufRead,
-    output: &mut impl Write,
+    output: &mut Review<'_>,
 ) -> Result<()> {
     let unchanged = update.installed.digest == update.prepared.inventory().digest;
     // An unchanged source can still restore locally edited files or explicitly
@@ -355,21 +305,15 @@ fn update(
         )?
         .allows_execution()
     {
-        writeln!(output, "{}: Already up to date", update.installed.name)?;
+        output.line(&format!("{}: Already up to date", update.installed.name))?;
         return Ok(());
     }
     show_inventory(store, project, &update.prepared, output)?;
     if let Some(reason) = &update.previous_failure {
-        writeln!(
-            output,
-            "Installed inventory unavailable: {reason}; the fetched inventory replaces it on confirmation."
-        )?;
+        output.line(&format!("Installed inventory unavailable: {reason}; the fetched inventory replaces it on confirmation."))?;
     }
     if update.discards_local_changes {
-        writeln!(
-            output,
-            "Local edits to the installed plugin will be discarded on confirmation."
-        )?;
+        output.line("Local edits to the installed plugin will be discarded on confirmation.")?;
     }
     let diff = &update.difference;
     for (kind, label, names) in [
@@ -381,7 +325,7 @@ fn update(
         ("command", "changed", &diff.changed_commands),
     ] {
         for name in names {
-            writeln!(output, "  {label}: {kind} {name}")?;
+            output.line(&format!("  {label}: {kind} {name}"))?;
         }
     }
     for (label, modules) in [
@@ -389,12 +333,11 @@ fn update(
         ("removed", &diff.removed_modules),
     ] {
         for module in modules {
-            writeln!(
-                output,
-                "  {label} sandboxed module {}: {}",
-                module.id,
-                module.capabilities.labels().join(", ")
-            )?;
+            let (summary, hosts) = capability_parts(&module.capabilities.labels());
+            output.line(&format!(
+                "  {label} sandboxed module {}: {summary}{hosts}",
+                module.id
+            ))?;
         }
     }
     for change in &diff.changed_modules {
@@ -405,13 +348,14 @@ fn update(
             .into_iter()
             .filter(|label| !change.old.capabilities.labels().contains(label))
             .collect::<Vec<_>>();
-        writeln!(
+        write_capability_change(
             output,
-            "  changed sandboxed module {}: old [{}]; new [{}]; newly requested capabilities [{}] require confirmation",
-            change.name,
-            change.old.capabilities.labels().join(", "),
-            change.new.capabilities.labels().join(", "),
-            added.join(", ")
+            "sandboxed",
+            &change.name,
+            &change.old.capabilities.labels(),
+            &change.new.capabilities.labels(),
+            &added,
+            None,
         )?;
     }
     for (label, modules) in [
@@ -419,13 +363,12 @@ fn update(
         ("removed", &diff.removed_process_modules),
     ] {
         for module in modules {
-            writeln!(
-                output,
-                "  {label} process module {}: requested: {} · {}",
+            let (summary, hosts) = capability_parts(&module.capabilities.labels());
+            output.line(&format!(
+                "  {label} process module {}: requested: {summary} · {}{hosts}",
                 module.id,
-                crate::plugins::requested_label(&module.capabilities),
-                crate::plugins::process_target(module)
-            )?;
+                process_target(module)
+            ))?;
         }
     }
     for change in &diff.changed_process_modules {
@@ -437,15 +380,14 @@ fn update(
             .into_iter()
             .filter(|label| !old.contains(label))
             .collect::<Vec<_>>();
-        writeln!(
+        write_capability_change(
             output,
-            "  changed process module {}: newly requested capabilities [{}] require confirmation; old [{}], new [{}]; old {}; new {}",
-            change.name,
-            added.join(", "),
-            old.join(", "),
-            change.new.capabilities.labels().join(", "),
-            crate::plugins::process_target(&change.old),
-            crate::plugins::process_target(&change.new)
+            "process",
+            &change.name,
+            &old,
+            &change.new.capabilities.labels(),
+            &added,
+            Some((process_target(&change.old), process_target(&change.new))),
         )?;
     }
     let data = store.data_directory(&update.installed.name)?;
@@ -462,48 +404,46 @@ fn update(
         project_dir: project,
     };
     for server in &diff.added_mcp_servers {
-        writeln!(
-            output,
+        output.line(&format!(
             "  added MCP {}: {}",
             server.name,
             mcp_target(&server.resolve(new_paths))
-        )?;
+        ))?;
     }
     for server in &diff.removed_mcp_servers {
-        writeln!(
-            output,
+        output.line(&format!(
             "  removed MCP {}: {}",
             server.name,
             mcp_target(&server.resolve(old_paths))
-        )?;
+        ))?;
     }
     for change in &diff.changed_mcp_servers {
-        writeln!(
-            output,
-            "  changed MCP {}:\n    old: {}\n    new: {}",
-            change.name,
-            mcp_target(&change.old.resolve(old_paths)),
+        output.line(&format!("  changed MCP {}:", change.name))?;
+        output.line(&format!(
+            "    old: {}",
+            mcp_target(&change.old.resolve(old_paths))
+        ))?;
+        output.line(&format!(
+            "    new: {}",
             mcp_target(&change.new.resolve(new_paths))
-        )?;
+        ))?;
     }
     for (label, components) in [
         ("added not loaded", &diff.added_not_loaded),
         ("removed not loaded", &diff.removed_not_loaded),
     ] {
         for component in components {
-            writeln!(
-                output,
+            output.line(&format!(
                 "  {label}: {} {} · {}",
                 component.kind, component.name, component.reason
-            )?;
+            ))?;
         }
     }
-    writeln!(
-        output,
-        "old digest: {}\nnew digest: {}",
-        update.installed.digest,
+    output.line(&format!("old digest: {}", update.installed.digest))?;
+    output.line(&format!(
+        "new digest: {}",
         update.prepared.inventory().digest
-    )?;
+    ))?;
     if confirm("Update and trust? [y/N]", yes, terminal, input, output)? {
         let installed = store.commit_update(update)?;
         record_trust(
@@ -512,7 +452,7 @@ fn update(
             &installed.digest,
             TrustDecision::Allow,
         )?;
-        writeln!(output, "Updated and trusted `{}`", installed.name)?;
+        output.line(&format!("Updated and trusted `{}`", installed.name))?;
     }
     Ok(())
 }
@@ -520,26 +460,24 @@ fn update(
 fn marketplace(
     store: &PluginStore,
     action: MarketplaceAction,
-    output: &mut impl Write,
+    output: &mut Review<'_>,
 ) -> Result<()> {
     match action {
         MarketplaceAction::Add(source) => {
             let record = store.add_marketplace(&PluginSource::parse(&source)?)?;
-            writeln!(
-                output,
+            output.line(&format!(
                 "Registered marketplace `{}` · {}",
                 record.name,
                 source_label(&record.source)
-            )?;
+            ))?;
         }
         MarketplaceAction::List => {
             let records = store.list_marketplaces()?;
             if records.is_empty() {
-                writeln!(output, "no marketplaces are registered")?;
+                output.line("no marketplaces are registered")?;
             }
             for record in records {
-                writeln!(
-                    output,
+                output.line(&format!(
                     "{} · {} · commit {}",
                     record.name,
                     source_label(&record.source),
@@ -547,9 +485,9 @@ fn marketplace(
                         .resolved_commit
                         .as_deref()
                         .unwrap_or("none (local source)")
-                )?;
+                ))?;
                 for plugin in store.marketplace(&record.name)?.plugins {
-                    writeln!(output, "  {}", plugin.name)?;
+                    output.line(&format!("  {}", plugin.name))?;
                 }
             }
         }
@@ -564,17 +502,16 @@ fn marketplace(
             };
             for name in names {
                 let record = store.update_marketplace(&name)?;
-                writeln!(
-                    output,
+                output.line(&format!(
                     "Updated marketplace `{}` · {}",
                     record.name,
                     source_label(&record.source)
-                )?;
+                ))?;
             }
         }
         MarketplaceAction::Remove(name) => {
             store.remove_marketplace(&name)?;
-            writeln!(output, "Removed marketplace `{name}`")?;
+            output.line(&format!("Removed marketplace `{name}`"))?;
         }
     }
     Ok(())

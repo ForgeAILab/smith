@@ -59,7 +59,7 @@ async fn example_installs_and_calls_tool_through_headless_runtime_with_status() 
     write(&fixture.project, "README.md", "hello workspace");
     let text = install(&fixture, &example());
     assert!(text.contains("read files in the workspace"), "{text}");
-    assert!(text.find("read files in the workspace").unwrap() < text.find("digest:").unwrap());
+    assert!(text.find("digest:").unwrap() < text.find("read files in the workspace").unwrap());
     let config = fixture.config(None);
     let mut request = fixture.request(config.clone());
     request
@@ -634,7 +634,7 @@ fn install_confirmation_displays_network_before_installing_any_bytes() {
         text.contains("sandboxed module") && text.contains("network: api.example.com"),
         "{text}"
     );
-    assert!(text.find("network: api.example.com").unwrap() < text.find("digest:").unwrap());
+    assert!(text.find("digest:").unwrap() < text.find("network: api.example.com").unwrap());
     assert!(
         !crate::plugins::open_store(&fixture.user)
             .list()

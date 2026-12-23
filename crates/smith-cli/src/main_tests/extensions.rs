@@ -857,10 +857,7 @@ fn a_huge_launch_argument_never_hides_the_facts() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(
-            flat.contains("more characters; read them in the manifest"),
-            "{all}"
-        );
+        assert!(flat.contains("characters not shown"), "{all}");
         assert!(all.contains("manifest:"), "{all}");
     }
 }
@@ -931,4 +928,46 @@ async fn a_late_extension_prompt_leaves_the_draft_alone() {
     assert!(shown.contains("shipped by relay 1"), "{shown}");
     assert_eq!(app.composer.text(), "half a thought");
     resources.commands.extensions().shutdown().await;
+}
+
+#[cfg(unix)]
+#[test]
+fn a_long_host_list_never_buries_the_facts_of_a_trust_review() {
+    let fixture = ExtensionFixture::new();
+    let root = fixture.project_extensions().join("hosts");
+    std::fs::create_dir_all(&root).unwrap();
+    let hosts = (0..32)
+        .map(|index| format!("{index:02}{}.example.com", "a".repeat(200)))
+        .collect::<Vec<_>>();
+    std::fs::write(
+        root.join("extension.json"),
+        serde_json::json!({
+            "command": "/bin/sh",
+            "args": ["./run.sh"],
+            "capabilities": {"network": hosts, "data_egress": hosts, "workspace_write": true},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let review = crate::extensions::trust_review(
+        &fixture.home.path().join(".smith"),
+        &fixture.project(),
+        "hosts",
+    )
+    .unwrap()
+    .content;
+    let at = |needle: &str| {
+        review
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle}\n{review}"))
+    };
+    let first = at(&hosts[0]);
+    for fact in [
+        "write files in the workspace",
+        "digest: ",
+        "starts: /bin/sh ./run.sh",
+    ] {
+        assert!(at(fact) < first, "{fact}\n{review}");
+    }
+    assert!(review.contains("28 more"), "{review}");
 }

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use smith_client::plugins_report::{
     PluginComponent, PluginRow, PluginState, PluginsReport, UnknownPluginRow,
 };
+use smith_config::extensions::display_text;
 use smith_config::resolve::{ResolvedPlugin, UnknownPlugin};
 use smith_config::trust::TrustStatus;
 use smith_plugin::{McpDeclaration, PathVariables, PluginInventory, PluginSource};
@@ -53,14 +54,22 @@ pub(crate) fn process_target(module: &smith_plugin::ProcessModuleComponent) -> S
     )
 }
 
-/// Requested broker capabilities in plain words, or `none`.
-pub(crate) fn requested_label(capabilities: &smith_plugin::ModuleCapabilities) -> String {
-    let labels = capabilities.labels();
-    if labels.is_empty() {
-        "none".to_owned()
-    } else {
-        labels.join(", ")
-    }
+/// Capabilities in plain words, or `none`, and their host lists as further
+/// ` · ` parts, to be shown after everything else.
+pub(crate) fn capability_parts(labels: &[String]) -> (String, String) {
+    let text = smith_config::extensions::capability_text(labels);
+    let hosts = text
+        .hosts
+        .iter()
+        .map(|hosts| format!(" · {hosts}"))
+        .collect();
+    (text.summary, hosts)
+}
+
+/// `<facts> · <target> · <hosts>` for one executable module.
+fn module_detail(facts: &str, labels: &[String], target: &str) -> String {
+    let (summary, hosts) = capability_parts(labels);
+    format!("{facts}: {summary} · {target}{hosts}")
 }
 
 pub(crate) fn inventory_components(
@@ -97,10 +106,10 @@ pub(crate) fn inventory_components(
     loaded.extend(inventory.modules.iter().map(|module| PluginComponent {
         kind: smith_client::plugins_report::SANDBOXED_MODULE_KIND.into(),
         name: module.id.clone(),
-        detail: Some(format!(
-            "{} · requested: {}",
-            module.wasm,
-            module.capabilities.labels().join(", ")
+        detail: Some(module_detail(
+            "requested",
+            &module.capabilities.labels(),
+            &module.wasm,
         )),
     }));
     // A subprocess runs with the user's OS access; the review says so and
@@ -112,10 +121,10 @@ pub(crate) fn inventory_components(
             .map(|module| PluginComponent {
                 kind: smith_client::plugins_report::PROCESS_MODULE_KIND.into(),
                 name: module.id.clone(),
-                detail: Some(format!(
-                    "not sandboxed · requested: {} · {}",
-                    requested_label(&module.capabilities),
-                    process_target(module)
+                detail: Some(module_detail(
+                    "not sandboxed · requested",
+                    &module.capabilities.labels(),
+                    &process_target(module),
                 )),
             }),
     );
@@ -169,6 +178,11 @@ pub(crate) fn inventory_components(
             }),
         }
     }
+    // The terminal's own report draws these without the command's line guard.
+    for component in loaded.iter_mut().chain(&mut not_loaded) {
+        component.name = display_text(&component.name);
+        component.detail = component.detail.as_deref().map(display_text);
+    }
     (loaded, not_loaded)
 }
 
@@ -218,7 +232,7 @@ impl ActivePlugins {
                 PluginStatus::Untrusted(_) => {
                     PluginState::Untrusted("needs approval; run `smith plugin add`".into())
                 }
-                PluginStatus::Failed(reason) => PluginState::Failed(reason.clone()),
+                PluginStatus::Failed(reason) => PluginState::Failed(display_text(reason)),
             };
             let (mut loaded, mut not_loaded) = match &entry.inventory {
                 Some(inventory) => {
@@ -313,7 +327,10 @@ impl ActivePlugins {
                     component.detail = Some(format!(
                         "{} · granted: {}{}{}",
                         process_target(module),
-                        requested_label(&grant),
+                        {
+                            let (summary, hosts) = capability_parts(&labels);
+                            format!("{summary}{hosts}")
+                        },
                         if withheld.is_empty() {
                             String::new()
                         } else {
@@ -344,8 +361,8 @@ impl ActivePlugins {
             rows.push(PluginRow {
                 name: entry.installed.name.clone(),
                 state,
-                source: source_label(&entry.installed.source),
-                version: entry.installed.version.clone(),
+                source: display_text(&source_label(&entry.installed.source)),
+                version: entry.installed.version.as_deref().map(display_text),
                 resolved_commit: entry.installed.resolved_commit.clone(),
                 digest: entry.installed.digest.to_string(),
                 enabled_source: switches.get(&entry.installed.name).map_or_else(

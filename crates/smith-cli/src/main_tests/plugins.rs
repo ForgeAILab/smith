@@ -966,6 +966,7 @@ fn manifest_command_alias_uses_its_component_name_in_the_ordinary_reader() {
 }
 
 mod end_to_end;
+mod review;
 mod surfaces;
 
 mod fixtures;

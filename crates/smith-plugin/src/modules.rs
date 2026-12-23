@@ -42,12 +42,6 @@ impl ModuleCapabilities {
     /// Plain words for every requested capability, in deterministic order.
     pub fn labels(&self) -> Vec<String> {
         let mut labels = Vec::new();
-        for (kind, values) in [
-            ("network", &self.network),
-            ("send task data to", &self.data_egress),
-        ] {
-            labels.extend(values.iter().map(|host| format!("{kind}: {host}")));
-        }
         for (enabled, label) in [
             (self.workspace_read, "read files in the workspace"),
             (self.workspace_write, "write files in the workspace"),
@@ -69,6 +63,12 @@ impl ModuleCapabilities {
             if enabled {
                 labels.push(label.into());
             }
+        }
+        for (kind, values) in [
+            (smith_config::extensions::NETWORK_LABEL, &self.network),
+            (smith_config::extensions::EGRESS_LABEL, &self.data_egress),
+        ] {
+            labels.extend(values.iter().map(|host| format!("{kind}{host}")));
         }
         labels
     }

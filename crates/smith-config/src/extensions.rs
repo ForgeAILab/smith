@@ -35,6 +35,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::trust::{ContentDigest, Executable, ExecutableKind};
 
+/// Label prefix of a host an extension may contact.
+pub const NETWORK_LABEL: &str = "network: ";
+/// Label prefix of a host an extension may send task data to.
+pub const EGRESS_LABEL: &str = "send task data to: ";
+
 /// The directory name, inside `~/.smith/` or `<project>/.smith/`, that holds
 /// local extensions.
 pub const EXTENSIONS_DIR: &str = "extensions";
@@ -165,12 +170,6 @@ impl LocalExtensionCapabilities {
     /// Plain words for every requested capability, in deterministic order.
     pub fn labels(&self) -> Vec<String> {
         let mut labels = Vec::new();
-        for (kind, values) in [
-            ("network", &self.network),
-            ("send task data to", &self.data_egress),
-        ] {
-            labels.extend(values.iter().map(|host| format!("{kind}: {host}")));
-        }
         for (enabled, label) in [
             (self.workspace_read, "read files in the workspace"),
             (self.workspace_write, "write files in the workspace"),
@@ -192,6 +191,12 @@ impl LocalExtensionCapabilities {
             if enabled {
                 labels.push(label.to_owned());
             }
+        }
+        for (kind, values) in [
+            (NETWORK_LABEL, &self.network),
+            (EGRESS_LABEL, &self.data_egress),
+        ] {
+            labels.extend(values.iter().map(|host| format!("{kind}{host}")));
         }
         labels
     }
@@ -280,8 +285,87 @@ pub struct LocalExtensionProblem {
     pub reason: String,
 }
 
-/// Most characters a review or listing shows of text an extension chose.
+/// Most characters a review or listing shows of one launch target or path.
 const MAX_LABEL_CHARS: usize = 600;
+/// How many of them show the end of a text that was cut.
+const TAIL_CHARS: usize = 100;
+/// Hosts a review names before it only counts the rest.
+const HOSTS_SHOWN: usize = 4;
+
+/// Cuts `text` to about `limit` characters. The end stays visible, because a
+/// harmless beginning may be followed by what really matters.
+pub fn cut_text(text: &str, limit: usize) -> String {
+    let length = text.chars().count();
+    if length <= limit {
+        return text.to_owned();
+    }
+    let tail = TAIL_CHARS.min(limit / 2);
+    let head = limit - tail;
+    format!(
+        "{}… (+{} characters not shown) …{}",
+        text.chars().take(head).collect::<String>(),
+        length - limit,
+        text.chars().skip(length - tail).collect::<String>()
+    )
+}
+
+/// Requested or granted capabilities as a review shows them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityText {
+    /// Every capability in plain words, with hosts only counted, or `none`.
+    pub summary: String,
+    /// The hosts themselves, one entry per kind, each cut with a count. A
+    /// manifest may name many long ones, so they belong after everything else
+    /// the reader decides on.
+    pub hosts: Vec<String>,
+}
+
+/// Splits capability labels into what must be read first and the host lists.
+pub fn capability_text(labels: &[String]) -> CapabilityText {
+    let mut summary = Vec::new();
+    let mut hosts = Vec::new();
+    for label in labels {
+        if !label.starts_with(NETWORK_LABEL) && !label.starts_with(EGRESS_LABEL) {
+            summary.push(label.clone());
+        }
+    }
+    for (prefix, counted) in [
+        (NETWORK_LABEL, "network access to"),
+        (EGRESS_LABEL, "send task data to"),
+    ] {
+        let named = labels
+            .iter()
+            .filter_map(|label| label.strip_prefix(prefix))
+            .collect::<Vec<_>>();
+        if named.is_empty() {
+            continue;
+        }
+        summary.push(format!(
+            "{counted} {} host{}",
+            named.len(),
+            if named.len() == 1 { "" } else { "s" }
+        ));
+        let mut text = format!(
+            "{prefix}{}",
+            named[..named.len().min(HOSTS_SHOWN)].join(", ")
+        );
+        if named.len() > HOSTS_SHOWN {
+            text.push_str(&format!(
+                " and {} more, listed in the manifest",
+                named.len() - HOSTS_SHOWN
+            ));
+        }
+        hosts.push(text);
+    }
+    CapabilityText {
+        summary: if summary.is_empty() {
+            "none".to_owned()
+        } else {
+            summary.join(", ")
+        },
+        hosts,
+    }
+}
 
 /// Whether `ch` draws nothing, draws as blank without being whitespace, or
 /// changes how its neighbours are drawn.
@@ -314,23 +398,15 @@ fn is_hidden(ch: char) -> bool {
 /// may pass for other text. A part with anything unusual is quoted. Inside the
 /// quotes only a single ordinary space stays a space: runs of spaces, other
 /// blanks, and invisible or direction-changing characters are escaped, or
-/// wrapping could turn them into the start of a row. Long labels are cut, and
-/// say how much is missing.
+/// wrapping could turn them into the start of a row. Long labels are cut in the
+/// middle, and say how much is missing.
 pub fn launch_label(program: &str, args: &[String]) -> String {
     let label = std::iter::once(program)
         .chain(args.iter().map(String::as_str))
         .map(label_part)
         .collect::<Vec<_>>()
         .join(" ");
-    let length = label.chars().count();
-    if length <= MAX_LABEL_CHARS {
-        return label;
-    }
-    let shown: String = label.chars().take(MAX_LABEL_CHARS).collect();
-    format!(
-        "{shown}… (+{} more characters; read them in the manifest)",
-        length - MAX_LABEL_CHARS
-    )
+    cut_text(&label, MAX_LABEL_CHARS)
 }
 
 fn label_part(part: &str) -> String {
@@ -356,6 +432,16 @@ fn label_part(part: &str) -> String {
         }
     }
     out.push('"');
+    out
+}
+
+/// One line of a report, made safe as a whole: [`display_text`], but keeping
+/// its own indentation. Applying it to finished lines means no field in them
+/// can be forgotten.
+pub fn display_line(line: &str) -> String {
+    let text = line.trim_start_matches(' ');
+    let mut out = " ".repeat(line.len() - text.len());
+    out.push_str(&display_text(text));
     out
 }
 

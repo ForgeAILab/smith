@@ -142,7 +142,12 @@ pub fn render_plain(report: &PluginsReport) -> String {
         ));
     }
     lines.push(GUIDANCE.into());
-    lines.join("\n")
+    // Versions, names, and reasons come from plugins.
+    lines
+        .iter()
+        .map(|line| smith_config::extensions::display_line(line))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Component kind of a sandboxed WASM module row.

@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 use smith_config::extensions::{
     LocalExtension, LocalExtensionCapabilities, LocalExtensionLaunch, LocalExtensionLayer,
-    LocalExtensionLayout, LocalExtensionProblem, discover_local_extensions, launch_label,
-    project_extension_executable, user_extensions_dir,
+    LocalExtensionLayout, LocalExtensionProblem, capability_text, discover_local_extensions,
+    launch_label, project_extension_executable, user_extensions_dir,
 };
 use smith_config::resolve::{
     KnownModule, Resolution, ResolvedConfig, ResolvedExtensions, ResolvedModule,
@@ -490,7 +490,7 @@ pub(crate) fn trust_review(
     let local = LocalExtensions::discover(user_root, project, &reserved_module_ids());
     let entry = reviewable(&local, name)?;
     let extension = &entry.extension;
-    let requested = entry.requested().labels();
+    let requested = capability_text(&entry.requested().labels());
     // Everything after the digest is text the repository chose. The facts the
     // user decides on come before it, so nothing can push them off screen, and
     // the dialog marks wrapped rows, so nothing can pass for one of them.
@@ -501,21 +501,15 @@ pub(crate) fn trust_review(
             extension.name,
             extension.layer.as_str()
         ),
-        format!(
-            "requested capabilities: {}",
-            if requested.is_empty() {
-                "none".to_owned()
-            } else {
-                requested.join(", ")
-            }
-        ),
+        format!("requested capabilities: {}", requested.summary),
         format!("digest: {}", extension.digest),
     ];
     if entry.admission == Admission::Changed {
         lines.push("content changed since the last decision".to_owned());
     }
+    lines.push(format!("starts: {}", entry.target_label()));
+    lines.extend(requested.hosts);
     lines.extend([
-        format!("starts: {}", entry.target_label()),
         format!("digest covers: {}", digest_coverage(extension)),
         format!("path: {}", path(&extension.root)),
     ]);

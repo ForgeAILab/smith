@@ -512,7 +512,7 @@ impl ActivePlugins {
 mod report;
 mod switch;
 pub(crate) use report::{
-    inventory_components, mcp_target, process_target, requested_label, source_label,
+    capability_parts, inventory_components, mcp_target, process_target, source_label,
 };
 pub(crate) use switch::{commit_switch, prepare_switch, switch_outcome};
 

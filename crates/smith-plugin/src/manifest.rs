@@ -43,7 +43,8 @@ pub fn validate_name(name: &str) -> Result<()> {
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '@' | ':' | '/' | '\\'))
     {
         return Err(PluginError::Invalid(format!(
-            "invalid plugin or component name `{name}`"
+            "invalid plugin or component name `{}`",
+            smith_config::extensions::display_text(name)
         )));
     }
     Ok(())
