@@ -1,12 +1,18 @@
-import { defineExtension } from "../../packages/smith-ext-sdk/src/index.ts";
+// Types only: they are erased before the extension runs. An installed copy has
+// no SDK beside it, so nothing may be imported from the SDK at run time.
+import type { ExtensionModule } from "../../packages/smith-ext-sdk/src/index.ts";
 
 let reviewActive = false;
 let turnsObserved = 0;
 
-export const extension = defineExtension({
-  id: "review-mode",
-  revision: "1",
-  description: "Toggleable read-only code review mode via ToolViewResolver and /review-mode:toggle",
+export const extension: ExtensionModule = {
+  descriptor: {
+    id: "review-mode",
+    revision: "1",
+    description: "Toggleable read-only code review mode via ToolViewResolver and a toggle command",
+    default_enabled: true,
+    requirements: [],
+  },
   setup(ctx) {
     ctx.registerCommand({
       name: "toggle",
@@ -76,6 +82,6 @@ export const extension = defineExtension({
       ...(reviewActive ? { severity: "warning" as const } : {}),
     }));
   },
-});
+};
 
 export default extension;

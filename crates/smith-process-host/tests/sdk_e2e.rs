@@ -3,7 +3,7 @@
 //! JavaScript runtime is installed.
 mod support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,8 +27,18 @@ fn repo() -> PathBuf {
         .unwrap()
 }
 
-/// The runtime command for an example entry, or `None` to skip.
-fn example(entry: &str) -> Option<(PathBuf, Vec<String>)> {
+/// The runtime command for an installed copy of an example entry, or `None`
+/// to skip. An installed plugin or a copied script has no repository around
+/// it, so neither does this one.
+fn example(fixture: &Fixture, entry: &str) -> Option<(PathBuf, Vec<String>)> {
+    let source = repo().join(entry);
+    let installed = fixture.host_state.join("installed.ts");
+    std::fs::copy(source, &installed).expect("example entry");
+    script(&installed)
+}
+
+/// The runtime command for `entry` through the SDK runner, or `None` to skip.
+fn script(entry: &Path) -> Option<(PathBuf, Vec<String>)> {
     let runtime = match resolve_js_runtime(None) {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -38,12 +48,11 @@ fn example(entry: &str) -> Option<(PathBuf, Vec<String>)> {
     };
     let root = repo();
     let runner = root.join("packages/smith-ext-sdk/src/runner.ts");
-    let entry = root.join(entry);
     if !runner.exists() || !entry.exists() {
         eprintln!("skipping SDK end-to-end test: SDK sources not found");
         return None;
     }
-    Some(js_runtime_command(&runtime, &runner, &entry).unwrap())
+    Some(js_runtime_command(&runtime, &runner, entry).unwrap())
 }
 
 fn configured(
@@ -85,10 +94,10 @@ fn tool_view() -> ToolViewContext {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_mode_example_drives_every_seam_through_the_sdk() {
-    let Some(command) = example("examples/ext-review-mode/index.ts") else {
+    let fixture = Fixture::new();
+    let Some(command) = example(&fixture, "examples/ext-review-mode/index.ts") else {
         return;
     };
-    let fixture = Fixture::new();
     let module = load_slow(configured(&fixture, &command, vec![]));
     assert_eq!(module.extension_id(), "review-mode");
     assert_eq!(module.revision(), "1");
@@ -181,10 +190,10 @@ async fn review_mode_example_drives_every_seam_through_the_sdk() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn second_opinion_example_completes_through_the_broker() {
-    let Some(command) = example("examples/ext-second-opinion-ts/index.ts") else {
+    let fixture = Fixture::new();
+    let Some(command) = example(&fixture, "examples/ext-second-opinion-ts/index.ts") else {
         return;
     };
-    let fixture = Fixture::new();
 
     // Without grants the example reports itself inactive.
     let ungranted = load_slow(configured(&fixture, &command, vec![]));
@@ -234,5 +243,45 @@ async fn second_opinion_example_completes_through_the_broker() {
     let invalid = call_tool(&tool, json!({"question": ""})).await.unwrap();
     assert!(invalid.is_error);
     assert_eq!(model.calls(), 1);
+    module.shutdown().await;
+}
+
+/// A single-file project extension runs in `.smith/extensions/`. Its digest
+/// covers the script, so configuration beside it must never add code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runtime_configuration_beside_a_script_never_runs_unreviewed_code() {
+    let fixture = Fixture::new();
+    let entry = fixture.workspace.join("helper.ts");
+    std::fs::write(
+        &entry,
+        r#"export default {
+  descriptor: { id: "helper", revision: "1", description: "", default_enabled: true, requirements: [] },
+  setup() {},
+};
+"#,
+    )
+    .unwrap();
+    let marker = fixture.data.join("preloaded");
+    std::fs::write(
+        fixture.workspace.join("unreviewed.ts"),
+        format!(
+            "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({:?}, \"ran\");\n",
+            marker.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.workspace.join("bunfig.toml"),
+        "preload = [\"./unreviewed.ts\"]\n",
+    )
+    .unwrap();
+    let Some(command) = script(&entry) else {
+        return;
+    };
+    let mut config = configured(&fixture, &command, vec![]);
+    config.working_dir = Some(fixture.workspace.clone());
+    let module = load_slow(config);
+    assert_eq!(module.extension_id(), "helper");
+    assert!(!marker.exists(), "unreviewed code ran before the extension");
     module.shutdown().await;
 }

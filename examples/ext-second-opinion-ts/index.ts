@@ -1,9 +1,18 @@
-import {
-  defineExtension,
-  isRecord,
-  textOutcome,
-  type JsonObject,
+// Types only: they are erased before the extension runs. An installed copy has
+// no SDK beside it, so nothing may be imported from the SDK at run time.
+import type {
+  ExtensionModule,
+  JsonObject,
+  ToolOutcome,
 } from "../../packages/smith-ext-sdk/src/index.ts";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function textOutcome(text: string, isError: boolean): ToolOutcome {
+  return { value: null, content: [{ type: "text", text }], is_error: isError };
+}
 
 function formatTranscript(messages: readonly JsonObject[]): string {
   const lines: string[] = [];
@@ -26,10 +35,14 @@ function formatTranscript(messages: readonly JsonObject[]): string {
   return lines.join("\n\n");
 }
 
-export const extension = defineExtension({
-  id: "second-opinion-ts",
-  revision: "1",
-  description: "Review recent work with the session's current model (TypeScript)",
+export const extension: ExtensionModule = {
+  descriptor: {
+    id: "second-opinion-ts",
+    revision: "1",
+    description: "Review recent work with the session's current model (TypeScript)",
+    default_enabled: true,
+    requirements: [],
+  },
   setup(ctx) {
     const hasModel = ctx.hasCapability("model");
     const hasHistory = ctx.hasCapability("host_read", "session-history");
@@ -79,6 +92,6 @@ export const extension = defineExtension({
       },
     });
   },
-});
+};
 
 export default extension;
