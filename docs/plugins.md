@@ -19,10 +19,12 @@ The source may be a local directory, GitHub shorthand, or a git URL. Git sources
 use the `git` executable on your PATH; Smith reports an error if it is missing.
 A git source may include `#branch-or-tag`. There are no automatic updates.
 
-Before installation Smith prints the name, version, source, resolved git commit,
-each skill and command, each MCP server's resolved command line or URL, and
-components it will not load with their reasons. Hooks are explicitly listed as
-**will not run**. The review also shows the bundle digest. Answer
+Before installation Smith prints the name, version, bundle digest, source, and
+resolved git commit. Then come the modules and MCP servers with their resolved
+command line or URL, each skill and command, and components it will not load
+with their reasons. Hooks are explicitly listed as **will not run**. Text from
+the plugin is escaped, long names and commands are cut in the middle, and only
+the first few hosts of a long list are named. Answer
 `Install and trust? [y/N]` to install. An empty answer cancels.
 
 ```sh

@@ -309,6 +309,12 @@ pub fn cut_text(text: &str, limit: usize) -> String {
     )
 }
 
+/// A component's name in a review. Some kinds have no length limit, and a name
+/// stands before the facts about it.
+pub fn name_text(name: &str) -> String {
+    cut_text(&display_text(name), 160)
+}
+
 /// Requested or granted capabilities as a review shows them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapabilityText {

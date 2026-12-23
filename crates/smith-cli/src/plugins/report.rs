@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use smith_client::plugins_report::{
     PluginComponent, PluginRow, PluginState, PluginsReport, UnknownPluginRow,
 };
-use smith_config::extensions::display_text;
+use smith_config::extensions::{display_text, name_text};
 use smith_config::resolve::{ResolvedPlugin, UnknownPlugin};
 use smith_config::trust::TrustStatus;
 use smith_plugin::{McpDeclaration, PathVariables, PluginInventory, PluginSource};
@@ -180,7 +180,7 @@ pub(crate) fn inventory_components(
     }
     // The terminal's own report draws these without the command's line guard.
     for component in loaded.iter_mut().chain(&mut not_loaded) {
-        component.name = display_text(&component.name);
+        component.name = name_text(&component.name);
         component.detail = component.detail.as_deref().map(display_text);
     }
     (loaded, not_loaded)

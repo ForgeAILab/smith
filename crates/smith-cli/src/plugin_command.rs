@@ -10,6 +10,7 @@ use smith_plugin::{PathVariables, PluginSource, PluginStore, PreparedPlugin, Pre
 
 mod review;
 pub(crate) use review::Review;
+use smith_config::extensions::name_text;
 
 use crate::cli::{MarketplaceAction, PluginAction};
 use crate::plugins::{
@@ -53,7 +54,23 @@ pub(crate) fn run_with(
     )
 }
 
+/// Runs one action. Errors quote manifests and paths too, and are printed
+/// beside the review, so they leave here as one escaped line.
 pub(crate) fn review_with(
+    action: PluginAction,
+    request: ResolveRequest,
+    terminal: bool,
+    input: &mut impl BufRead,
+    output: &mut Review<'_>,
+) -> Result<()> {
+    perform(action, request, terminal, input, output).map_err(|error| {
+        anyhow::anyhow!(smith_config::extensions::display_line(&format!(
+            "{error:#}"
+        )))
+    })
+}
+
+fn perform(
     action: PluginAction,
     mut request: ResolveRequest,
     terminal: bool,
@@ -336,7 +353,7 @@ fn update(
             let (summary, hosts) = capability_parts(&module.capabilities.labels());
             output.line(&format!(
                 "  {label} sandboxed module {}: {summary}{hosts}",
-                module.id
+                name_text(&module.id)
             ))?;
         }
     }
@@ -351,7 +368,7 @@ fn update(
         write_capability_change(
             output,
             "sandboxed",
-            &change.name,
+            &name_text(&change.name),
             &change.old.capabilities.labels(),
             &change.new.capabilities.labels(),
             &added,
@@ -366,7 +383,7 @@ fn update(
             let (summary, hosts) = capability_parts(&module.capabilities.labels());
             output.line(&format!(
                 "  {label} process module {}: requested: {summary} · {}{hosts}",
-                module.id,
+                name_text(&module.id),
                 process_target(module)
             ))?;
         }
@@ -383,7 +400,7 @@ fn update(
         write_capability_change(
             output,
             "process",
-            &change.name,
+            &name_text(&change.name),
             &old,
             &change.new.capabilities.labels(),
             &added,
@@ -406,19 +423,19 @@ fn update(
     for server in &diff.added_mcp_servers {
         output.line(&format!(
             "  added MCP {}: {}",
-            server.name,
+            name_text(&server.name),
             mcp_target(&server.resolve(new_paths))
         ))?;
     }
     for server in &diff.removed_mcp_servers {
         output.line(&format!(
             "  removed MCP {}: {}",
-            server.name,
+            name_text(&server.name),
             mcp_target(&server.resolve(old_paths))
         ))?;
     }
     for change in &diff.changed_mcp_servers {
-        output.line(&format!("  changed MCP {}:", change.name))?;
+        output.line(&format!("  changed MCP {}:", name_text(&change.name)))?;
         output.line(&format!(
             "    old: {}",
             mcp_target(&change.old.resolve(old_paths))
@@ -435,7 +452,9 @@ fn update(
         for component in components {
             output.line(&format!(
                 "  {label}: {} {} · {}",
-                component.kind, component.name, component.reason
+                component.kind,
+                name_text(&component.name),
+                component.reason
             ))?;
         }
     }
