@@ -112,7 +112,9 @@ pub(crate) fn report(host: &HostSession, context: &ExtensionContext) -> Extensio
             .iter()
             .map(|problem| ExtensionProblem {
                 name: format!("{} · {}", problem.name, problem.layer.as_str()),
-                path: Some(problem.path.display().to_string()),
+                path: Some(smith_config::extensions::display_text(
+                    &problem.path.display().to_string(),
+                )),
                 reason: problem.reason.clone(),
             })
             .collect(),

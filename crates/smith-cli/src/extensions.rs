@@ -491,13 +491,16 @@ pub(crate) fn trust_review(
     let entry = reviewable(&local, name)?;
     let extension = &entry.extension;
     let requested = entry.requested().labels();
+    // Everything below the extension's validated name is repository content.
+    // What the user decides on comes first, and every path is quoted, so no
+    // file name can add a line of its own or push the real ones off screen.
+    let path = |path: &Path| launch_label(&path.display().to_string(), &[]);
     let mut lines = vec![
         format!(
             "extension: {} · {} layer",
             extension.name,
             extension.layer.as_str()
         ),
-        format!("path: {}", extension.root.display()),
         format!("starts: {}", entry.target_label()),
         format!(
             "requested capabilities: {}",
@@ -508,17 +511,11 @@ pub(crate) fn trust_review(
             }
         ),
         format!("digest: {}", extension.digest),
+        format!("digest covers: {}", digest_coverage(extension)),
+        format!("path: {}", path(&extension.root)),
     ];
     if let Some(manifest) = &extension.manifest {
-        lines.insert(2, format!("manifest: {}", manifest.display()));
-    }
-    match extension.layout {
-        LocalExtensionLayout::SingleFile => lines
-            .push("digest covers: this script and its manifest, not files it imports".to_owned()),
-        LocalExtensionLayout::Directory if extension.root.join("node_modules").exists() => {
-            lines.push("digest covers: this directory except node_modules/".to_owned());
-        }
-        LocalExtensionLayout::Directory => {}
+        lines.push(format!("manifest: {}", path(manifest)));
     }
     if entry.admission == Admission::Changed {
         lines.push("content changed since the last decision".to_owned());
@@ -528,6 +525,34 @@ pub(crate) fn trust_review(
         content: lines.join("\n"),
         digest: extension.digest.as_hex().to_owned(),
     })
+}
+
+/// What the digest covers, and everything a later change could reach without
+/// a new review.
+fn digest_coverage(extension: &LocalExtension) -> String {
+    const SHOWN: usize = 8;
+    if extension.layout == LocalExtensionLayout::SingleFile {
+        return "this script and its manifest, not files it imports".to_owned();
+    }
+    let mut text = "every file in this directory".to_owned();
+    if !extension.undigested.is_empty() {
+        let skipped = extension
+            .undigested
+            .iter()
+            .take(SHOWN)
+            .map(|path| launch_label(path, &[]))
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(&format!(", except {skipped}"));
+        if extension.undigested.len() > SHOWN {
+            text.push_str(&format!(" and {} more", extension.undigested.len() - SHOWN));
+        }
+    }
+    text.push_str(match extension.launch {
+        LocalExtensionLaunch::Entry { .. } => "; not files it loads from outside",
+        LocalExtensionLaunch::Command { .. } => "; not the program or files outside it",
+    });
+    text
 }
 
 /// Records trust for exactly the reviewed content. Fails when the extension

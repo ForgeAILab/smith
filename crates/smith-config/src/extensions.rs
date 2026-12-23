@@ -49,8 +49,10 @@ const DIRECTORY_MANIFEST: &str = "extension.json";
 const PLUGIN_MANIFEST: &str = ".smith-plugin/plugin.json";
 /// Implicit entries for a directory without a manifest, in preference order.
 const INDEX_FILES: &[&str] = &["index.ts", "index.js", "index.mjs"];
-/// Directory entries a directory digest never descends into.
-const UNDIGESTED: &[&str] = &[".git", ".hg", ".svn", ".bzr", "node_modules"];
+/// Directory entries a directory digest never descends into. Each one found is
+/// reported in [`LocalExtension::undigested`]. A git repository can carry the
+/// metadata directories of other version-control systems, so those are digested.
+const UNDIGESTED: &[&str] = &[".git", "node_modules"];
 /// Digest domain separator; bump it if the digested layout ever changes.
 const DIGEST_DOMAIN: &[u8] = b"smith-local-extension-v1";
 
@@ -235,10 +237,13 @@ pub struct LocalExtension {
     /// SHA-256 identity of the content a trust or capability decision covers.
     ///
     /// A single script's digest covers the script and its companion manifest.
-    /// A directory's digest covers every confined file inside it except
-    /// version-control metadata and `node_modules/`; its entry script is
-    /// always covered, even when it lives under `node_modules/`.
+    /// A directory's digest covers every confined file inside it except what
+    /// [`Self::undigested`] lists; its entry script is always covered, even
+    /// when it lives under `node_modules/`.
     pub digest: ContentDigest,
+    /// Relative paths of every `.git` and `node_modules` the digest skips, at
+    /// any depth, in order. Changes there need no new review.
+    pub undigested: Vec<String>,
 }
 
 impl LocalExtension {
@@ -293,6 +298,36 @@ pub fn launch_label(program: &str, args: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Text a repository or an extension author chose, made safe to print on one
+/// line: control, invisible, and direction-changing characters are escaped, so
+/// a file name or description cannot start a line of its own.
+pub fn display_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        let hidden = ch.is_control()
+            || matches!(
+                ch,
+                '\u{ad}'
+                    | '\u{61c}'
+                    | '\u{115f}'..='\u{1160}'
+                    | '\u{180e}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}'
+                    | '\u{3164}'
+                    | '\u{feff}'
+                    | '\u{fff9}'..='\u{fffb}'
+                    | '\u{e0000}'..='\u{e007f}'
+            );
+        if hidden {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Everything found in the user and project extension directories.
@@ -383,9 +418,9 @@ fn discover_layer(
 ) {
     let problem = |name: &str, path: &Path, reason: String| LocalExtensionProblem {
         layer,
-        name: name.to_owned(),
+        name: display_text(name),
         path: path.to_path_buf(),
-        reason,
+        reason: display_text(&reason),
     };
     match fs::symlink_metadata(dir) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
@@ -701,6 +736,7 @@ fn single_file(
         },
         capabilities,
         digest: ContentDigest::of_parts(parts.iter().map(Vec::as_slice)),
+        undigested: Vec::new(),
     })
 }
 
@@ -769,7 +805,7 @@ fn directory(
             LocalExtensionLaunch::Command { command, args }
         }
     };
-    let digest = directory_digest(&root, name, &launch)?;
+    let (digest, undigested) = directory_digest(&root, name, &launch)?;
     Ok(LocalExtension {
         name: name.to_owned(),
         layer,
@@ -780,6 +816,7 @@ fn directory(
         launch,
         capabilities,
         digest,
+        undigested,
     })
 }
 
@@ -934,8 +971,9 @@ fn directory_digest(
     root: &Path,
     name: &str,
     launch: &LocalExtensionLaunch,
-) -> Result<ContentDigest, String> {
+) -> Result<(ContentDigest, Vec<String>), String> {
     let mut files = BTreeMap::new();
+    let mut undigested = Vec::new();
     let mut budget = Budget {
         files: MAX_DIRECTORY_FILES,
         bytes: MAX_DIRECTORY_BYTES,
@@ -945,8 +983,10 @@ fn directory_digest(
         root,
         &mut vec![root.to_path_buf()],
         &mut files,
+        &mut undigested,
         &mut budget,
     )?;
+    undigested.sort();
     if let LocalExtensionLaunch::Entry { path, relative, .. } = launch
         && !files.contains_key(relative)
     {
@@ -964,7 +1004,10 @@ fn directory_digest(
         parts.push(path.into_bytes());
         parts.push(bytes);
     }
-    Ok(ContentDigest::of_parts(parts.iter().map(Vec::as_slice)))
+    Ok((
+        ContentDigest::of_parts(parts.iter().map(Vec::as_slice)),
+        undigested,
+    ))
 }
 
 fn collect(
@@ -972,6 +1015,7 @@ fn collect(
     dir: &Path,
     parents: &mut Vec<PathBuf>,
     files: &mut BTreeMap<String, Vec<u8>>,
+    undigested: &mut Vec<String>,
     budget: &mut Budget,
 ) -> Result<(), String> {
     let entries = fs::read_dir(dir)
@@ -983,6 +1027,7 @@ fn collect(
             .iter()
             .any(|skipped| entry.file_name() == std::ffi::OsStr::new(skipped))
         {
+            undigested.push(relative_to(root, &entry.path())?);
             continue;
         }
         let path = entry.path();
@@ -1002,7 +1047,7 @@ fn collect(
                 return Err(format!("`{shown}` is a symlink cycle"));
             }
             parents.push(resolved);
-            collect(root, &path, parents, files, budget)?;
+            collect(root, &path, parents, files, undigested, budget)?;
             parents.pop();
         } else if metadata.is_file() {
             budget.files = budget.files.checked_sub(1).ok_or_else(|| {
@@ -1029,7 +1074,7 @@ fn validate_description(description: Option<String>) -> Result<Option<String>, S
             "descriptions must be at most {MAX_DESCRIPTION_BYTES} bytes"
         )),
         Some(text) if text.trim().is_empty() => Ok(None),
-        other => Ok(other),
+        other => Ok(other.map(|text| display_text(&text))),
     }
 }
 

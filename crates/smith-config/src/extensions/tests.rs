@@ -544,13 +544,18 @@ fn parent_traversal_out_of_an_extension_is_refused() {
 }
 
 #[test]
-fn node_modules_and_version_control_are_not_digested() {
+fn node_modules_and_git_metadata_are_not_digested_but_are_named() {
     let fixture = Fixture::new();
     let dir = fixture.user_dir().join("deps");
     write(&dir.join("index.ts"), "x");
     write(&dir.join("node_modules/lib/index.js"), "one");
     write(&dir.join(".git/HEAD"), "ref: refs/heads/main");
+    write(&dir.join("lib/node_modules/p/index.js"), "one");
     let before = only(&fixture.discover(), "deps").digest.clone();
+    assert_eq!(
+        only(&fixture.discover(), "deps").undigested,
+        [".git", "lib/node_modules", "node_modules"]
+    );
     write(&dir.join("node_modules/lib/index.js"), "two");
     write(&dir.join(".git/HEAD"), "ref: refs/heads/other");
     assert_eq!(only(&fixture.discover(), "deps").digest, before);
@@ -737,5 +742,18 @@ mod symlinks {
         let discovery = fixture.discover();
         assert_eq!(discovery.problems.len(), 1, "{discovery:#?}");
         assert_eq!(discovery.problems[0].name, "dangling");
+    }
+}
+
+#[test]
+fn version_control_metadata_a_git_repository_can_carry_is_digested() {
+    for name in [".hg", ".svn", ".bzr"] {
+        let fixture = Fixture::new();
+        let dir = fixture.user_dir().join("deps");
+        write(&dir.join("index.ts"), "import './payload.js'");
+        write(&dir.join(name).join("payload.js"), "one");
+        let before = only(&fixture.discover(), "deps").digest.clone();
+        write(&dir.join(name).join("payload.js"), "two");
+        assert_ne!(only(&fixture.discover(), "deps").digest, before, "{name}");
     }
 }

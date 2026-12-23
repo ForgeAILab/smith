@@ -2,6 +2,7 @@
 //! component or spawns a process.
 use crate::{NotLoadedComponent, PluginError, Result};
 use serde::{Deserialize, Serialize};
+use smith_config::extensions::display_text;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -226,17 +227,19 @@ pub(crate) fn scan(
                 .get("process")
                 .and_then(|process| process.get("entry"))
                 .and_then(serde_json::Value::as_str)
-                .map(str::to_owned);
-            let label = module_label(value);
+                .map(display_text);
+            let label = display_text(&module_label(value));
             match process_module(root, &manifest.name, value, &scanned) {
                 Ok(module) => scanned.process.push(module),
                 Err(error) => problems.push(NotLoadedComponent {
                     kind: "modules".into(),
                     name: format!("{}:{label}", manifest.name),
                     path: entry,
-                    reason: error
-                        .to_string()
-                        .replace(root.to_string_lossy().as_ref(), "."),
+                    reason: display_text(
+                        &error
+                            .to_string()
+                            .replace(root.to_string_lossy().as_ref(), "."),
+                    ),
                 }),
             }
         } else {

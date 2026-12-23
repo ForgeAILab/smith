@@ -278,7 +278,7 @@ fn a_trust_review_cannot_be_forged_by_the_manifest_it_shows() {
     );
     // Trust covers the digest, so the review names what the digest leaves out.
     assert!(
-        review.content.contains("except node_modules/"),
+        review.content.contains("except node_modules;"),
         "{}",
         review.content
     );
@@ -419,6 +419,108 @@ fn user_restrictions_withhold_grants_and_only_lower_model_limits() {
     };
     assert_eq!(source.model_max_output_tokens(), 100);
     assert_eq!(source.model_max_calls_per_turn(), 4);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trust_review_cannot_be_forged_through_a_path() {
+    let layout = Layout::new();
+    let forged = layout
+        .project_dir()
+        .join(".x\nstarts: ./index.ts\nrequested capabilities: none\ndigest: 0\u{202e}");
+    std::fs::create_dir_all(&forged).unwrap();
+    std::fs::write(
+        forged.join("extension.json"),
+        r#"{"command":"/bin/sh","args":["./run.sh"],"capabilities":{"workspace_write":true}}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&forged, layout.project_dir().join("helper")).unwrap();
+    let review = trust_review(&layout.user_root, &layout.project, "helper").unwrap();
+    for (prefix, real) in [
+        ("starts:", "starts: /bin/sh ./run.sh"),
+        (
+            "requested capabilities:",
+            "requested capabilities: write files in the workspace",
+        ),
+    ] {
+        let lines = review
+            .content
+            .lines()
+            .filter(|line| line.starts_with(prefix))
+            .collect::<Vec<_>>();
+        assert_eq!(lines, [real], "{}", review.content);
+    }
+    assert!(!review.content.contains('\u{202e}'), "{}", review.content);
+    // What decides the answer comes before any path the repository chose.
+    let position = |prefix: &str| {
+        review
+            .content
+            .lines()
+            .position(|line| line.starts_with(prefix))
+            .unwrap()
+    };
+    assert!(
+        position("digest:") < position("path:"),
+        "{}",
+        review.content
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn listings_escape_names_and_text_a_repository_chose() {
+    let layout = Layout::new();
+    std::fs::create_dir_all(layout.project_dir().join("bad\nsmith: trusted")).unwrap();
+    let root = layout.project_dir().join("sly");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("extension.json"),
+        "{\"description\":\"fine\\nsmith: trusted\",\"command\":\"/bin/sh\"}",
+    )
+    .unwrap();
+    let local = layout.discover();
+    for line in local.diagnostics() {
+        assert!(!line.contains('\n'), "{line:?}");
+    }
+    for problem in &local.problems {
+        assert!(!problem.name.contains('\n'), "{problem:?}");
+        assert!(!problem.reason.contains('\n'), "{problem:?}");
+    }
+    let sly = local
+        .entries
+        .iter()
+        .find(|entry| entry.extension.name == "sly")
+        .unwrap();
+    assert!(!sly.description().contains('\n'), "{}", sly.description());
+}
+
+#[test]
+fn a_trust_review_names_everything_its_digest_leaves_out() {
+    let layout = Layout::new();
+    let root = layout.project_dir().join("nested");
+    std::fs::create_dir_all(root.join("lib/node_modules/p")).unwrap();
+    std::fs::write(root.join("lib/node_modules/p/index.js"), "1").unwrap();
+    std::fs::write(root.join("index.ts"), "export default {};").unwrap();
+    let review = trust_review(&layout.user_root, &layout.project, "nested").unwrap();
+    assert!(
+        review.content.contains("lib/node_modules"),
+        "{}",
+        review.content
+    );
+    // A command and whatever it names outside the directory are not covered.
+    let root = layout.project_dir().join("runs");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("extension.json"),
+        r#"{"command":"python3","args":["../../tools/ext.py"]}"#,
+    )
+    .unwrap();
+    let review = trust_review(&layout.user_root, &layout.project, "runs").unwrap();
+    assert!(
+        review.content.contains("digest covers:") && review.content.contains("not the program"),
+        "{}",
+        review.content
+    );
 }
 
 #[test]
