@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 
 use crate::ProcessError;
 use crate::error::bounded_text;
@@ -25,6 +25,10 @@ use crate::stderr::StderrTail;
 
 /// Queued outgoing frames before writers wait for the extension to read.
 const WRITE_QUEUE: usize = 64;
+/// Extension-to-host requests served at once. Beyond it Smith stops reading
+/// the extension's output until one finishes, so a flood costs the extension
+/// a full pipe instead of costing Smith memory and worker threads.
+const MAX_HOST_REQUESTS: usize = 64;
 const EXIT_POLL: Duration = Duration::from_millis(250);
 /// How long a graceful stop waits for the extension to exit after `shutdown`.
 pub(crate) const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
@@ -112,6 +116,7 @@ pub(crate) struct Shared {
     pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
     next_id: AtomicU64,
     closed: watch::Sender<Option<String>>,
+    serving: Arc<Semaphore>,
     pub(crate) host: Arc<HostState>,
     pub(crate) stderr: Arc<StderrTail>,
 }
@@ -283,7 +288,7 @@ impl Shared {
         self.fail_all(self.closed_error());
     }
 
-    fn dispatch(self: &Arc<Self>, line: &[u8]) {
+    async fn dispatch(self: &Arc<Self>, line: &[u8]) {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
         }
@@ -299,7 +304,14 @@ impl Shared {
         match (message.remove("method"), id) {
             (Some(Value::String(name)), Some(id)) if id.is_string() || id.is_number() => {
                 let params = message.remove("params").unwrap_or(Value::Null);
-                tokio::spawn(crate::host::serve(self.clone(), id, name, params));
+                let Ok(permit) = self.serving.clone().acquire_owned().await else {
+                    return;
+                };
+                let shared = self.clone();
+                tokio::spawn(async move {
+                    crate::host::serve(shared, id, name, params).await;
+                    drop(permit);
+                });
             }
             // Extensions send no notifications in smith-ext/1; ignore them.
             (Some(Value::String(_)), None) => {}
@@ -396,6 +408,7 @@ impl Connection {
             pending: Mutex::default(),
             next_id: AtomicU64::new(0),
             closed: watch::Sender::new(None),
+            serving: Arc::new(Semaphore::new(MAX_HOST_REQUESTS)),
             host,
             stderr,
         });
@@ -540,7 +553,7 @@ async fn read_loop(shared: Arc<Shared>, stdout: ChildStdout, process: Weak<Child
     let mut line = Vec::new();
     loop {
         match read_frame(&mut reader, &mut line, MAX_MESSAGE_BYTES).await {
-            Ok(Frame::Line) => shared.dispatch(&line),
+            Ok(Frame::Line) => shared.dispatch(&line).await,
             Ok(Frame::Oversized) => shared.fail_all(ProcessError::Oversized(format!(
                 "incoming message exceeds the {MAX_MESSAGE_BYTES} byte limit"
             ))),
@@ -631,6 +644,42 @@ mod tests {
             read_frame(&mut reader, &mut line, 32).await.unwrap(),
             Frame::Eof
         ));
+    }
+
+    #[tokio::test]
+    async fn an_extension_that_never_reads_replies_cannot_queue_unbounded_requests() {
+        let (writer, mut queue) = mpsc::channel(1);
+        let config = smith_ext_broker::BrokerConfig {
+            module_id: "test/ext".into(),
+            grants: vec![],
+            data_dir: ".".into(),
+            host_state_dir: ".".into(),
+            limits: Default::default(),
+            health: Arc::default(),
+        };
+        let shared = Arc::new(Shared {
+            label: "test/ext".into(),
+            writer,
+            pending: Mutex::default(),
+            next_id: AtomicU64::new(0),
+            closed: watch::Sender::new(None),
+            serving: Arc::new(Semaphore::new(MAX_HOST_REQUESTS)),
+            host: Arc::new(HostState::new(config, None, None)),
+            stderr: Arc::new(StderrTail::new("test/ext")),
+        });
+        let line = br#"{"jsonrpc":"2.0","id":"m-1","method":"host/log","params":{"level":"info","message":"x"}}"#;
+        // One reply fits the write queue; every other request keeps its slot.
+        for _ in 0..=MAX_HOST_REQUESTS {
+            tokio::time::timeout(Duration::from_secs(5), shared.dispatch(line))
+                .await
+                .expect("requests within the limit are accepted");
+        }
+        let waiting = tokio::time::timeout(Duration::from_millis(200), shared.dispatch(line)).await;
+        assert!(waiting.is_err(), "the reader must stop at the limit");
+        queue.recv().await.expect("a queued reply");
+        tokio::time::timeout(Duration::from_secs(5), shared.dispatch(line))
+            .await
+            .expect("reading a reply frees a slot");
     }
 
     #[tokio::test]

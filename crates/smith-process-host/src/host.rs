@@ -153,8 +153,17 @@ impl HostState {
         lock(&self.phase).clone()
     }
 
+    /// Whether the call with this generation is still in flight.
+    fn is_current(&self, generation: u64) -> bool {
+        lock(&self.phase)
+            .as_ref()
+            .is_some_and(|phase| phase.generation == generation)
+    }
+
+    /// Records a refusal against the call it belongs to. A request that
+    /// outlived its call never touches the call that followed.
     fn record(&self, generation: Option<u64>, fault: Option<BrokerFault>, refused: bool) {
-        match generation {
+        match generation.filter(|generation| self.is_current(*generation)) {
             Some(generation) => {
                 if let Some(fault) = fault {
                     let mut slot = lock(&self.fault);
@@ -308,6 +317,9 @@ pub(crate) async fn serve(shared: Arc<Shared>, id: Value, name: String, params: 
 fn dispatch(host: &HostState, name: &str, params_value: Value) -> Result<Value, RpcError> {
     let phase = host.snapshot();
     let mut broker = lock(&host.broker);
+    // Another service may have held the broker until this request's call
+    // ended; what is left runs with idle authority, never tool-phase spend.
+    let phase = phase.filter(|phase| host.is_current(phase.generation));
     match &phase {
         Some(phase) => {
             broker.deadline = phase.clock.deadline();
@@ -500,4 +512,82 @@ fn project_part(part: &ContentPart) -> Option<HistoryPart> {
         #[allow(unreachable_patterns)]
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smith_ext_broker::{BrokerLimits, CapabilityGrant};
+    use smith_module::ModuleCapability;
+
+    fn host(grants: Vec<CapabilityGrant>) -> Arc<HostState> {
+        Arc::new(HostState::new(
+            BrokerConfig {
+                module_id: "test/ext".into(),
+                grants,
+                data_dir: ".".into(),
+                host_state_dir: ".".into(),
+                limits: BrokerLimits::default(),
+                health: Arc::default(),
+            },
+            None,
+            None,
+        ))
+    }
+
+    fn phase(tool_phase: bool) -> ActivePhase {
+        ActivePhase::new(
+            Arc::new(CallClock::new(Duration::from_secs(5))),
+            tool_phase,
+            None,
+            None,
+            Arc::default(),
+        )
+    }
+
+    #[test]
+    fn a_queued_request_loses_its_tool_phase_when_the_call_ends() {
+        let host = host(vec![CapabilityGrant {
+            capability: ModuleCapability::Model,
+            roots: vec![],
+            hosts: vec![],
+            allow_http: false,
+        }]);
+        let request = json!({
+            "messages": [{"role": "user", "text": "hi"}],
+            "max_output_tokens": 8,
+        });
+        // In the tool phase the request gets as far as the missing service.
+        let first = host.begin(phase(true));
+        let live = dispatch(&host, method::HOST_MODEL_COMPLETE, request.clone());
+        assert_eq!(live.unwrap_err().code, code::UNAVAILABLE);
+
+        let busy = lock(&host.broker);
+        let queued = {
+            let host = host.clone();
+            std::thread::spawn(move || dispatch(&host, method::HOST_MODEL_COMPLETE, request))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        host.end(first);
+        let next = host.begin(phase(false));
+        drop(busy);
+        assert_eq!(
+            queued.join().unwrap().unwrap_err().code,
+            code::NOT_AVAILABLE_IN_PHASE
+        );
+        assert_eq!(host.end(next), (None, false));
+    }
+
+    #[test]
+    fn a_late_fault_neither_blames_nor_hides_the_next_call() {
+        let host = host(vec![]);
+        let first = host.begin(phase(false));
+        host.end(first);
+        let next = host.begin(phase(false));
+        let late = BrokerFault::Deadline;
+        host.record(Some(first), Some(late), true);
+        let own = BrokerFault::CapabilityDenied(ModuleCapability::WorkspaceRead);
+        host.record(Some(next), Some(own.clone()), false);
+        assert_eq!(host.end(next), (Some(own), false));
+    }
 }
