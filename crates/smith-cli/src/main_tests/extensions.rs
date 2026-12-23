@@ -594,3 +594,62 @@ async fn terminal_trust_rebuilds_at_idle_and_refuses_content_changed_during_revi
     assert!(!admitted("other"));
     resources.commands.extensions().shutdown().await;
 }
+
+/// Resolves from `start` the way every Smith command does.
+fn resolve_from(
+    home: &std::path::Path,
+    start: &std::path::Path,
+) -> Result<smith_config::resolve::Resolution, String> {
+    let request = crate::plugins::with_known_plugins(
+        ResolveRequest::new(start)
+            .with_home_dir(home)
+            .with_known_modules(crate::modules::known_modules()),
+    )
+    .map_err(|error| error.to_string())?;
+    resolve(&request).map_err(|error| error.to_string())
+}
+
+#[test]
+fn switching_a_project_extension_off_never_stops_another_project_from_starting() {
+    let owner = ExtensionFixture::new();
+    std::fs::write(
+        owner.project_extensions().join("helper.ts"),
+        "export default {};",
+    )
+    .unwrap();
+    // `/modules helper off` writes the user file, which every project reads.
+    std::fs::write(
+        owner.home.path().join(".smith/config.toml"),
+        "[modules.helper]\nenabled = false\n",
+    )
+    .unwrap();
+    let here = resolve_from(owner.home.path(), &owner.project()).unwrap();
+    assert!(!here.config.modules["helper"].enabled.value);
+
+    let other = ExtensionFixture::new();
+    resolve_from(owner.home.path(), &other.project()).expect("another project still starts");
+    // So does this project once the extension is gone.
+    std::fs::remove_file(owner.project_extensions().join("helper.ts")).unwrap();
+    resolve_from(owner.home.path(), &owner.project()).expect("a removed extension is no error");
+}
+
+#[test]
+fn a_project_extension_switch_holds_in_a_subdirectory() {
+    let fixture = ExtensionFixture::new();
+    std::fs::write(
+        fixture.project_extensions().join("helper.ts"),
+        "export default {};",
+    )
+    .unwrap();
+    let config = fixture.project.path().join(".smith/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!("{text}\n[modules.helper]\nenabled = false\n"),
+    )
+    .unwrap();
+    let below = fixture.project().join("src");
+    std::fs::create_dir_all(&below).unwrap();
+    let resolution = resolve_from(fixture.home.path(), &below).expect("starts below the root");
+    assert!(!resolution.config.modules["helper"].enabled.value);
+}

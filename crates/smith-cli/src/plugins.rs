@@ -131,7 +131,10 @@ pub(crate) fn with_known_plugins(request: ResolveRequest) -> Result<ResolveReque
         .iter()
         .map(|module| module.id.clone())
         .collect::<BTreeSet<_>>();
-    let local = crate::extensions::known_modules(&user_root, &request.start_dir)
+    // Extensions belong to the project root, wherever below it Smith started.
+    let project =
+        smith_config::resolve::project_root(&request).unwrap_or_else(|| request.start_dir.clone());
+    let local = crate::extensions::known_modules(&user_root, &project)
         .into_iter()
         .filter(|module| !taken.contains(&module.id))
         .collect::<Vec<_>>();

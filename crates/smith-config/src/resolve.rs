@@ -21,8 +21,8 @@ pub use extensions::{
     EXTENSION_MODEL_MAX_CALLS_PER_TURN, EXTENSION_MODEL_MAX_OUTPUT_TOKENS, resolve_extensions,
 };
 pub use load::{
-    endpoint_discovery_authorized, env_name, inspect, resolve, resolve_model_sync_request,
-    resolve_user_model_sync, resolve_user_provider,
+    endpoint_discovery_authorized, env_name, inspect, project_root, resolve,
+    resolve_model_sync_request, resolve_user_model_sync, resolve_user_provider,
 };
 pub use plugins::{PluginSelection, resolve_plugin_selection};
 pub use provenance::*;

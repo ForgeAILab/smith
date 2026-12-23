@@ -373,6 +373,34 @@ pub struct UnknownPlugin {
     pub source: Source,
 }
 
+/// A module setting in a file that cannot affect a run because no known module
+/// has that id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownModule {
+    /// The id as written.
+    pub id: String,
+    /// Where the setting was written.
+    pub source: Source,
+    /// All accepted ids, in deterministic order.
+    pub known_ids: Vec<String>,
+}
+
+impl fmt::Display for UnknownModule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} names unknown module `{}` and has no effect; known module ids: {}",
+            crate::extensions::display_text(&self.source.to_string()),
+            crate::extensions::display_text(&self.id),
+            if self.known_ids.is_empty() {
+                "(none)".to_owned()
+            } else {
+                self.known_ids.join(", ")
+            }
+        )
+    }
+}
+
 /// One resolved module selection. Mounting remains a runtime decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedModule {
@@ -1172,6 +1200,8 @@ pub struct Resolution {
     pub cache_miss_notices: Sourced<bool>,
     /// User-owned `[extensions]` runner selection and narrowing.
     pub extensions: ResolvedExtensions,
+    /// Module settings in files that name no known module.
+    pub unknown_modules: Vec<UnknownModule>,
 }
 
 /// The result of inspecting configuration before deciding whether setup is

@@ -8,7 +8,7 @@ use crate::model::{ConfigFile, ModuleSection};
 use super::load::{env_name, join_key, source_for};
 use super::provenance::{Contribution, Layer, Overrides, Provenance, SettingValue, Source};
 use super::provider::required_flag;
-use super::types::{ConfigError, KnownModule, ResolvedModule};
+use super::types::{ConfigError, KnownModule, ResolvedModule, UnknownModule};
 
 pub(super) fn enabled_key(id: &str) -> String {
     join_key(&["modules", id, "enabled"])
@@ -18,42 +18,51 @@ fn matches_id(module: &KnownModule, id: &str) -> bool {
     module.id == id || module.legacy_enabled_key.as_deref() == Some(enabled_key(id).as_str())
 }
 
+fn known_ids(known: &[KnownModule]) -> Vec<String> {
+    let mut ids: Vec<String> = known.iter().map(|module| module.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 pub(super) fn unknown_module(id: &str, source: Source, known: &[KnownModule]) -> ConfigError {
-    let mut known_ids: Vec<String> = known.iter().map(|module| module.id.clone()).collect();
-    known_ids.sort();
-    known_ids.dedup();
     ConfigError::UnknownModule {
         id: id.to_owned(),
         source,
-        known_ids,
+        known_ids: known_ids(known),
     }
 }
 
-pub(super) fn validate_file_modules(
+/// Collects ids in a file that name no known module.
+///
+/// A file outlives what it names: a project's extension is unknown in every
+/// other project that reads the same user file, and in its own project once it
+/// is removed. Such a switch does nothing, so it is reported and never stops
+/// Smith from starting. Ids typed for one run are still refused.
+pub(super) fn report_file_modules(
     file: &ConfigFile,
     layer: Layer,
     path: &Path,
     known: &[KnownModule],
-) -> Result<(), ConfigError> {
-    let validate = |modules: &BTreeMap<String, ModuleSection>, prefix: &[&str]| {
+    out: &mut Vec<UnknownModule>,
+) {
+    let mut report = |modules: &BTreeMap<String, ModuleSection>, prefix: &[&str]| {
         for id in modules.keys() {
             if !known.iter().any(|module| matches_id(module, id)) {
                 let mut parts = prefix.to_vec();
                 parts.extend(["modules", id.as_str()]);
-                return Err(unknown_module(
-                    id,
-                    source_for(layer, Some(path), join_key(&parts)),
-                    known,
-                ));
+                out.push(UnknownModule {
+                    id: id.to_owned(),
+                    source: source_for(layer, Some(path), join_key(&parts)),
+                    known_ids: known_ids(known),
+                });
             }
         }
-        Ok(())
     };
-    validate(&file.modules, &[])?;
+    report(&file.modules, &[]);
     for (name, profile) in &file.profiles {
-        validate(&profile.modules, &["profiles", name])?;
+        report(&profile.modules, &["profiles", name]);
     }
-    Ok(())
 }
 
 pub(super) fn validate_overrides(

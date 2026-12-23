@@ -334,12 +334,19 @@ fn unknown_module_ids_list_the_entire_catalog_even_in_empty_tables_and_unused_pr
             compiled_in: true,
             legacy_enabled_key: None,
         });
-        let error = resolve(&request).expect_err("unknown module");
-        let message = error.to_string();
+        // A user file is shared by every project, and an extension it names
+        // may exist in only one, so a leftover id must not stop Smith.
+        let resolution = resolve(&request).expect("reported, not fatal");
+        let [unknown] = resolution.unknown_modules.as_slice() else {
+            panic!("one report: {:?}", resolution.unknown_modules);
+        };
+        assert_eq!(unknown.id, "nope");
+        assert_eq!(unknown.source.layer, Layer::UserFile);
+        let message = unknown.to_string();
         assert!(message.contains("nope"), "{message}");
         assert!(message.contains(ID), "{message}");
         assert!(message.contains("budget-notice"), "{message}");
-        assert!(matches!(error, ConfigError::UnknownModule { .. }));
+        assert!(!resolution.config.modules.contains_key("nope"));
     }
 }
 
@@ -460,7 +467,7 @@ fn an_alias_without_a_computed_default_uses_the_declared_default() {
 }
 
 #[test]
-fn an_empty_catalog_keeps_existing_resolution_and_rejects_any_module_table() {
+fn an_empty_catalog_keeps_existing_resolution_and_reports_any_module_table() {
     let fixture = Fixture::new();
     let mut request = fixture.request();
     request.known_modules.clear();
@@ -474,9 +481,9 @@ fn an_empty_catalog_keeps_existing_resolution_and_rejects_any_module_table() {
     let resolution = resolve(&request).expect("existing switch");
     assert!(resolution.config.image_generation.enabled.value);
     fixture.write_user(&format!("{KEY} = true"));
-    let error = resolve(&request).expect_err("no known ids");
-    assert!(matches!(&error, ConfigError::UnknownModule { known_ids, .. } if known_ids.is_empty()));
-    assert!(error.to_string().contains("(none)"));
+    let resolution = resolve(&request).expect("reported, not fatal");
+    assert!(resolution.unknown_modules[0].known_ids.is_empty());
+    assert!(resolution.unknown_modules[0].to_string().contains("(none)"));
 }
 
 #[test]

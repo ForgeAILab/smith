@@ -215,5 +215,8 @@ pub(super) async fn list_modules(selection: &Selection) -> Result<()> {
     let prepared = prepare(selection)?;
     let report = modules_report(&prepared).await?;
     println!("{}", smith_client::modules_report::render_plain(&report));
+    for unknown in &prepared.resolution.unknown_modules {
+        eprintln!("smith: warning: {unknown}");
+    }
     Ok(())
 }

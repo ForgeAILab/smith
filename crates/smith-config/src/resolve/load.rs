@@ -33,6 +33,7 @@ pub fn resolve(request: &ResolveRequest) -> Result<Resolution, ConfigError> {
     let mut declared = Declarations::default();
     let mut file_layers: Vec<Vec<Contribution>> = Vec::new();
     let mut unknown_plugins = Vec::new();
+    let mut unknown_modules = Vec::new();
     let defaults = built_in_defaults(&layout.user_dir);
     declared.absorb(&defaults, Layer::BuiltIn, None);
     let mut built_in = contributions_of(&defaults, Layer::BuiltIn, None)?;
@@ -62,12 +63,13 @@ pub fn resolve(request: &ResolveRequest) -> Result<Resolution, ConfigError> {
             &request.known_plugins,
             &mut unknown_plugins,
         );
-        super::modules::validate_file_modules(
+        super::modules::report_file_modules(
             &loaded.file,
             file.layer,
             &file.path,
             &request.known_modules,
-        )?;
+            &mut unknown_modules,
+        );
         super::modules::normalize_aliases(&mut loaded.contributions, &request.known_modules)?;
         declared.absorb(&loaded.file, file.layer, Some(&file.path));
         file_layers.push(loaded.contributions);
@@ -157,6 +159,7 @@ pub fn resolve(request: &ResolveRequest) -> Result<Resolution, ConfigError> {
         provenance,
         cache_miss_notices,
         extensions,
+        unknown_modules,
     })
 }
 
@@ -423,6 +426,12 @@ pub(super) fn discover(request: &ResolveRequest) -> Result<Layout, ConfigError> 
         user_dir,
         files,
     })
+}
+
+/// The project root `request` resolves to: the nearest ancestor of its start
+/// directory holding a `.smith` directory, when there is one.
+pub fn project_root(request: &ResolveRequest) -> Option<PathBuf> {
+    discover(request).ok()?.project_root
 }
 
 /// Resolves symlinks where possible; a path that does not exist yet is used as

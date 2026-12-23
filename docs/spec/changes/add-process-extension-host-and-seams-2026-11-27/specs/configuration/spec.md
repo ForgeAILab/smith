@@ -65,3 +65,65 @@ runner executable path; such settings MUST be ignored and reported.
 - **THEN** `host/session.history` fails as ungranted
 - **AND** `/extensions` and `/modules` show the capability as withheld by the
   user
+
+## MODIFIED Requirements
+
+### Requirement: Module selection is configuration
+
+Smith SHALL decide which modules mount from `modules.<id>.enabled`,
+resolved through the ordinary layered resolution with provenance, so that a
+profile, a project file, or a session override can carry its own module set.
+When no layer sets the key, the module's declared default applies. A command
+line, environment, or session setting naming an id that no known module has
+MUST be rejected with the list of known ids. A configuration file naming such
+an id MUST be reported with its source and the known ids, MUST NOT affect any
+module, and MUST NOT stop Smith from starting, because a user file is shared by
+projects that hold different local extensions and outlives removed ones. Local
+extensions SHALL be known from the resolved project root, wherever below it
+Smith starts. A module that is switched on but not compiled into the running
+binary MUST be reported and MUST NOT be treated as mounted.
+
+#### Scenario: Module value is explained
+
+- **GIVEN** `modules.image-generation.enabled = false` in the user
+  configuration
+- **WHEN** configuration resolves
+- **THEN** `image-generation` is off
+- **AND** its provenance names the user file and that key
+
+#### Scenario: Profile carries its own module set
+
+- **GIVEN** the user file turns `image-generation` on
+- **AND** the selected profile turns it off
+- **WHEN** configuration resolves
+- **THEN** `image-generation` is off
+- **AND** its provenance names the profile
+
+#### Scenario: Unknown module id in a file
+
+- **GIVEN** a configuration file sets `modules.nope.enabled = true`
+- **WHEN** Smith starts
+- **THEN** it reports `nope`, the file, and the known module ids
+- **AND** the session starts
+
+#### Scenario: Unknown module id for one run
+
+- **GIVEN** a command line, environment, or session setting names `nope`
+- **WHEN** configuration resolves
+- **THEN** resolution fails naming `nope`
+- **AND** lists the known module ids
+
+#### Scenario: Project extension is switched off from the user file
+
+- **GIVEN** the user ran `/modules helper off` in the project that holds
+  `helper`
+- **WHEN** Smith starts in another project
+- **THEN** the session starts and reports that the setting has no effect
+
+#### Scenario: Module is on but not compiled in
+
+- **GIVEN** a binary built without the `image-generation` module
+- **AND** `modules.image-generation.enabled = true`
+- **WHEN** Smith starts
+- **THEN** the module is reported as not built
+- **AND** the session starts without it

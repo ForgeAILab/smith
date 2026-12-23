@@ -241,6 +241,9 @@ async fn start_host_with_modules(
     for diagnostic in plugins.diagnostics() {
         eprintln!("{diagnostic}");
     }
+    for unknown in &resolution.unknown_modules {
+        eprintln!("smith: warning: {unknown}");
+    }
     let hosting = crate::modules::process::ProcessHosting::session(
         &resolution.config,
         &resolution.extensions,
