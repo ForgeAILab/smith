@@ -126,13 +126,8 @@ pub fn js_runtime_command(
     };
     let runner = text(runner)?;
     let entry = text(entry)?;
-    let name = runtime
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let args = match name.as_str() {
-        "deno" => vec![
+    let args = match RuntimeKind::of(runtime) {
+        RuntimeKind::Deno => vec![
             "run".into(),
             "--quiet".into(),
             "--no-config".into(),
@@ -141,10 +136,10 @@ pub fn js_runtime_command(
             runner,
             entry,
         ],
-        "node" => {
+        RuntimeKind::Node(version) => {
             let mut args = Vec::new();
             // Type stripping is unflagged from 22.18 and 23.6.
-            if node_version(runtime).is_none_or(|version| {
+            if version.is_none_or(|version| {
                 version < (22, 18, 0) || ((23, 0, 0)..(23, 6, 0)).contains(&version)
             }) {
                 args.push("--experimental-strip-types".into());
@@ -153,14 +148,51 @@ pub fn js_runtime_command(
             args.extend([runner, entry]);
             args
         }
-        "bun" => ["--config", "--tsconfig-override", "--env-file"]
+        RuntimeKind::Bun => ["--config", "--tsconfig-override", "--env-file"]
             .into_iter()
             .map(|flag| format!("{flag}={EMPTY_CONFIG}"))
             .chain([runner, entry])
             .collect(),
-        _ => vec![runner, entry],
+        RuntimeKind::Other => vec![runner, entry],
     };
     Ok((runtime.to_path_buf(), args))
+}
+
+/// Which JavaScript runtime an executable is.
+enum RuntimeKind {
+    Bun,
+    Deno,
+    Node(Option<Version>),
+    /// Something else the user configured. Smith cannot know which project
+    /// files it reads, so it gets no extra arguments.
+    Other,
+}
+
+impl RuntimeKind {
+    /// Asks the executable, because its name need not say: `bun-1.2` is Bun,
+    /// and so is the `node` that Bun installs.
+    fn of(runtime: &Path) -> Self {
+        let name = runtime
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match name.as_str() {
+            "bun" => return Self::Bun,
+            "deno" => return Self::Deno,
+            _ => {}
+        }
+        let text = version_text(runtime).unwrap_or_default();
+        if text.starts_with("deno ") {
+            Self::Deno
+        } else if text.starts_with('v') || (name == "node" && parse_version(&text).is_none()) {
+            Self::Node(parse_version(&text))
+        } else if parse_version(&text).is_some() {
+            Self::Bun
+        } else {
+            Self::Other
+        }
+    }
 }
 
 /// Relative `PATH` entries are skipped: they would resolve inside the
@@ -187,14 +219,20 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// `node --version`, bounded so a wedged binary cannot stall startup.
-fn node_version(node: &Path) -> Option<(u64, u64, u64)> {
-    let node = node.to_path_buf();
+type Version = (u64, u64, u64);
+
+fn node_version(node: &Path) -> Option<Version> {
+    parse_version(&version_text(node)?)
+}
+
+/// `<runtime> --version`, bounded so a wedged binary cannot stall startup.
+fn version_text(runtime: &Path) -> Option<String> {
+    let runtime = runtime.to_path_buf();
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
-        .name("smith-ext-node-version".into())
+        .name("smith-ext-runtime-version".into())
         .spawn(move || {
-            let output = std::process::Command::new(node)
+            let output = std::process::Command::new(runtime)
                 .arg("--version")
                 .stdin(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -203,10 +241,10 @@ fn node_version(node: &Path) -> Option<(u64, u64, u64)> {
         })
         .ok()?;
     let output = receiver.recv_timeout(VERSION_PROBE).ok()?.ok()?;
-    parse_version(String::from_utf8_lossy(&output.stdout).trim())
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+fn parse_version(text: &str) -> Option<Version> {
     let mut parts = text.trim_start_matches('v').splitn(3, '.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
@@ -332,6 +370,24 @@ mod tests {
             js_runtime_command(&old_node, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
         assert_eq!(args[0], "--experimental-strip-types");
         assert_eq!(&args[args.len() - 2..], ["runner.ts", "ext.ts"]);
+        // What a runtime is decides, not what its file is called.
+        for (name, version, expected) in [
+            ("bun-1.2", "1.2.21", "--config=/dev/null"),
+            ("js", "deno 2.4.0 (stable, release, x86_64)", "run"),
+            ("node-old", "v22.6.0", "--experimental-strip-types"),
+        ] {
+            let renamed = fake_bin(dir.path(), name, &format!("#!/bin/sh\necho '{version}'\n"));
+            let (_, args) =
+                js_runtime_command(&renamed, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
+            assert_eq!(args[0], expected, "{name}");
+        }
+        // Bun installs itself as `node` too.
+        let shim = dir.path().join("shim");
+        std::fs::create_dir(&shim).unwrap();
+        let shim = fake_bin(&shim, "node", "#!/bin/sh\necho 1.4.3\n");
+        let (_, args) =
+            js_runtime_command(&shim, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
+        assert_eq!(args[0], "--config=/dev/null");
         let deno = fake_bin(dir.path(), "deno", "#!/bin/sh\nexit 0\n");
         let (_, args) =
             js_runtime_command(&deno, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
