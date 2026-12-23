@@ -53,12 +53,15 @@ frames (UTF-8, 1 MiB aggregate frame limit).
   canonical model history), `submit_prompt` (submitted as an ordinary user
   turn), or `no_op`.
 - **All six Agent Runtime harness pipeline phases** (500 ms deadline each):
-  - `pipeline/history_project` (`HistoryProjector`)
+  - `pipeline/history_project` (`HistoryProjector` — reads the view; Smith
+    ignores replacement messages, because only its own summaries may replace
+    canonical history)
   - `pipeline/contribute_context` (`ContextContributor`)
   - `pipeline/resolve_tool_view` (`ToolViewResolver` — narrowing only; cannot
     re-enable tools denied by posture, capability limits, or user denials)
   - `pipeline/intercept_model` (`ModelInterceptor` — bounded non-context option
-    allowlist only; cannot override provider, model, credentials, or ceilings)
+    allowlist only: temperature and a lower output ceiling; stop sequences are
+    ignored; cannot override provider, model, credentials, or ceilings)
   - `pipeline/process_tool_output` (`ToolOutputProcessor`)
   - `pipeline/turn_commit` (`TurnCommitHook`)
 - **Push event observer** (`observer/event` notification): Receives the
