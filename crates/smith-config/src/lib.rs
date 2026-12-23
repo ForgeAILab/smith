@@ -26,6 +26,7 @@ pub mod auth_file;
 pub mod catalog;
 pub mod cli_agents;
 pub mod credential;
+pub mod extensions;
 pub mod inventory;
 pub mod mcp;
 pub mod model;

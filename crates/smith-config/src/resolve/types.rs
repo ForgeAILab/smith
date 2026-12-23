@@ -346,6 +346,24 @@ pub struct ResolvedPlugin {
     pub ignored_module_settings: Vec<String>,
 }
 
+/// User-owned process-extension settings from `[extensions]`.
+///
+/// Only the user file's top-level table contributes. Project, project-local,
+/// and profile values are never merged; each is named in
+/// [`ResolvedExtensions::ignored_settings`] instead.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedExtensions {
+    /// Preferred JavaScript/TypeScript runner: `bun`, `node`, `deno`, or an
+    /// absolute executable path. `None` means Smith's own discovery order.
+    pub runtime: Option<Sourced<String>>,
+    /// Per-extension narrowing keyed by extension id. Restrictions only ever
+    /// withhold confirmed authority, and model limits above the defaults
+    /// (4096 output tokens, 4 calls per turn) have already been dropped.
+    pub modules: crate::model::PluginModuleRestrictions,
+    /// Ignored settings, each naming where it was written and why.
+    pub ignored_settings: Vec<String>,
+}
+
 /// A plugin setting that cannot affect a run because the plugin is not installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownPlugin {
@@ -1152,6 +1170,8 @@ pub struct Resolution {
     /// Whether significant local cache-miss notices are enabled, with the
     /// winning layer retained for `config explain` consumers.
     pub cache_miss_notices: Sourced<bool>,
+    /// User-owned `[extensions]` runner selection and narrowing.
+    pub extensions: ResolvedExtensions,
 }
 
 /// The result of inspecting configuration before deciding whether setup is

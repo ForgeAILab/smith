@@ -150,11 +150,13 @@ pub fn resolve(request: &ResolveRequest) -> Result<Resolution, ConfigError> {
         super::vision::image_capable_profiles(&config.agent, &global, request.catalog.as_deref())?;
     config.unknown_plugins = unknown_plugins;
     let cache_miss_notices = required_flag(&provenance, "cache.miss_notices")?;
+    let extensions = super::extensions::resolve_extensions(&provenance)?;
     Ok(Resolution {
         layout,
         config,
         provenance,
         cache_miss_notices,
+        extensions,
     })
 }
 
@@ -778,7 +780,10 @@ pub(super) fn unknown_field(message: &str) -> Option<(String, Vec<String>)> {
         .map(|(_, list)| list)
         .or_else(|| rest.split_once("expected ").map(|(_, list)| list))
         .map(|list| {
+            // serde lists three or more fields with commas and exactly two
+            // as "`a` or `b`".
             list.split(',')
+                .flat_map(|item| item.split(" or "))
                 .filter_map(|item| item.trim().strip_prefix('`'))
                 .filter_map(|item| item.strip_suffix('`'))
                 .map(str::to_owned)
@@ -1047,6 +1052,22 @@ pub(super) fn flatten(
                     && prefix[prefix.len() - 3] == "plugins"
                     && name == "modules" =>
             {
+                let key = join_owned(prefix);
+                out.push(Contribution {
+                    source: source_for(layer, path, &key),
+                    key,
+                    value: SettingValue::Text(serde_json::to_string(value).map_err(|error| {
+                        ConfigError::Unrepresentable {
+                            message: error.to_string(),
+                        }
+                    })?),
+                });
+                Ok(())
+            }
+            // Extension narrowing is one user-owned object, like a plugin's
+            // module restrictions: the resolver decides which layer may speak
+            // for it, so it must not be merged field by field across layers.
+            toml::Value::Table(_) if super::extensions::is_modules_table(prefix) => {
                 let key = join_owned(prefix);
                 out.push(Contribution {
                     source: source_for(layer, path, &key),

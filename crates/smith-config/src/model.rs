@@ -28,10 +28,12 @@ use agent_runtime_core::store::Secret;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
+mod extensions;
 mod fallback;
 mod models;
 mod web;
 
+pub use extensions::ExtensionsSection;
 pub use fallback::{FallbackModelSection, ModelFallbackSection};
 pub use models::{ModelCacheSection, ModelSection};
 pub use web::{WebFetchSection, WebSearchBackend, WebSearchMode, WebSearchSection};
@@ -306,6 +308,12 @@ pub struct ConfigFile {
     /// Model Context Protocol servers: `[mcp.servers.<name>]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<McpSection>,
+    /// Process-extension runner and narrowing: `[extensions]`.
+    ///
+    /// Only the user file's top-level table takes effect; any other layer's
+    /// value is ignored and reported during resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<ExtensionsSection>,
 }
 
 /// User-owned process-local model metadata synchronization policy.
@@ -492,6 +500,11 @@ pub struct ProfileSection {
     /// Profile-scoped `[tools]` overrides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<ToolsSection>,
+    /// Accepted so a profile cannot fail the file, but never honored: the
+    /// runner and extension narrowing are user-file-only, and a profile's
+    /// value is ignored and reported during resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<ExtensionsSection>,
 }
 
 /// One module's configuration switch.

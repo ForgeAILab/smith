@@ -188,6 +188,8 @@ pub struct PluginSelection {
     pub plugins: BTreeMap<String, ResolvedPlugin>,
     /// Settings naming plugins that are not installed.
     pub unknown_plugins: Vec<UnknownPlugin>,
+    /// User-owned `[extensions]` runner selection and narrowing.
+    pub extensions: super::types::ResolvedExtensions,
 }
 
 /// Resolves only plugin selection using the ordinary loading and profile rules.
@@ -251,5 +253,6 @@ pub fn resolve_plugin_selection(
         layout,
         plugins: extract_plugins(&provenance, &request.known_plugins)?,
         unknown_plugins,
+        extensions: super::extensions::resolve_extensions(&provenance)?,
     })
 }

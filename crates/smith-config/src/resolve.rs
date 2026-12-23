@@ -4,6 +4,7 @@
 //! private child modules.
 
 mod agent;
+mod extensions;
 mod fallback;
 mod harness;
 mod load;
@@ -16,6 +17,9 @@ mod types;
 mod vision;
 mod web;
 
+pub use extensions::{
+    EXTENSION_MODEL_MAX_CALLS_PER_TURN, EXTENSION_MODEL_MAX_OUTPUT_TOKENS, resolve_extensions,
+};
 pub use load::{
     endpoint_discovery_authorized, env_name, inspect, resolve, resolve_model_sync_request,
     resolve_user_model_sync, resolve_user_provider,

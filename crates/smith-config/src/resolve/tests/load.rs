@@ -127,6 +127,14 @@
         .expect("an unknown-field message");
         assert_eq!(key, "output_reserv");
         assert_eq!(candidates, vec!["output_reserve", "reasoning_reserve"]);
+        let (key, candidates) =
+            unknown_field("unknown field `runtme`, expected `runtime` or `modules`")
+                .expect("a two-field message");
+        assert_eq!(key, "runtme");
+        assert_eq!(candidates, vec!["runtime", "modules"]);
+        let (_, candidates) = unknown_field("unknown field `x`, expected `enabled`")
+            .expect("a one-field message");
+        assert_eq!(candidates, vec!["enabled"]);
         assert!(unknown_field("invalid type: string, expected u32").is_none());
     }
 
