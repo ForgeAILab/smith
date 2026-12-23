@@ -7,7 +7,7 @@ use crate::model::{ConfigFile, ModuleSection};
 
 use super::load::{env_name, join_key, source_for};
 use super::provenance::{Contribution, Layer, Overrides, Provenance, SettingValue, Source};
-use super::provider::required_flag;
+use super::provider::{nearest, required_flag};
 use super::types::{ConfigError, KnownModule, ResolvedModule, UnknownModule};
 
 pub(super) fn enabled_key(id: &str) -> String {
@@ -55,6 +55,7 @@ pub(super) fn report_file_modules(
                     id: id.to_owned(),
                     source: source_for(layer, Some(path), join_key(&parts)),
                     known_ids: known_ids(known),
+                    suggestions: nearest(id, known.iter().map(|module| module.id.as_str())),
                 });
             }
         }

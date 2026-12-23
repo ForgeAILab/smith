@@ -625,6 +625,8 @@ pub(crate) struct ExtensionContext {
     project: PathBuf,
     local: LocalExtensions,
     ignored_settings: Vec<String>,
+    /// Module switches in files that name nothing Smith knows here.
+    unknown_modules: Vec<String>,
     runtime: Option<String>,
     sessions: ModuleSessions,
     reports: Vec<ModuleReport>,
@@ -644,6 +646,7 @@ impl ExtensionContext {
             project: project.to_path_buf(),
             local,
             ignored_settings: settings.ignored_settings.clone(),
+            unknown_modules: Vec::new(),
             runtime: settings.runtime.as_ref().map(|value| value.value.clone()),
             sessions: sessions.clone(),
             reports,
@@ -669,6 +672,15 @@ impl ExtensionContext {
 
     pub(crate) fn local(&self) -> &LocalExtensions {
         &self.local
+    }
+
+    /// What the user should know as a session starts: extensions that will not
+    /// run, and module switches that do nothing. A mistyped switch leaves the
+    /// module it meant to turn off running.
+    pub(crate) fn startup_notices(&self) -> Vec<String> {
+        let mut notices = self.local.diagnostics();
+        notices.extend(self.unknown_modules.iter().cloned());
+        notices
     }
 
     pub(crate) fn ignored_settings(&self) -> &[String] {
@@ -742,7 +754,7 @@ pub(crate) fn discover_and_compose(
         sessions,
         hosting,
     )?;
-    let context = ExtensionContext::new(
+    let mut context = ExtensionContext::new(
         user_root,
         project,
         local,
@@ -750,6 +762,11 @@ pub(crate) fn discover_and_compose(
         sessions,
         reports,
     );
+    context.unknown_modules = resolution
+        .unknown_modules
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     Ok((modules, Arc::new(context)))
 }
 

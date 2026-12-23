@@ -864,3 +864,25 @@ fn a_huge_launch_argument_never_hides_the_facts() {
         assert!(all.contains("manifest:"), "{all}");
     }
 }
+
+#[test]
+fn an_unknown_module_id_is_named_when_the_terminal_opens() {
+    let fixture = ExtensionFixture::new();
+    std::fs::write(
+        fixture.home.path().join(".smith/config.toml"),
+        "[modules.webb]\nenabled = false\n",
+    )
+    .unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let sessions = ModuleSessions::default();
+        let (host, resources) = fixture.start(&sessions).await;
+        let app = fixture.app(&host, &resources).await;
+        let shown = format!("{:?}", app.transcript.blocks());
+        assert!(shown.contains("unknown module `webb`"), "{shown}");
+        assert!(shown.contains("did you mean `web`"), "{shown}");
+    });
+}

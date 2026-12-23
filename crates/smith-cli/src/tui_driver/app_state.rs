@@ -100,7 +100,7 @@ pub(super) async fn seed_app(
         app.transcript
             .push_notice(NoticeKind::Mcp, presentation.mcp_trust_notices.join("\n"));
     }
-    let extension_notices = resources.commands.extensions().local().diagnostics();
+    let extension_notices = resources.commands.extensions().startup_notices();
     if !extension_notices.is_empty() {
         app.transcript
             .push_notice(NoticeKind::Smith, extension_notices.join("\n"));

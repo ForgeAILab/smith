@@ -539,3 +539,26 @@ enabled = true
         assert_eq!(line, "|kept");
     }
 }
+
+#[test]
+fn an_unknown_module_id_is_a_headless_diagnostic() {
+    let fixture = Fixture::with_private_user_config(&format!(
+        "{}\n[modules.webb]\nenabled = false\n",
+        super::CONFIG
+    ));
+    let run = fixture.run(&["-p", "hello", "--output-format", "json"]);
+    succeeded(&run);
+    let result = json(&run);
+    assert!(
+        result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| {
+                line.as_str().is_some_and(|line| {
+                    line.contains("unknown module `webb`") && line.contains("did you mean `web`")
+                })
+            }),
+        "{result}"
+    );
+}

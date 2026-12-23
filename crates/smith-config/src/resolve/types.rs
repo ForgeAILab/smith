@@ -383,15 +383,20 @@ pub struct UnknownModule {
     pub source: Source,
     /// All accepted ids, in deterministic order.
     pub known_ids: Vec<String>,
+    /// Accepted ids close enough to be what was meant.
+    pub suggestions: Vec<String>,
 }
 
 impl fmt::Display for UnknownModule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} names unknown module `{}` and has no effect; known module ids: {}",
+            "{} names unknown module `{}` and has no effect{}; known module ids: {}",
             crate::extensions::display_text(&self.source.to_string()),
             crate::extensions::display_text(&self.id),
+            self.suggestions
+                .first()
+                .map_or_else(String::new, |id| format!(" (did you mean `{id}`?)")),
             if self.known_ids.is_empty() {
                 "(none)".to_owned()
             } else {

@@ -247,9 +247,6 @@ async fn start_host_with_modules(
     for diagnostic in plugins.diagnostics() {
         eprintln!("{diagnostic}");
     }
-    for unknown in &resolution.unknown_modules {
-        eprintln!("smith: warning: {unknown}");
-    }
     // Every profile is resolved before the first extension starts, so none of
     // their credentials is left in an extension's environment.
     let children = profiles::children(selection, &agents, &catalog, &project)?;
@@ -337,7 +334,7 @@ async fn start_host_with_modules(
     // results; the terminal seeds its own notice from the same context. None
     // of them was started.
     if surface != HostSurface::Terminal {
-        mcp_trust_notices.extend(extensions.local().diagnostics());
+        mcp_trust_notices.extend(extensions.startup_notices());
     }
 
     let mut root_plugins = plugins.profile(
