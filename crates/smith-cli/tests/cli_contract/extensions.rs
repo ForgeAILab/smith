@@ -334,6 +334,94 @@ export default {
     );
 }
 
+/// Every credential variable Smith resolves for this session stays out of the
+/// extension, whichever profile uses it.
+#[cfg(all(unix, feature = "process-extensions"))]
+#[test]
+fn no_profile_credential_reaches_an_extension() {
+    let config = r#"
+default_profile = "dev"
+
+[profiles.dev]
+provider = "local"
+model = "example-model"
+advisor = "mentor"
+
+[profiles.mentor]
+provider = "second"
+model = "example-model"
+use = ["main", "child"]
+
+[profiles.worker]
+provider = "third"
+model = "example-model"
+use = ["child"]
+
+[providers.local]
+kind = "openai-compatible"
+base_url = "http://127.0.0.1:9/v1"
+credential = "env:MAIN_KEY"
+
+[providers.second]
+kind = "openai-compatible"
+base_url = "http://127.0.0.1:9/v1"
+credential = "env:ADVISOR_KEY"
+
+[providers.third]
+kind = "openai-compatible"
+base_url = "http://127.0.0.1:9/v1"
+credential = "env:CHILD_KEY"
+
+[models."local/example-model"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+
+[models."second/example-model"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+
+[models."third/example-model"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+"#;
+    let fixture = Fixture::with_private_user_config(config);
+    let seen = fixture.home.path().join("seen.log");
+    let root = write_extension(&user_extensions(&fixture), "relay", None);
+    let script = std::fs::read_to_string(root.join("mock.sh")).unwrap();
+    std::fs::write(
+        root.join("mock.sh"),
+        script.replacen(
+            "#!/bin/sh\n",
+            &format!(
+                "#!/bin/sh\nprintf '%s|%s|%s|%s\\n' \"$MAIN_KEY\" \"$ADVISOR_KEY\" \"$CHILD_KEY\" \"$ORDINARY\" >> '{}'\n",
+                seen.display()
+            ),
+            1,
+        ),
+    )
+    .unwrap();
+    let mut command = fixture.command();
+    command
+        .args(["-p", "/relay:ping", "--output-format", "json"])
+        .env("MAIN_KEY", "main-secret")
+        .env("ADVISOR_KEY", "advisor-secret")
+        .env("CHILD_KEY", "child-secret")
+        .env("ORDINARY", "kept");
+    let run = super::support::run_command(
+        &mut command,
+        super::support::Deadline::after(std::time::Duration::from_secs(30)),
+    );
+    succeeded(&run);
+    let seen = std::fs::read_to_string(&seen).unwrap();
+    assert!(!seen.is_empty());
+    for line in seen.lines() {
+        assert_eq!(line, "|||kept");
+    }
+}
+
 /// `npx`, `uv`, and shell wrappers start the real extension as their child.
 #[cfg(all(unix, feature = "process-extensions"))]
 #[test]

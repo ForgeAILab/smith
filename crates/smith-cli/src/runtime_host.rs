@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use smith_client::commands::{AdvisorChoice, SelectionCommand};
 use smith_config::credential::CredentialResolver;
 use smith_config::inventory::{SelectionInventory, local_inventory_with_catalog};
-use smith_config::model::{ApprovalMode, ProfileUse, WebSearchBackend, WebSearchMode};
+use smith_config::model::{ApprovalMode, WebSearchBackend, WebSearchMode};
 use smith_config::resolve::{
     AdvisorOverride, AdvisorTarget, Layer, Resolution, ResolvedAgent, resolve,
 };
@@ -32,7 +32,7 @@ use smith_runtime::rotation::SharedPool;
 use smith_runtime::session::SessionListing;
 
 use crate::cli::{RunArgs, Selection};
-use crate::config_command::{prepare_with_catalog, resolution_request_with_catalog};
+use crate::config_command::prepare_with_catalog;
 use crate::tui_driver::{
     InteractiveExit, InteractiveRequests, InteractiveResources, PresentationOptions,
     run_interactive,
@@ -40,6 +40,7 @@ use crate::tui_driver::{
 use crate::{MAX_STDIN_PROMPT_BYTES, connection, terminal};
 
 mod compaction;
+mod profiles;
 
 pub(super) use compaction::prepare_compaction_change;
 use compaction::resolve_compaction_profile;
@@ -162,8 +163,13 @@ pub(super) fn preflight_with_modules(
     }
     let plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
         .resolve(&resolution.config, project)?;
+    // Vision and compaction may use a provider of their own.
+    let mut hosting = hosting.clone();
+    hosting.scrub(&smith_runtime::factory::request_credential_env_vars(
+        &request,
+    ));
     let (wasm_modules, context) =
-        crate::extensions::discover_and_compose(resolution, project, &plugins, sessions, hosting)?;
+        crate::extensions::discover_and_compose(resolution, project, &plugins, sessions, &hosting)?;
     request.plugin_profiles.insert(
         resolution.config.agent.profile.name.clone(),
         smith_runtime::factory::PluginProfile {
@@ -244,9 +250,24 @@ async fn start_host_with_modules(
     for unknown in &resolution.unknown_modules {
         eprintln!("smith: warning: {unknown}");
     }
-    let hosting = crate::modules::process::ProcessHosting::session(
+    // Every profile is resolved before the first extension starts, so none of
+    // their credentials is left in an extension's environment.
+    let children = profiles::children(selection, &agents, &catalog)?;
+    let advisor = if matches!(surface, HostSurface::Child) {
+        None
+    } else {
+        profiles::advisor(selection, &resolution, &catalog)?
+    };
+    let mut hosting = crate::modules::process::ProcessHosting::session(
         &resolution.config,
         &resolution.extensions,
+    );
+    profiles::scrub(
+        &mut hosting,
+        &resolution,
+        plugins.mcp_servers(),
+        &children,
+        advisor.as_ref(),
     );
     let (mut runtime, extensions) = preflight_with_modules(
         &resolution,
@@ -257,6 +278,9 @@ async fn start_host_with_modules(
         &hosting,
     )
     .context("rooting the project workspace")?;
+    hosting.scrub(&smith_runtime::factory::request_credential_env_vars(
+        &runtime,
+    ));
     runtime.web_search_session = web_search_session;
     runtime.capability_denials = selection.capability_denials.clone();
     runtime.requested_skills = selection.requested_skills.clone();
@@ -334,33 +358,8 @@ async fn start_host_with_modules(
         .insert(agents.profile.name.clone(), root_plugins);
     let persistence_redactor = DefaultRedactor::new();
     runtime.persistence_redactor = Some(persistence_redactor.clone());
-    for profile in agents
-        .profiles
-        .values()
-        .filter(|profile| profile.supports(ProfileUse::Child) && !profile.legacy)
-    {
-        let mut child_selection = selection.clone();
-        child_selection.profile = Some(profile.name.clone());
-        child_selection.provider = None;
-        child_selection.model = None;
-        // The session `/think`–`/effort` override belongs to the main
-        // binding the user chose it against. Forwarding it here would make a
-        // child profile on a non-controllable binding abort startup and clear
-        // the parent's valid override.
-        child_selection.reasoning_enabled = None;
-        child_selection.reasoning_effort = None;
-        child_selection.context_window = None;
-        child_selection.context_window_reset = false;
-        // `--effort` is chosen against the main binding for the same reason,
-        // and a child profile may sit on a binding with no effort ladder at
-        // all.
-        child_selection.effort = None;
-        child_selection.context_window_flag = None;
-        let (_, child_request) =
-            resolution_request_with_catalog(&child_selection, Some(catalog.clone()))?;
-        let child_resolution = resolve(&child_request.clone().with_profile_use(ProfileUse::Child))
-            .map_err(|error| anyhow::anyhow!("{error}"))
-            .with_context(|| format!("resolving child profile `{}`", profile.name))?;
+    for child in children {
+        let child_resolution = child.resolution;
         let mut catalog_sources = Vec::new();
         if let Some(source) = runtime_catalog_source(
             &catalog,
@@ -386,10 +385,6 @@ async fn start_host_with_modules(
         )?;
         // Child sessions mount the same extensions; the session cache reuses
         // every process module whose launch identity is unchanged.
-        let child_hosting = crate::modules::process::ProcessHosting::session(
-            &child_resolution.config,
-            &resolution.extensions,
-        );
         profile_plugins.wasm_modules = crate::extensions::composition(
             &resolution,
             &child_resolution.config,
@@ -397,45 +392,18 @@ async fn start_host_with_modules(
             &child_plugins,
             extensions.local(),
             sessions,
-            &child_hosting,
+            &hosting,
         )?
         .0;
-        runtime
-            .plugin_profiles
-            .insert(profile.name.clone(), profile_plugins);
-        let vision_profile = resolve_vision_profile(&child_resolution.config, child_request)?;
+        runtime.plugin_profiles.insert(child.name, profile_plugins);
         runtime.child_profiles.push(ChildProfileRequest {
-            vision_profile,
+            vision_profile: child.vision_profile,
             config: child_resolution.config,
             catalog_sources,
         });
     }
 
-    if !matches!(surface, HostSurface::Child)
-        && let Some(advisor) = &agents.profile.advisor
-    {
-        // The advisor route selects its own profile or model; main-session
-        // overrides were selected against the main binding, so the reviewer
-        // uses its own reasoning and context limits.
-        let mut advisor_selection = selection.clone();
-        advisor_selection.profile = None;
-        // A CLI target carries only a model. Preserve the resolved provider
-        // even when it came solely from the main profile we just cleared.
-        advisor_selection.provider = matches!(advisor.value, AdvisorTarget::InstalledAgent { .. })
-            .then(|| resolution.config.provider.name.value.clone());
-        advisor_selection.model = None;
-        advisor_selection.reasoning_enabled = None;
-        advisor_selection.reasoning_effort = None;
-        advisor_selection.context_window = None;
-        advisor_selection.context_window_reset = false;
-        advisor_selection.effort = None;
-        advisor_selection.context_window_flag = None;
-        advisor_selection.advisor = None;
-        let (_, advisor_request) =
-            resolution_request_with_catalog(&advisor_selection, Some(catalog.clone()))?;
-        let advisor_resolution = resolve(&advisor_request.with_advisor_route(advisor.clone()))
-            .map_err(|error| anyhow::anyhow!("{error}"))
-            .with_context(|| format!("resolving advisor `{}`", advisor.value))?;
+    if let Some(advisor_resolution) = advisor {
         let mut catalog_sources = Vec::new();
         if let Some(source) = runtime_catalog_source(
             &catalog,

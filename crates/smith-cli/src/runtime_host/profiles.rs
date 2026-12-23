@@ -1,0 +1,118 @@
+//! The session's other profiles, resolved before anything of theirs starts.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use smith_config::catalog::CatalogSnapshot;
+use smith_config::model::ProfileUse;
+use smith_config::resolve::{AdvisorTarget, Resolution, ResolvedAgent, ResolvedMcpServer, resolve};
+use smith_runtime::factory::{VisionProfileRequest, resolved_credential_env_vars};
+
+use crate::cli::Selection;
+use crate::config_command::resolution_request_with_catalog;
+use crate::modules::process::ProcessHosting;
+
+/// One profile child sessions may use.
+pub(super) struct Child {
+    pub(super) name: String,
+    pub(super) resolution: Resolution,
+    pub(super) vision_profile: Option<Box<VisionProfileRequest>>,
+}
+
+/// `selection` without what the user chose for the main binding.
+///
+/// The session `/think`–`/effort` override and `--effort` belong to the
+/// binding they were chosen against. Forwarding them would make another
+/// profile on a non-controllable binding abort startup.
+fn own_binding(selection: &Selection) -> Selection {
+    let mut selection = selection.clone();
+    selection.provider = None;
+    selection.model = None;
+    selection.reasoning_enabled = None;
+    selection.reasoning_effort = None;
+    selection.context_window = None;
+    selection.context_window_reset = false;
+    selection.effort = None;
+    selection.context_window_flag = None;
+    selection
+}
+
+/// Resolves every profile a child session may select.
+pub(super) fn children(
+    selection: &Selection,
+    agents: &ResolvedAgent,
+    catalog: &Arc<CatalogSnapshot>,
+) -> Result<Vec<Child>> {
+    agents
+        .profiles
+        .values()
+        .filter(|profile| profile.supports(ProfileUse::Child) && !profile.legacy)
+        .map(|profile| {
+            let mut child_selection = own_binding(selection);
+            child_selection.profile = Some(profile.name.clone());
+            let (_, request) =
+                resolution_request_with_catalog(&child_selection, Some(catalog.clone()))?;
+            let resolution = resolve(&request.clone().with_profile_use(ProfileUse::Child))
+                .map_err(|error| anyhow::anyhow!("{error}"))
+                .with_context(|| format!("resolving child profile `{}`", profile.name))?;
+            let vision_profile = super::resolve_vision_profile(&resolution.config, request)?;
+            Ok(Child {
+                name: profile.name.clone(),
+                resolution,
+                vision_profile,
+            })
+        })
+        .collect()
+}
+
+/// Resolves the main profile's advisor, when it has one.
+///
+/// The advisor route selects its own profile or model; main-session overrides
+/// were selected against the main binding, so the reviewer uses its own
+/// reasoning and context limits.
+pub(super) fn advisor(
+    selection: &Selection,
+    main: &Resolution,
+    catalog: &Arc<CatalogSnapshot>,
+) -> Result<Option<Resolution>> {
+    let Some(advisor) = &main.config.agent.profile.advisor else {
+        return Ok(None);
+    };
+    let mut advisor_selection = own_binding(selection);
+    advisor_selection.profile = None;
+    // A CLI target carries only a model. Preserve the resolved provider even
+    // when it came solely from the main profile we just cleared.
+    advisor_selection.provider = matches!(advisor.value, AdvisorTarget::InstalledAgent { .. })
+        .then(|| main.config.provider.name.value.clone());
+    advisor_selection.advisor = None;
+    let (_, request) = resolution_request_with_catalog(&advisor_selection, Some(catalog.clone()))?;
+    resolve(&request.with_advisor_route(advisor.clone()))
+        .map(Some)
+        .map_err(|error| anyhow::anyhow!("{error}"))
+        .with_context(|| format!("resolving advisor `{}`", advisor.value))
+}
+
+/// Keeps the credentials of every resolved profile, and of plugin MCP servers,
+/// out of extension processes. Extensions of the main session and of child
+/// sessions get the same list.
+pub(super) fn scrub(
+    hosting: &mut ProcessHosting,
+    main: &Resolution,
+    plugin_servers: BTreeMap<String, ResolvedMcpServer>,
+    children: &[Child],
+    advisor: Option<&Resolution>,
+) {
+    let mut with_plugins = main.config.clone();
+    with_plugins.mcp.servers.extend(plugin_servers);
+    hosting.scrub(&resolved_credential_env_vars(&with_plugins));
+    for child in children {
+        hosting.scrub(&resolved_credential_env_vars(&child.resolution.config));
+        if let Some(vision) = &child.vision_profile {
+            hosting.scrub(&resolved_credential_env_vars(&vision.config));
+        }
+    }
+    if let Some(advisor) = advisor {
+        hosting.scrub(&resolved_credential_env_vars(&advisor.config));
+    }
+}

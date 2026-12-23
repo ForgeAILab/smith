@@ -34,7 +34,8 @@ pub(crate) struct ProcessHosting {
     pub(crate) spawn: Spawn,
     /// User-configured JavaScript runtime (`[extensions] runtime`).
     pub(crate) runtime: Option<String>,
-    /// Smith's resolved credential variables, removed from every child.
+    /// Every credential variable Smith resolves for this session, whichever
+    /// profile uses it, removed from every extension process.
     pub(crate) scrubbed_env_vars: Vec<String>,
 }
 
@@ -48,17 +49,28 @@ impl ProcessHosting {
         }
     }
 
-    /// Composition for a starting session.
+    /// Composition for a starting session. Name every further profile the
+    /// session can use through [`Self::scrub`] before anything starts.
     pub(crate) fn session(
         config: &smith_config::resolve::ResolvedConfig,
         settings: &smith_config::resolve::ResolvedExtensions,
     ) -> Self {
-        Self {
+        let mut hosting = Self {
             spawn: Spawn::Allowed,
             runtime: settings.runtime.as_ref().map(|value| value.value.clone()),
-            scrubbed_env_vars: smith_runtime::factory::resolved_credential_env_vars(config)
-                .to_vec(),
-        }
+            scrubbed_env_vars: Vec::new(),
+        };
+        hosting.scrub(&smith_runtime::factory::resolved_credential_env_vars(
+            config,
+        ));
+        hosting
+    }
+
+    /// Adds credential variables no extension process may inherit.
+    pub(crate) fn scrub(&mut self, variables: &[String]) {
+        self.scrubbed_env_vars.extend(variables.iter().cloned());
+        self.scrubbed_env_vars.sort();
+        self.scrubbed_env_vars.dedup();
     }
 }
 
