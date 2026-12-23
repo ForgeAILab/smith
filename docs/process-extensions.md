@@ -21,10 +21,14 @@ never as syscall-sandboxed WASM:
     to zero Smith broker capabilities unless a companion manifest requests
     them.
 - **Watchdog**: On Unix, every extension process runs under Smith's watchdog so
-  it is terminated and reaped even if Smith receives `SIGKILL`.
-- **Credential scrubbing**: Resolved `CredentialRef::Env` provider, search,
-  checkpoint, and MCP secrets are removed from the child environment with
-  `Command::env_remove`.
+  it is terminated and reaped even if Smith receives `SIGKILL`. It leads a
+  process group of its own that is stopped as a whole, so what `npx`, `uv`, or
+  a shell wrapper started stops with it; a process that moves itself to another
+  group escapes. Without its watchdog an extension does not start.
+- **Credential scrubbing**: Every `CredentialRef::Env` variable the session
+  resolves is removed from the child environment with `Command::env_remove`:
+  provider, search, checkpoint, and MCP secrets of the main, child, advisor,
+  vision, compaction, and fallback profiles.
 - **Off-terminal stderr**: Extension stderr never touches the TUI. Smith drains
   it continuously, strips ANSI escapes, redacts passed env values, logs lines
   to the session log, and keeps a bounded tail (64 lines / 16 KiB) for
@@ -113,9 +117,13 @@ export const extension = defineExtension({
 
 Smith resolves `.ts` / `.js` entrypoints using `bun`, `node` (>= 22.6), or
 `deno` (configurable in user config as `runtime = "..."` under `[extensions]`).
-Only absolute `PATH` entries are searched. Bun runs with an empty
-configuration: a `bunfig.toml` beside the extension is ignored, because its
-`preload` scripts would run code the review did not cover.
+Only absolute `PATH` entries are searched. Runtime configuration beside the
+extension or in the project is ignored, because it could run code or change
+settings the review did not cover: `bunfig.toml`, `tsconfig.json`, and `.env`
+for Bun, and `deno.json` for Deno.
+
+The runner sends `console` output to standard error, which `/extensions`
+shows. Never write to `process.stdout`: it carries the protocol.
 
 The SDK runner ships inside the `smith` binary and is written to
 `~/.smith/extensions/.runner/` on first use, so an installed Smith runs `.ts`
@@ -141,10 +149,10 @@ Smith discovers local extensions in two layers:
   `diagnostics` in headless results) with the command that reviews it.
 - Any edit changes the digest, so a trusted extension that changes waits for a
   new review. The digest of a single script covers the script and its
-  `.ext.json`; the digest of a directory covers every file in it except
-  version-control metadata and `node_modules/`. Code a script imports from
-  anywhere else is not covered, so keep a project extension self-contained and
-  review `node_modules/` yourself. A user decision holds in every project; a project decision holds
+  `.ext.json`; the digest of a directory covers every file in it except `.git`
+  and `node_modules` at any depth. The review names each one it skips. Code
+  loaded from anywhere else, and the program of a `command` extension, are not
+  covered, so keep a project extension self-contained. A user decision holds in every project; a project decision holds
   only in that project.
 - **Name collisions**: when both layers hold an extension with the same name,
   the user extension wins. The project extension is listed as shadowed, never
@@ -154,7 +162,8 @@ Smith discovers local extensions in two layers:
   lowercased name (`~/.smith/extensions/relay.ts` contributes `/relay:ping`).
   Names equal to a built-in module id, or differing from another extension's
   name only in case, are refused.
-- `modules.<name>.enabled = false` switches a local extension off.
+- `modules.<name>.enabled = false` switches a local extension off. In a project
+  without that extension the setting does nothing, and Smith says so at start.
 - Builds without the `process-extensions` feature list local and plugin
   process extensions as not supported in this build and never start them.
 
