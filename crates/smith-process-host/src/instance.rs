@@ -28,6 +28,8 @@ use crate::stderr::StderrTail;
 /// How long a status reply that missed its render deadline may still update
 /// the cache.
 const LATE_STATUS: Duration = Duration::from_secs(1);
+/// A call that waited at least this long for its turn did not get its budget.
+const QUEUED: Duration = Duration::from_millis(10);
 /// Stderr lines quoted in a failure diagnostic.
 const DIAGNOSTIC_LINES: usize = 3;
 
@@ -377,7 +379,15 @@ impl ProcessInstance {
     /// The open transport. After a crash a restart runs in the background,
     /// and the caller waits for it at most `budget`, so a crashed extension
     /// never holds a 500 ms pipeline phase for a full startup deadline.
-    async fn connection(&self, budget: Duration) -> Result<Arc<Connection>, ProcessError> {
+    ///
+    /// A failed restart counts towards `health` even when no caller waited
+    /// long enough to see it, so an extension that hangs on every start is
+    /// disabled like any other failing one.
+    async fn connection(
+        &self,
+        budget: Duration,
+        health: &Arc<ModuleHealth>,
+    ) -> Result<Arc<Connection>, ProcessError> {
         if self.stopped.load(Ordering::SeqCst) {
             return Err(ProcessError::Disabled("extension was stopped".into()));
         }
@@ -389,7 +399,7 @@ impl ProcessInstance {
             match slot.as_ref() {
                 Some(attempt) if attempt.borrow().is_none() => attempt.clone(),
                 _ => {
-                    let attempt = self.start_restart();
+                    let attempt = self.start_restart(health.clone());
                     *slot = Some(attempt.clone());
                     attempt
                 }
@@ -407,12 +417,19 @@ impl ProcessInstance {
             .ok_or_else(|| ProcessError::Exited("restarted extension exited".into()))
     }
 
-    fn start_restart(&self) -> RestartAttempt {
+    fn start_restart(&self, health: Arc<ModuleHealth>) -> RestartAttempt {
         let (sender, receiver) = watch::channel(None);
         let me = self.me.clone();
         io().spawn(async move {
             let outcome = match me.upgrade() {
-                Some(instance) => instance.restart().await,
+                Some(instance) => match instance.restart().await {
+                    Err(error) if error.counts_as_failure() => {
+                        let failed = Err::<(), _>(error.clone());
+                        instance.record("restart", &health, &failed).await;
+                        Err(ProcessError::RestartFailed(error.to_string()))
+                    }
+                    outcome => outcome,
+                },
                 None => Err(ProcessError::Exited("extension instance dropped".into())),
             };
             sender.send_replace(Some(outcome));
@@ -460,10 +477,24 @@ impl ProcessInstance {
         if let Some(reason) = health.failure() {
             return Err(ProcessError::Disabled(reason));
         }
+        // One call runs at a time, and a tool may hold the extension for a
+        // whole model completion. Hooks and commands wait within their own
+        // budget; only tool calls, which the model can issue in parallel,
+        // queue for as long as it takes.
+        let queued = std::time::Instant::now();
         let _gate = if call.skip_if_busy {
             self.gate.try_lock().map_err(|_| ProcessError::Busy)?
-        } else {
+        } else if call.tool_phase {
             self.gate.lock().await
+        } else {
+            tokio::time::timeout(call.budget, self.gate.lock())
+                .await
+                .map_err(|_| ProcessError::Busy)?
+        };
+        let waited = if call.tool_phase {
+            Duration::ZERO
+        } else {
+            queued.elapsed()
         };
         if let Some(reason) = health.failure() {
             return Err(ProcessError::Disabled(reason));
@@ -481,10 +512,22 @@ impl ProcessInstance {
         } = call;
         let result = self
             .exchange(
-                method, params, budget, session, invocation, tool_phase, &health,
+                method,
+                params,
+                budget.saturating_sub(waited),
+                session,
+                invocation,
+                tool_phase,
+                &health,
             )
             .await
             .and_then(parse);
+        // Time lost behind another call must not be charged to the extension:
+        // three such hooks in a row would disable a healthy one.
+        let result = match result {
+            Err(ProcessError::Deadline(_)) if waited >= QUEUED => Err(ProcessError::Busy),
+            result => result,
+        };
         self.record(&label, &health, &result).await;
         if refresh_status && health.failure().is_none() {
             self.refresh_status().await;
@@ -505,7 +548,7 @@ impl ProcessInstance {
     ) -> Result<Value, ProcessError> {
         // A restart after a crash spends the same per-phase budget.
         let started = std::time::Instant::now();
-        let connection = self.connection(budget).await?;
+        let connection = self.connection(budget, health).await?;
         let clock = Arc::new(CallClock::new(budget.saturating_sub(started.elapsed())));
         let guard = PhaseGuard {
             generation: Some(self.host.begin(ActivePhase::new(

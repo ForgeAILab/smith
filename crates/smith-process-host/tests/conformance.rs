@@ -1108,3 +1108,124 @@ async fn extensions_run_under_the_hidden_watchdog() {
     drop(instance);
     assert!(gone(pid).await);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_extension_that_hangs_on_every_restart_is_disabled() {
+    let fixture = Fixture::new();
+    let marker = fixture.data.join("slow-start");
+    let mut config = fixture.mock("full", vec![]);
+    config.env.insert(
+        "MOCK_SLOW_START_FILE".into(),
+        marker.to_string_lossy().into_owned(),
+    );
+    let module = ProcessModule::load_with(
+        config,
+        smith_process_host::ProcessDeadlines {
+            initialize: Duration::from_millis(700),
+            pipeline: Duration::from_millis(50),
+            ..fast()
+        },
+    )
+    .unwrap();
+    let mounted = mount(&module, &fixture.context(Services::default()));
+    // Each restart now needs longer than the handshake allows.
+    std::fs::write(&marker, "").unwrap();
+    call_tool(&mounted.tool("crash"), json!({}))
+        .await
+        .unwrap_err();
+    // Hooks give up long before an attempt ends, so none sees its result.
+    for _ in 0..60 {
+        mounted
+            .context_contributor()
+            .contribute(&context_view())
+            .await
+            .unwrap();
+        if mounted.health.failure().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let reason = mounted
+        .health
+        .failure()
+        .expect("disabled after three failures");
+    assert!(reason.contains("restart"), "{reason}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_for_a_busy_extension_counts_against_the_deadline() {
+    let fixture = Fixture::new();
+    let model = Arc::new(FakeModel::slow(Duration::from_millis(1500)));
+    let module = ProcessModule::load_with(
+        fixture.mock("full", vec![grant(C::Model, &[])]),
+        smith_process_host::ProcessDeadlines {
+            command: Duration::from_millis(300),
+            ..fast()
+        },
+    )
+    .unwrap();
+    let mounted = mount(
+        &module,
+        &fixture.context(Services {
+            model: Some(model.clone()),
+            history: None,
+        }),
+    );
+    let tool = mounted.tool("complete");
+    let completing = tokio::spawn(async move { call_tool(&tool, json!({})).await });
+    while model.calls() == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let started = Instant::now();
+    let patch = mounted
+        .context_contributor()
+        .contribute(&context_view())
+        .await
+        .unwrap();
+    assert!(patch.fragments.is_empty(), "fails open while busy");
+    let busy = mounted.command("say", "").await.unwrap_err();
+    assert!(busy.to_string().contains("busy"), "{busy}");
+    assert!(
+        started.elapsed() < Duration::from_millis(1000),
+        "waited {:?}",
+        started.elapsed()
+    );
+    completing.await.unwrap().unwrap();
+    assert!(mounted.health.failure().is_none());
+    call_tool(&mounted.tool("echo"), json!({})).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hook_that_lost_its_budget_in_the_queue_is_not_a_failure() {
+    let fixture = Fixture::new();
+    let model = Arc::new(FakeModel::slow(Duration::from_millis(250)));
+    let module = ProcessModule::load_with(
+        fixture.mock("full", vec![grant(C::Model, &[])]),
+        smith_process_host::ProcessDeadlines {
+            pipeline: Duration::from_millis(400),
+            ..fast()
+        },
+    )
+    .unwrap();
+    let mounted = mount(
+        &module,
+        &fixture.context(Services {
+            model: Some(model.clone()),
+            history: None,
+        }),
+    );
+    // The hook gets its turn after about 250 ms, and then never an answer.
+    mounted.mode("hang").await;
+    for call in 0..4 {
+        let tool = mounted.tool("complete");
+        let completing = tokio::spawn(async move { call_tool(&tool, json!({})).await });
+        while model.calls() == call {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let view = context_view();
+        let patch = mounted.context_contributor().contribute(&view).await;
+        assert!(patch.unwrap().fragments.is_empty());
+        completing.await.unwrap().unwrap();
+    }
+    assert!(mounted.health.failure().is_none());
+}

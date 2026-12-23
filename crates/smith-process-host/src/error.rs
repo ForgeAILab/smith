@@ -56,8 +56,8 @@ pub enum ProcessError {
     /// A brokered model request was refused (recoverable, not a failure).
     #[error("module model request refused")]
     ModelRefused,
-    /// Another call holds the extension; the poll was skipped.
-    #[error("extension busy")]
+    /// Another call held the extension for this call's whole budget.
+    #[error("extension is busy with another call")]
     Busy,
     /// The host cancelled the invocation.
     #[error("extension invocation cancelled")]
@@ -65,6 +65,10 @@ pub enum ProcessError {
     /// The extension is restarting after a crash that was already counted.
     #[error("extension is restarting")]
     Restarting,
+    /// A restart failed. The restart itself recorded it, once, however many
+    /// calls were waiting.
+    #[error("extension restart failed: {0}")]
+    RestartFailed(String),
 }
 
 impl ProcessError {
@@ -77,6 +81,7 @@ impl ProcessError {
                 | Self::Busy
                 | Self::Cancelled
                 | Self::Restarting
+                | Self::RestartFailed(_)
         )
     }
 }
