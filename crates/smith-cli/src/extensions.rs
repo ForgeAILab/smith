@@ -29,7 +29,9 @@ use smith_config::extensions::{
     LocalExtensionLayout, LocalExtensionProblem, discover_local_extensions, launch_label,
     project_extension_executable, user_extensions_dir,
 };
-use smith_config::resolve::{KnownModule, ResolvedExtensions, ResolvedModule};
+use smith_config::resolve::{
+    KnownModule, Resolution, ResolvedConfig, ResolvedExtensions, ResolvedModule,
+};
 use smith_config::trust::{
     ContentDigest, Executable, ExecutableKind, TrustDecision, TrustStatus, TrustStore,
 };
@@ -665,6 +667,74 @@ impl ExtensionContext {
     pub(crate) async fn shutdown(&self) {
         self.sessions.shutdown_processes().await;
     }
+}
+
+/// Plugin WASM and process modules plus local extensions for one profile.
+pub(crate) fn composition(
+    resolution: &Resolution,
+    config: &ResolvedConfig,
+    project: &Path,
+    plugins: &crate::plugins::ActivePlugins,
+    local: &LocalExtensions,
+    sessions: &ModuleSessions,
+    hosting: &ProcessHosting,
+) -> anyhow::Result<(ModuleComposition, Vec<ModuleReport>)> {
+    let mut composition = plugins.extension_modules(config, sessions, hosting)?;
+    let (extensions, reports) = local.compose(
+        &resolution.extensions,
+        &config.modules,
+        hosting,
+        &resolution.layout.user_dir,
+        project,
+        sessions,
+    );
+    composition.compiled.extend(extensions.compiled);
+    composition.known.extend(extensions.known);
+    composition.enabled.extend(extensions.enabled);
+    composition.settings.extend(extensions.settings);
+    Ok((composition, reports))
+}
+
+/// Discovers local extensions, composes them with the plugin modules for the
+/// session's own profile, and keeps what `/extensions` needs to know.
+pub(crate) fn discover_and_compose(
+    resolution: &Resolution,
+    project: &Path,
+    plugins: &crate::plugins::ActivePlugins,
+    sessions: &ModuleSessions,
+    hosting: &ProcessHosting,
+) -> anyhow::Result<(ModuleComposition, Arc<ExtensionContext>)> {
+    let user_root = &resolution.layout.user_dir;
+    let local = LocalExtensions::discover(user_root, project, &reserved_module_ids());
+    let (modules, reports) = composition(
+        resolution,
+        &resolution.config,
+        project,
+        plugins,
+        &local,
+        sessions,
+        hosting,
+    )?;
+    let context = ExtensionContext::new(
+        user_root,
+        project,
+        local,
+        &resolution.extensions,
+        sessions,
+        reports,
+    );
+    Ok((modules, Arc::new(context)))
+}
+
+/// Withholds every process extension so a session whose reload failed can
+/// start without them, and returns the notice saying so.
+pub(crate) fn withhold_after_failure(sessions: &ModuleSessions, error: &anyhow::Error) -> String {
+    sessions.withhold_processes(format!(
+        "withheld after a failed extension reload: {error:#}"
+    ));
+    format!(
+        "extensions reload failed · {error:#}; process extensions stay withheld until the next /extensions reload"
+    )
 }
 
 /// The notice after an extension rebuild: what runs now and what waits.

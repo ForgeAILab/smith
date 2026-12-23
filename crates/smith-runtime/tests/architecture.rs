@@ -38,13 +38,15 @@ fn the_full_runtime_facade_is_used_only_by_composition_and_module_contracts() {
     }
 
     // Modules consume shared pipeline and transport contracts through the
-    // facade without admitting another composition root.
+    // facade without admitting another composition root. The two extension
+    // hosts adapt external code onto those same contracts.
     assert_eq!(
         owners,
         BTreeSet::from([
             "crates/smith-runtime".to_owned(),
             "crates/smith-module".to_owned(),
             "crates/smith-wasm-host".to_owned(),
+            "crates/smith-process-host".to_owned(),
             "crates/modules/image-generation".to_owned(),
             "crates/modules/vision".to_owned(),
             "crates/modules/budget-notice".to_owned(),

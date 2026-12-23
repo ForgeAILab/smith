@@ -162,20 +162,8 @@ pub(super) fn preflight_with_modules(
     }
     let plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
         .resolve(&resolution.config, project)?;
-    let local = crate::extensions::LocalExtensions::discover(
-        &resolution.layout.user_dir,
-        project,
-        &crate::extensions::reserved_module_ids(),
-    );
-    let (wasm_modules, reports) = extension_composition(
-        resolution,
-        &resolution.config,
-        project,
-        &plugins,
-        &local,
-        sessions,
-        hosting,
-    )?;
+    let (wasm_modules, context) =
+        crate::extensions::discover_and_compose(resolution, project, &plugins, sessions, hosting)?;
     request.plugin_profiles.insert(
         resolution.config.agent.profile.name.clone(),
         smith_runtime::factory::PluginProfile {
@@ -183,44 +171,7 @@ pub(super) fn preflight_with_modules(
             ..Default::default()
         },
     );
-    let context = Arc::new(crate::extensions::ExtensionContext::new(
-        &resolution.layout.user_dir,
-        project,
-        local,
-        &resolution.extensions,
-        sessions,
-        reports,
-    ));
     Ok((request, context))
-}
-
-/// Plugin WASM and process modules plus local extensions for one profile.
-fn extension_composition(
-    resolution: &Resolution,
-    config: &smith_config::resolve::ResolvedConfig,
-    project: &std::path::Path,
-    plugins: &crate::plugins::ActivePlugins,
-    local: &crate::extensions::LocalExtensions,
-    sessions: &crate::modules::ModuleSessions,
-    hosting: &crate::modules::process::ProcessHosting,
-) -> Result<(
-    smith_module::ModuleComposition,
-    Vec<smith_module::ModuleReport>,
-)> {
-    let mut composition = plugins.extension_modules(config, sessions, hosting)?;
-    let (extensions, reports) = local.compose(
-        &resolution.extensions,
-        &config.modules,
-        hosting,
-        &resolution.layout.user_dir,
-        project,
-        sessions,
-    );
-    composition.compiled.extend(extensions.compiled);
-    composition.known.extend(extensions.known);
-    composition.enabled.extend(extensions.enabled);
-    composition.settings.extend(extensions.settings);
-    Ok((composition, reports))
 }
 
 pub(super) async fn start_host(
@@ -436,7 +387,7 @@ async fn start_host_with_modules(
             &child_resolution.config,
             &resolution.extensions,
         );
-        profile_plugins.wasm_modules = extension_composition(
+        profile_plugins.wasm_modules = crate::extensions::composition(
             &resolution,
             &child_resolution.config,
             &project,
@@ -979,11 +930,9 @@ async fn run_interactive_hosts(
             // extension withheld, and say why.
             Err(error) if extension_change.is_some() => {
                 extension_change = None;
-                wasm_sessions.withhold_processes(format!(
-                    "withheld after a failed extension reload: {error:#}"
-                ));
-                host_notice = Some(format!(
-                    "extensions reload failed · {error:#}; process extensions stay withheld until the next /extensions reload"
+                host_notice = Some(crate::extensions::withhold_after_failure(
+                    &wasm_sessions,
+                    &error,
                 ));
                 continue;
             }

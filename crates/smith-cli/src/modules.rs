@@ -578,6 +578,16 @@ pub(crate) fn plugin_composition(
     })
 }
 
+/// The composition entry of one process extension. Entries are built only in
+/// this file, so it stays the one place that decides what a session composes.
+#[cfg(feature = "process-extensions")]
+fn external_entry(
+    origin: smith_module::ModuleOrigin,
+    module: Arc<dyn smith_module::Module>,
+) -> smith_module::CompiledModule {
+    smith_module::CompiledModule { origin, module }
+}
+
 /// A plugin `process` module, verified against its confirmed install before
 /// a spawning composition may start it.
 #[allow(clippy::too_many_arguments)]

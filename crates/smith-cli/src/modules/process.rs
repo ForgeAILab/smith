@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use smith_config::model::PluginModuleSection;
-#[cfg(feature = "process-extensions")]
-use smith_module::CompiledModule;
 #[cfg(not(feature = "process-extensions"))]
 use smith_module::ModuleDescriptor;
 use smith_module::{ModuleComposition, ModuleOrigin, ModuleReport, ModuleState};
@@ -244,9 +242,9 @@ pub(crate) fn compose(
         let requirements = inner.as_ref().map_or_else(Vec::new, |module| {
             smith_module::Module::requirement_ids(module.as_ref())
         });
-        let compiled = CompiledModule {
+        let compiled = super::external_entry(
             origin,
-            module: Arc::new(host::ProcessExtension {
+            Arc::new(host::ProcessExtension {
                 id: source.id,
                 description: source.description,
                 revision: source.revision,
@@ -256,7 +254,7 @@ pub(crate) fn compose(
                 requirements,
                 default_enabled: declared_default,
             }),
-        };
+        );
         let report = ModuleReport {
             descriptor: compiled.descriptor(),
             state,

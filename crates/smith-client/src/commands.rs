@@ -26,6 +26,9 @@ use crate::help_report::{HelpCommand, HelpKey, HelpReport};
 use crate::module_commands::ModuleCommandDescriptor;
 use crate::skill_commands::{SkillCommand, SkillInvocation};
 
+mod extensions;
+use extensions::{effective_module_commands, module_command_named, parse_extensions};
+
 /// A command routed to the executor that can handle it.
 ///
 /// The local host accepts only [`HostCommand`], so a UI or session command
@@ -909,36 +912,6 @@ pub fn matches_with<'a>(input: &str, catalog: &'a CommandCatalog) -> Vec<MenuRow
     matches_in(input, catalog, &[])
 }
 
-/// Executable module commands that keep their name in this registry.
-///
-/// Built-ins, file commands (including withheld project winners and plugin
-/// namespaces), and skill shortcuts keep their names, so a module command is
-/// offered only when no other source claims it. The first descriptor of a
-/// name wins and unqualified names are never offered.
-fn effective_module_commands<'a>(
-    catalog: &'a CommandCatalog,
-    module_commands: &'a [ModuleCommandDescriptor],
-) -> impl Iterator<Item = &'a ModuleCommandDescriptor> {
-    let mut seen = std::collections::BTreeSet::new();
-    module_commands.iter().filter(move |command| {
-        let name = command.qualified_name.as_str();
-        command.is_qualified()
-            && !crate::file_commands::is_reserved_name(name)
-            && !catalog.recognizes(name)
-            && !catalog.skills().iter().any(|skill| skill.alias == name)
-            && seen.insert(name)
-    })
-}
-
-fn module_command_named<'a>(
-    name: &str,
-    catalog: &'a CommandCatalog,
-    module_commands: &'a [ModuleCommandDescriptor],
-) -> Option<&'a ModuleCommandDescriptor> {
-    effective_module_commands(catalog, module_commands)
-        .find(|command| command.qualified_name == name)
-}
-
 /// Matches built-ins, resolved files, executable module commands, and skill
 /// shortcuts, with the shared prefix rule and description fallback.
 pub fn matches_in<'a>(
@@ -1336,27 +1309,6 @@ fn parse_commands(argument: Option<String>, second: Option<String>) -> Result<Co
         }
     };
     Ok(Command::Host(HostCommand::Commands(action)))
-}
-
-fn parse_extensions(argument: Option<String>, second: Option<String>) -> Result<Command, String> {
-    let action = match (argument.as_deref(), second) {
-        (None, _) => ExtensionsAction::List,
-        (Some("trust"), Some(name)) => ExtensionsAction::Trust(name),
-        (Some("reload"), None) => ExtensionsAction::Reload,
-        (Some("trust"), None) => {
-            return Err(
-                "`/extensions trust` requires an extension name — run `/extensions` to list them"
-                    .to_owned(),
-            );
-        }
-        (Some("reload"), Some(_)) => return Err("`/extensions reload` takes no value".to_owned()),
-        (Some(other), _) => {
-            return Err(format!(
-                "`/extensions` takes no value, `trust NAME`, or `reload`; `{other}` is none of those"
-            ));
-        }
-    };
-    Ok(Command::Host(HostCommand::Extensions(action)))
 }
 
 fn parse_goal(argument: &str) -> Result<Command, String> {
