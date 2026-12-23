@@ -110,6 +110,9 @@ export const extension = defineExtension({
 
 Smith resolves `.ts` / `.js` entrypoints using `bun`, `node` (>= 22.6), or
 `deno` (configurable in user config as `runtime = "..."` under `[extensions]`).
+Only absolute `PATH` entries are searched. Bun runs with an empty
+configuration: a `bunfig.toml` beside the extension is ignored, because its
+`preload` scripts would run code the review did not cover.
 
 The SDK runner ships inside the `smith` binary and is written to
 `~/.smith/extensions/.runner/` on first use, so an installed Smith runs `.ts`
@@ -134,7 +137,11 @@ Smith discovers local extensions in two layers:
   terminal or in `smith -p`. Startup names it (a terminal notice, and
   `diagnostics` in headless results) with the command that reviews it.
 - Any edit changes the digest, so a trusted extension that changes waits for a
-  new review. A user decision holds in every project; a project decision holds
+  new review. The digest of a single script covers the script and its
+  `.ext.json`; the digest of a directory covers every file in it except
+  version-control metadata and `node_modules/`. Code a script imports from
+  anywhere else is not covered, so keep a project extension self-contained and
+  review `node_modules/` yourself. A user decision holds in every project; a project decision holds
   only in that project.
 - **Name collisions**: when both layers hold an extension with the same name,
   the user extension wins. The project extension is listed as shadowed, never

@@ -98,8 +98,19 @@ fn resolve_in(configured: Option<&str>, path: Option<OsString>) -> Result<PathBu
     Err(ProcessError::RuntimeNotFound(message))
 }
 
+/// An always-empty configuration file for Bun.
+#[cfg(not(windows))]
+const EMPTY_CONFIG: &str = "/dev/null";
+#[cfg(windows)]
+const EMPTY_CONFIG: &str = "NUL";
+
 /// The program and arguments that run `entry` through the SDK `runner` with
 /// a resolved JavaScript `runtime`.
+///
+/// Bun otherwise reads `bunfig.toml` from the working directory and runs its
+/// `preload` scripts first. A single-file project extension runs in
+/// `.smith/extensions/`, where that file is repository content the trusted
+/// digest does not cover, so Bun gets an empty configuration instead.
 pub fn js_runtime_command(
     runtime: &Path,
     runner: &Path,
@@ -138,13 +149,17 @@ pub fn js_runtime_command(
             args.extend([runner, entry]);
             args
         }
+        "bun" => vec![format!("--config={EMPTY_CONFIG}"), runner, entry],
         _ => vec![runner, entry],
     };
     Ok((runtime.to_path_buf(), args))
 }
 
+/// Relative `PATH` entries are skipped: they would resolve inside the
+/// session's project, or inside the extension's own directory once it starts.
 fn find_on(name: &str, path: Option<&OsString>) -> Option<PathBuf> {
     std::env::split_paths(path?)
+        .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(name))
         .find(|candidate| is_executable(candidate))
 }
@@ -274,6 +289,18 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn relative_path_entries_never_supply_a_runtime() {
+        // `cargo test` runs in the crate root, so `src` exists relative to it.
+        for path in ["", ".", "src"] {
+            assert_eq!(find_on("lib.rs", Some(&path.into())), None);
+        }
+        assert!(matches!(
+            resolve_in(None, Some(".:bin:".into())),
+            Err(ProcessError::RuntimeNotFound(_))
+        ));
+    }
+
     #[cfg(unix)]
     #[test]
     fn runner_commands_match_each_runtime() {
@@ -283,7 +310,7 @@ mod tests {
         let (program, args) =
             js_runtime_command(&bun, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
         assert_eq!(program, bun);
-        assert_eq!(args, ["runner.ts", "ext.ts"]);
+        assert_eq!(args, ["--config=/dev/null", "runner.ts", "ext.ts"]);
         let (_, args) =
             js_runtime_command(&old_node, Path::new("runner.ts"), Path::new("ext.ts")).unwrap();
         assert_eq!(args[0], "--experimental-strip-types");
