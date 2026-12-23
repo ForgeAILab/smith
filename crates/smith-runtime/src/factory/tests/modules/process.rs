@@ -41,6 +41,13 @@ impl ModuleCommandHandler for Summary {
             if invocation.args == "hang" {
                 std::future::pending::<()>().await;
             }
+            // An extension host that enforces the same deadline itself and
+            // records the failure just after it.
+            if invocation.args == "own-deadline" {
+                let late = crate::factory::MODULE_COMMAND_DEADLINE + Duration::from_millis(50);
+                tokio::time::sleep(late).await;
+                return Err(RuntimeError::tool("recorded by the extension host"));
+            }
             Ok(CommandOutcome::Message {
                 title: "summary".into(),
                 body: invocation.args,
@@ -243,6 +250,29 @@ async fn hung_module_commands_fail_at_the_host_deadline() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("deadline"), "{error}");
+}
+
+#[tokio::test]
+async fn the_host_deadline_leaves_an_extension_host_time_to_record_its_own() {
+    let workspace = tempfile::tempdir().unwrap();
+    let request = request(workspace.path(), vec![process("process_probe")]);
+    let runtime =
+        build(crate::harness::resolve(crate::harness::HarnessSpec::trusted(request)).unwrap())
+            .await
+            .unwrap();
+    tokio::time::pause();
+    // Cut off at the same instant, the failure would never count towards
+    // disabling a hanging extension.
+    let error = runtime
+        .run_module_command(
+            "process-fixture:summary",
+            SessionId::new("session"),
+            "own-deadline",
+            true,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("recorded by"), "{error}");
 }
 
 #[tokio::test]

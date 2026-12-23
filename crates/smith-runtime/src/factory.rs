@@ -606,6 +606,11 @@ pub struct VisionProfileRequest {
 /// subprocess extension protocol's `command/run` deadline.
 pub const MODULE_COMMAND_DEADLINE: Duration = Duration::from_secs(5);
 
+/// Extra time a handler gets to enforce [`MODULE_COMMAND_DEADLINE`] itself.
+/// Dropping an external handler at the same instant would discard the failure
+/// it is about to record, and a hanging extension would never be disabled.
+const MODULE_COMMAND_GRACE: Duration = Duration::from_secs(1);
+
 /// What one composition actually mapped onto the shared builder.
 ///
 /// This is the evidence for "the TUI and `smith -p` run the same runtime": two
@@ -979,14 +984,17 @@ impl SmithRuntime {
         }
         let invocation = smith_module::CommandInvocation::new(session, args, interactive)
             .map_err(|error| RuntimeError::tool(error.to_string()))?;
-        tokio::time::timeout(MODULE_COMMAND_DEADLINE, command.execute(invocation))
-            .await
-            .map_err(|_| {
-                RuntimeError::tool(format!(
-                    "module command `{qualified_name}` exceeded its {}s deadline",
-                    MODULE_COMMAND_DEADLINE.as_secs()
-                ))
-            })?
+        tokio::time::timeout(
+            MODULE_COMMAND_DEADLINE + MODULE_COMMAND_GRACE,
+            command.execute(invocation),
+        )
+        .await
+        .map_err(|_| {
+            RuntimeError::tool(format!(
+                "module command `{qualified_name}` exceeded its {}s deadline",
+                MODULE_COMMAND_DEADLINE.as_secs()
+            ))
+        })?
     }
 
     /// Canonical active-session history shared with mounted modules.
