@@ -112,10 +112,11 @@ async fn execute(command: Command) -> Result<u8> {
             harness_supervise::run(&program, &args).await
         }
         Command::McpWatchdog {
+            group,
             parent,
             program,
             args,
-        } => mcp_watchdog::run(parent, &program, &args).await,
+        } => mcp_watchdog::run(parent, group, &program, &args).await,
         Command::ConfigExplain { key, selection } => {
             explain_config(&key, &selection)?;
             Ok(0)

@@ -333,3 +333,51 @@ export default {
         "the bundled runner is materialized for installed binaries"
     );
 }
+
+/// `npx`, `uv`, and shell wrappers start the real extension as their child.
+#[cfg(all(unix, feature = "process-extensions"))]
+#[test]
+fn processes_an_extension_started_stop_with_it() {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+
+    let fixture = Fixture::new();
+    let pids = fixture.home.path().join("children.log");
+    let root = write_extension(&user_extensions(&fixture), "relay", None);
+    let script = std::fs::read_to_string(root.join("mock.sh")).unwrap();
+    std::fs::write(
+        root.join("mock.sh"),
+        script.replacen(
+            "#!/bin/sh\n",
+            &format!(
+                "#!/bin/sh\n/bin/sleep 60 >/dev/null 2>&1 </dev/null &\necho $! >> '{}'\n",
+                pids.display()
+            ),
+            1,
+        ),
+    )
+    .unwrap();
+    // The shared runner kills the whole process group afterwards, which would
+    // hide a survivor, so this run is not supervised by it.
+    let run = fixture
+        .command()
+        .args(["-p", "/relay:ping", "--output-format", "json"])
+        .output()
+        .unwrap();
+    succeeded(&run);
+    let pids = std::fs::read_to_string(&pids).unwrap();
+    let mut survivors = Vec::new();
+    for pid in pids.lines() {
+        let pid = Pid::from_raw(pid.parse().unwrap());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while kill(pid, None).is_ok() {
+            if std::time::Instant::now() > deadline {
+                survivors.push(pid);
+                let _ = kill(pid, Signal::SIGKILL);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    assert!(survivors.is_empty(), "still running: {survivors:?}");
+}

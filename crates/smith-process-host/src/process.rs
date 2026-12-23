@@ -1,9 +1,12 @@
 //! Spawning and stopping one extension process.
 //!
 //! When Smith supplies its own executable, the extension runs under
-//! `smith mcp-watchdog --parent <pid> -- <program> <args...>`, the hidden
-//! watchdog shared with stdio MCP servers, so it cannot outlive Smith even
-//! when Smith is SIGKILLed. Smith's resolved credential variables are removed
+//! `smith mcp-watchdog --parent <pid> --group -- <program> <args...>`, the
+//! hidden watchdog shared with stdio MCP servers, so it cannot outlive Smith
+//! even when Smith is SIGKILLed. `--group` puts the extension in a process
+//! group of its own that is stopped as a whole, because `npx`, `uv`, and shell
+//! wrappers run the real extension as their child. An extension whose watchdog
+//! cannot start does not start. Smith's resolved credential variables are removed
 //! from the child's environment before the explicit environment is applied.
 //! Stderr is piped and drained into a [`StderrTail`], never inherited.
 use std::collections::BTreeMap;
@@ -76,6 +79,7 @@ impl LaunchSpec {
                     .arg("mcp-watchdog")
                     .arg("--parent")
                     .arg(std::process::id().to_string())
+                    .arg("--group")
                     .arg("--")
                     .arg(&self.program);
                 command
@@ -115,26 +119,15 @@ pub(crate) fn launch(spec: &LaunchSpec) -> Result<Launched, ProcessError> {
     if let Some(guard) = &spec.guard {
         guard().map_err(ProcessError::Disabled)?;
     }
-    let spawn_error =
-        |error: std::io::Error| ProcessError::Spawn(format!("{}: {error}", spec.program.display()));
     #[cfg(unix)]
     let watchdog = spec.watchdog.as_deref();
     #[cfg(not(unix))]
     let watchdog: Option<&std::path::Path> = None;
-    let (mut child, supervised) = match watchdog {
-        Some(watchdog) => match spec.command(Some(watchdog)).spawn() {
-            Ok(child) => (child, true),
-            Err(error) => {
-                tracing::warn!(
-                    module = %spec.label,
-                    %error,
-                    "extension watchdog unavailable; starting the extension directly; it may outlive Smith"
-                );
-                (spec.command(None).spawn().map_err(spawn_error)?, false)
-            }
-        },
-        None => (spec.command(None).spawn().map_err(spawn_error)?, false),
-    };
+    let mut child = spec.command(watchdog).spawn().map_err(|error| {
+        let program = watchdog.unwrap_or(&spec.program);
+        ProcessError::Spawn(format!("{}: {error}", program.display()))
+    })?;
+    let supervised = watchdog.is_some();
     let missing = || ProcessError::Spawn("extension pipes unavailable".into());
     let stdin = child.stdin.take().ok_or_else(missing)?;
     let stdout = child.stdout.take().ok_or_else(missing)?;

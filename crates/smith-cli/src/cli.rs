@@ -62,6 +62,8 @@ pub(crate) enum Command {
     },
     /// Hidden lifetime watchdog for a stdio MCP server.
     McpWatchdog {
+        /// Runs the server in its own process group and stops the whole group.
+        group: bool,
         parent: u32,
         program: OsString,
         args: Vec<OsString>,
@@ -317,8 +319,9 @@ fn parse_harness_supervise(mut args: VecDeque<OsString>) -> Result<Command, Pars
 
 fn parse_mcp_watchdog(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
     args.pop_front();
-    let usage =
-        || ParseError::new("usage: smith mcp-watchdog --parent <pid> -- <program> [args...]");
+    let usage = || {
+        ParseError::new("usage: smith mcp-watchdog --parent <pid> [--group] -- <program> [args...]")
+    };
     if args.pop_front().as_deref() != Some(std::ffi::OsStr::new("--parent")) {
         return Err(usage());
     }
@@ -327,6 +330,10 @@ fn parse_mcp_watchdog(mut args: VecDeque<OsString>) -> Result<Command, ParseErro
         .and_then(|value| value.to_str()?.parse::<u32>().ok())
         .filter(|pid| *pid > 0 && *pid <= i32::MAX as u32)
         .ok_or_else(usage)?;
+    let group = args.front().is_some_and(|arg| arg == "--group");
+    if group {
+        args.pop_front();
+    }
     if args.pop_front().as_deref() != Some(std::ffi::OsStr::new("--")) {
         return Err(usage());
     }
@@ -335,6 +342,7 @@ fn parse_mcp_watchdog(mut args: VecDeque<OsString>) -> Result<Command, ParseErro
         .filter(|arg| !arg.is_empty())
         .ok_or_else(usage)?;
     Ok(Command::McpWatchdog {
+        group,
         parent,
         program,
         args: args.into(),
@@ -922,6 +930,7 @@ mod tests {
         assert_eq!(
             command(&["mcp-watchdog", "--parent", "123", "--", "server", "--flag"]),
             Command::McpWatchdog {
+                group: false,
                 parent: 123,
                 program: "server".into(),
                 args: vec!["--flag".into()],

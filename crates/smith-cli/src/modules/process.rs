@@ -315,7 +315,9 @@ pub(crate) mod host {
             watchdog_executable: if cfg!(test) {
                 None
             } else {
-                std::env::current_exe().ok()
+                Some(std::env::current_exe().map_err(|error| {
+                    format!("Smith's own executable, which supervises extensions, was not found: {error}")
+                })?)
             },
             requested_capabilities: crate::modules::host_grants(&source.requested),
             granted_capabilities: crate::modules::host_grants(&source.granted),

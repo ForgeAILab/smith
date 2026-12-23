@@ -1096,7 +1096,7 @@ async fn extensions_run_under_the_hidden_watchdog() {
     assert_eq!(
         recorded,
         format!(
-            "--parent {} -- {} full",
+            "--parent {} --group -- {} full",
             std::process::id(),
             mock_bin().display()
         )
@@ -1193,6 +1193,19 @@ async fn waiting_for_a_busy_extension_counts_against_the_deadline() {
     completing.await.unwrap().unwrap();
     assert!(mounted.health.failure().is_none());
     call_tool(&mounted.tool("echo"), json!({})).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_extension_never_starts_without_its_watchdog() {
+    let fixture = Fixture::new();
+    let mut config = fixture.mock("full", vec![]);
+    config.watchdog_executable = Some(fixture.data.join("missing-smith"));
+    let error = ProcessModule::load_with(config, fast()).unwrap_err();
+    assert!(
+        matches!(&error, smith_process_host::ProcessError::Spawn(reason) if reason.contains("missing-smith")),
+        "{error}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
