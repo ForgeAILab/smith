@@ -487,9 +487,13 @@ impl ProcessInstance {
         } else if call.tool_phase {
             self.gate.lock().await
         } else {
-            tokio::time::timeout(call.budget, self.gate.lock())
-                .await
-                .map_err(|_| ProcessError::Busy)?
+            match tokio::time::timeout(call.budget, self.gate.lock()).await {
+                Ok(gate) => gate,
+                Err(_) => {
+                    self.note_skipped(&health, call.method, &call.label);
+                    return Err(ProcessError::Busy);
+                }
+            }
         };
         let waited = if call.tool_phase {
             Duration::ZERO
@@ -525,7 +529,10 @@ impl ProcessInstance {
         // Time lost behind another call must not be charged to the extension:
         // three such hooks in a row would disable a healthy one.
         let result = match result {
-            Err(ProcessError::Deadline(_)) if waited >= QUEUED => Err(ProcessError::Busy),
+            Err(ProcessError::Deadline(_)) if waited >= QUEUED => {
+                self.note_skipped(&health, method, &label);
+                Err(ProcessError::Busy)
+            }
             result => result,
         };
         self.record(&label, &health, &result).await;
@@ -533,6 +540,20 @@ impl ProcessInstance {
             self.refresh_status().await;
         }
         result
+    }
+
+    /// Reports a hook that did not run because the extension was busy. It is no
+    /// failure of the extension, but the hook may be a restriction the user
+    /// relies on. A command tells its caller itself.
+    fn note_skipped(&self, health: &ModuleHealth, method: &str, label: &str) {
+        if !method.starts_with("pipeline/") {
+            return;
+        }
+        tracing::warn!(module = %self.module_id, hook = label, "process extension hook skipped: busy");
+        health.contribution_diagnostic(
+            label,
+            "skipped at least once because the extension was busy with another call; the turn went on without it",
+        );
     }
 
     #[allow(clippy::too_many_arguments)]

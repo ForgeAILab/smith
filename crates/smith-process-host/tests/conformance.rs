@@ -1192,6 +1192,14 @@ async fn waiting_for_a_busy_extension_counts_against_the_deadline() {
     );
     completing.await.unwrap().unwrap();
     assert!(mounted.health.failure().is_none());
+    // The hook may have been a restriction, so its absence is not silent.
+    let diagnostics = mounted.health.contribution_diagnostics();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("context contributor") && line.contains("skipped")),
+        "{diagnostics:?}"
+    );
     call_tool(&mounted.tool("echo"), json!({})).await.unwrap();
 }
 
