@@ -29,6 +29,14 @@ pub use adapter::{COMPONENT_CACHE_DIRECTORY, CapabilityGrant, WasmModule, WasmMo
 pub use engine::WasmEngine;
 pub use limits::{WasmError, WasmLimits};
 
+macro_rules! wasmtime_version {
+    () => {
+        "36.0.25"
+    };
+}
+/// The workspace pin; part of every component cache key.
+pub(crate) const WASMTIME_VERSION: &str = wasmtime_version!();
+
 // Generated with `wasm-tools parse tests/fixtures/diagnostic.wat`; the engine
 // consumes binary bytes, so no production WAT parser is needed.
 const DIAGNOSTIC_COMPONENT: &[u8] = include_bytes!("../tests/fixtures/diagnostic.wasm");
@@ -56,7 +64,11 @@ pub fn diagnostic() -> wasmtime::Result<&'static str> {
             "unexpected component diagnostic result",
         ));
     }
-    Ok("wasmtime 36.0.18; smith:module@0.1.0; component-model; epoch interruption")
+    Ok(concat!(
+        "wasmtime ",
+        wasmtime_version!(),
+        "; smith:module@0.1.0; component-model; epoch interruption"
+    ))
 }
 
 #[cfg(test)]
@@ -64,5 +76,12 @@ mod tests {
     #[test]
     fn compiles_and_instantiates_embedded_component() {
         assert!(super::diagnostic().unwrap().contains("smith:module@0.1.0"));
+    }
+
+    #[test]
+    fn reported_wasmtime_version_matches_the_workspace_pin() {
+        let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
+        let pin = format!("wasmtime = {{ version = \"={}\"", super::WASMTIME_VERSION);
+        assert!(std::fs::read_to_string(manifest).unwrap().contains(&pin));
     }
 }

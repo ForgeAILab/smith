@@ -26,6 +26,6 @@ for mode in tools context context-tools processor inactive mount-error malformed
     fi
     "$CARGO_TARGET_DIR/debug/smith-fixture-componentize" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/smith_conformance_guest.wasm" "$fixtures/v0.2/$mode.wasm"
 done
-for fixture in diagnostic wasi wasi-network wasi-environment wasi-clock unsupported; do
+for fixture in diagnostic wasi wasi-network wasi-environment wasi-clock unsupported self-instantiation; do
     "$CARGO_TARGET_DIR/debug/smith-fixture-componentize" "$fixtures/$fixture.wat" "$fixtures/$fixture.wasm"
 done

@@ -55,8 +55,9 @@ impl WasmEngine {
             .precompile_compatibility_hash()
             .hash(&mut compatibility);
         let key = format!(
-            "{:x}-36.0.18-{:016x}",
+            "{:x}-{}-{:016x}",
             Sha256::digest(bytes),
+            crate::WASMTIME_VERSION,
             compatibility.finish()
         );
         let path = cache_dir.join(format!("{key}.cwasm"));

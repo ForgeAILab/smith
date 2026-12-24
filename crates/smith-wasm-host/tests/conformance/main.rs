@@ -22,7 +22,7 @@ use std::time::Duration;
 fn fixture(name: &str) -> Vec<u8> {
     let name = if let Some(legacy) = name.strip_prefix("v0.1/") {
         legacy.to_owned()
-    } else if name == "unsupported" || name.starts_with("wasi") {
+    } else if matches!(name, "unsupported" | "self-instantiation") || name.starts_with("wasi") {
         name.to_owned()
     } else {
         format!("v0.2/{name}")
@@ -206,6 +206,23 @@ fn unsupported_version_names_found_and_supported_and_wasi_is_absent() {
             .unwrap_err();
         assert!(error.to_string().contains(import));
     }
+}
+/// RUSTSEC-2026-0646: Wasmtime before 36.0.24 let the fixture pass a handle of
+/// one resource type off as another. Its start function then succeeded, and the
+/// load only failed later, as a trap in `describe`.
+#[test]
+fn a_component_instantiated_within_itself_keeps_its_own_resources() {
+    let root = tempfile::tempdir().unwrap();
+    let error = WasmModule::load(
+        WasmEngine::new().unwrap(),
+        fixture("self-instantiation"),
+        config(root.path()),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("error while executing"),
+        "{error}"
+    );
 }
 #[tokio::test]
 async fn two_tools_status_and_conservative_authority() {
