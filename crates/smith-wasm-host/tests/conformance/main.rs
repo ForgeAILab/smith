@@ -34,6 +34,12 @@ fn fixture(name: &str) -> Vec<u8> {
     )
     .unwrap()
 }
+/// For tests of the guest deadline itself. Long enough for a loaded machine to
+/// reach the guest, short enough to wait out.
+const SHORT_DEADLINE: Duration = Duration::from_millis(250);
+
+/// Deadlines are wall-clock time, so a busy machine can miss a tight one in a
+/// test about something else. Tests of a deadline set it themselves.
 fn config(root: &std::path::Path) -> WasmModuleConfig {
     WasmModuleConfig {
         plugin_name: "test".into(),
@@ -46,7 +52,9 @@ fn config(root: &std::path::Path) -> WasmModuleConfig {
             .join("host")
             .join(smith_wasm_host::COMPONENT_CACHE_DIRECTORY),
         limits: WasmLimits {
-            tool_deadline: Duration::from_millis(30),
+            tool_deadline: Duration::from_secs(30),
+            component_deadline: Duration::from_secs(30),
+            status_deadline: Duration::from_secs(30),
             ..WasmLimits::default()
         },
         session_health: Arc::new(smith_module::ModuleHealth::default()),
@@ -260,8 +268,8 @@ async fn trap_timeout_memory_oversize_and_malformed_are_isolated() {
         ("malformed", "malformed"),
     ] {
         let mut cfg = config(root.path());
-        if action == "memory" {
-            cfg.limits.tool_deadline = Duration::from_secs(5);
+        if action == "loop" {
+            cfg.limits.tool_deadline = SHORT_DEADLINE;
         }
         let (_, contributions, health) = mount("tools", cfg, &ctx);
         let result = invoke(tool(&contributions).as_ref(), action)
@@ -751,7 +759,7 @@ async fn mount_http_deadline_does_not_require_the_callers_reactor_to_progress() 
     let mut ctx = context(root.path(), Arc::new(ReplayTransport::single(Vec::new())));
     ctx.http = Some(transport.clone());
     let mut cfg = config(root.path());
-    cfg.limits.component_deadline = Duration::from_millis(30);
+    cfg.limits.component_deadline = SHORT_DEADLINE;
     cfg.granted_capabilities = vec![
         grant(C::Network, &[], &["api.example.com"]),
         grant(C::DataEgress, &[], &["api.example.com"]),
@@ -1022,7 +1030,9 @@ async fn invalid_poll_results_and_deadlines_share_invocation_health() {
         ("poll-loop", "deadline exceeded"),
     ] {
         let mut config = notify_config(root.path());
-        config.limits.component_deadline = Duration::from_millis(100);
+        if fixture == "poll-loop" {
+            config.limits.component_deadline = SHORT_DEADLINE;
+        }
         let (_, contributions, health) = mount(fixture, config, &ctx);
         let watcher = watcher(&contributions);
         for attempt in 0..3 {
@@ -1204,10 +1214,11 @@ async fn watcher_skips_a_busy_instance_without_queuing_or_counting_a_failure() {
 #[tokio::test]
 async fn model_calls_suspend_guest_deadline_and_survive_limits_and_remounts() {
     let root = tempfile::tempdir().unwrap();
-    let model = fake_model(Duration::from_millis(80));
+    let model = fake_model(SHORT_DEADLINE * 2);
     let mut ctx = context(root.path(), Arc::new(ReplayTransport::single(Vec::new())));
     ctx.model = Some(model.clone());
-    let config = model_config(root.path());
+    let mut config = model_config(root.path());
+    config.limits.tool_deadline = SHORT_DEADLINE;
     let (module, contributions, health) = mount("complete", config, &ctx);
     let tool = tool(&contributions);
     for _ in 0..4 {
@@ -1410,10 +1421,12 @@ async fn model_input_limit_and_lowered_turn_limit_are_enforced() {
 #[tokio::test]
 async fn guest_deadline_still_interrupts_a_loop_after_model_completion() {
     let root = tempfile::tempdir().unwrap();
-    let model = fake_model(Duration::from_millis(80));
+    let model = fake_model(SHORT_DEADLINE * 2);
     let mut ctx = context(root.path(), Arc::new(ReplayTransport::single(Vec::new())));
     ctx.model = Some(model.clone());
-    let (_, contributions, _) = mount("complete", model_config(root.path()), &ctx);
+    let mut config = model_config(root.path());
+    config.limits.tool_deadline = SHORT_DEADLINE;
+    let (_, contributions, _) = mount("complete", config, &ctx);
     let error = invoke(tool(&contributions).as_ref(), "loop-after-complete")
         .await
         .unwrap_err();
