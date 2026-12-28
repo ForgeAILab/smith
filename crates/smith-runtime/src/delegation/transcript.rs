@@ -22,6 +22,8 @@ use crate::tool_output::ToolOutputContextPolicy;
 const MAX_SNAPSHOTS: usize = 16;
 const DEFAULT_PAGE_SIZE: usize = 20;
 const MAX_PAGE_SIZE: usize = 100;
+const SUMMARY_BYTES: usize = 4096;
+const EXCERPT_CHARS: usize = 120;
 
 /// One visible canonical content part. Call identities pair invocations and results.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,7 +34,7 @@ pub struct ChildTranscriptEntry {
     pub role: String,
     /// Visible content kind, including reasoning and tool invocation/result.
     pub kind: String,
-    /// Complete text, or an explicit notice when an artifact carries the entry.
+    /// A one-line excerpt, full entry text, or a notice identifying an artifact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// Credential-redacted call identity shared by the invocation and its result.
@@ -45,7 +47,7 @@ pub struct ChildTranscriptEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arguments: Option<Value>,
     /// Whether the canonical tool result reported an error.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub is_error: bool,
     /// Requesting-parent-owned reference to the complete redacted entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,12 +65,23 @@ pub struct ChildTranscriptPage {
     pub state: String,
     /// First live event sequence beyond the pinned history boundary.
     pub watermark: u64,
-    /// Ordered visible entries that fit this page's context budget.
+    /// Chronological within a page, with the newest page returned first.
     pub entries: Vec<ChildTranscriptEntry>,
-    /// Opaque continuation for this snapshot; absent after its final entry.
+    /// Opaque continuation for older entries in this snapshot, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
     /// Explicit retained-history or artifact limitations affecting this page.
     pub unavailable: Vec<String>,
+    /// Explains an empty search result without echoing the search string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl ChildTranscriptPage {
+    fn fits(&self, budget: usize) -> Result<bool, RuntimeError> {
+        let outcome = ToolOutcome::json(serde_json::to_value(self).map_err(serialization)?);
+        Ok(serde_json::to_vec(&outcome).map_err(serialization)?.len() <= budget)
+    }
 }
 
 /// Applies the ordinary display policy without mutating canonical child history.
@@ -131,127 +144,113 @@ fn redact_text(text: &str, redactor: &DefaultRedactor) -> String {
     }
 }
 
-fn entries(
-    snapshot: &ChildHistorySnapshot,
-    redactor: &DefaultRedactor,
-    offset: usize,
-    limit: usize,
-) -> (Vec<ChildTranscriptEntry>, usize) {
+// Keep the same indices for every mode. Index only visible parts and defer
+// projection (including expanded tool results) until the read needs them.
+enum Source<'a> {
+    Observation(&'a agent_runtime_core::event::EventEnvelope),
+    Part(usize, usize, Role, &'a ContentPart),
+}
+
+fn sources(snapshot: &ChildHistorySnapshot) -> Vec<Source<'_>> {
     let mut entries = Vec::new();
-    let mut total = 0;
-    let included = |index| (offset..offset.saturating_add(limit)).contains(&index);
     let mut observations = snapshot.retained_events.iter().collect::<Vec<_>>();
     observations.sort_by_key(|observation| (observation.history_index, observation.event.seq));
-    let mut observations = observations.into_iter().peekable();
-    for message_index in 0..=snapshot.history.len() {
-        while observations
-            .peek()
-            .is_some_and(|observation| observation.history_index <= message_index)
-        {
-            let observation = observations.next().expect("peeked observation");
-            if is_retained_observation(&observation.event.payload) {
-                if included(total)
-                    && let Some(entry) = observed_entry(&observation.event, redactor)
-                {
-                    entries.push(entry);
-                }
-                total += 1;
-            }
+    let mut observations = observations
+        .into_iter()
+        .filter(|o| is_retained_observation(&o.event.payload))
+        .peekable();
+    for (index, message) in snapshot.history.iter().enumerate() {
+        while let Some(observation) = observations.next_if(|o| o.history_index <= index) {
+            entries.push(Source::Observation(&observation.event));
         }
-        let Some(message) = snapshot.history.get(message_index) else {
-            break;
-        };
         if message.role == Role::System {
             continue;
         }
-        let role = match message.role {
-            Role::System => unreachable!(),
+        for (part_index, part) in message.content.iter().enumerate() {
+            if !matches!(part, ContentPart::Reasoning { redacted: true, .. }) {
+                entries.push(Source::Part(index, part_index, message.role, part));
+            }
+        }
+    }
+    entries.extend(observations.map(|o| Source::Observation(&o.event)));
+    entries
+}
+
+impl Source<'_> {
+    fn id(&self) -> String {
+        match self {
+            Self::Observation(event) => format!("e{}", event.seq),
+            Self::Part(message, part, ..) => format!("m{message}:p{part}"),
+        }
+    }
+
+    fn project(&self, redactor: &DefaultRedactor) -> Option<ChildTranscriptEntry> {
+        let (role, part) = match self {
+            Self::Observation(event) => return observed_entry(event, redactor),
+            Self::Part(_, _, role, part) => (role, *part),
+        };
+        let role = match role {
+            Role::System => return None,
             Role::User => "user",
             Role::Assistant => "assistant",
             Role::Tool => "tool",
         };
-        for (part_index, part) in message.content.iter().enumerate() {
-            if matches!(part, ContentPart::Reasoning { redacted: true, .. }) {
-                continue;
+        let part = visible_parts(std::slice::from_ref(part), redactor).pop()?;
+        let mut entry = ChildTranscriptEntry {
+            id: self.id(),
+            role: role.into(),
+            kind: String::new(),
+            text: None,
+            call_id: None,
+            tool_name: None,
+            arguments: None,
+            is_error: false,
+            artifact: None,
+        };
+        match part {
+            ContentPart::Text { text } => {
+                entry.kind = "text".into();
+                entry.text = Some(text);
             }
-            let index = total;
-            total += 1;
-            if !included(index) {
-                continue;
+            ContentPart::Reasoning { text, .. } => {
+                entry.kind = "reasoning".into();
+                entry.text = Some(text);
             }
-            let Some(part) = visible_parts(std::slice::from_ref(part), redactor)
-                .into_iter()
-                .next()
-            else {
-                continue;
-            };
-            let mut entry = ChildTranscriptEntry {
-                id: format!("m{message_index}:p{part_index}"),
-                role: role.into(),
-                kind: String::new(),
-                text: None,
-                call_id: None,
-                tool_name: None,
-                arguments: None,
-                is_error: false,
-                artifact: None,
-            };
-            match part {
-                ContentPart::Text { text } => {
-                    entry.kind = "text".into();
-                    entry.text = Some(text);
-                }
-                ContentPart::Reasoning { text, .. } => {
-                    entry.kind = "reasoning".into();
-                    entry.text = Some(text);
-                }
-                ContentPart::Image { url, .. } => {
-                    entry.kind = "image".into();
-                    entry.text = Some(url);
-                }
-                ContentPart::ToolCall(call) => {
-                    entry.kind = "tool_call".into();
-                    entry.call_id = Some(call.id.to_string());
-                    entry.tool_name = Some(call.name);
-                    entry.arguments = Some(call.arguments);
-                }
-                ContentPart::ToolResult(result) => {
-                    entry.kind = "tool_result".into();
-                    entry.call_id = Some(result.call_id.to_string());
-                    entry.tool_name = Some(result.name);
-                    entry.is_error = result.is_error;
-                    entry.text = Some(
-                        if result
+            ContentPart::Image { url, .. } => {
+                entry.kind = "image".into();
+                entry.text = Some(url);
+            }
+            ContentPart::ToolCall(call) => {
+                entry.kind = "tool_call".into();
+                entry.call_id = Some(call.id.to_string());
+                entry.tool_name = Some(call.name);
+                entry.arguments = Some(call.arguments);
+            }
+            ContentPart::ToolResult(result) => {
+                entry.kind = "tool_result".into();
+                entry.call_id = Some(result.call_id.to_string());
+                entry.tool_name = Some(result.name);
+                entry.is_error = result.is_error;
+                entry.text = Some(
+                    if result
+                        .content
+                        .iter()
+                        .all(|part| matches!(part, ContentPart::Text { .. }))
+                    {
+                        result
                             .content
                             .iter()
-                            .all(|part| matches!(part, ContentPart::Text { .. }))
-                        {
-                            result
-                                .content
-                                .iter()
-                                .filter_map(ContentPart::as_text)
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        } else {
-                            serde_json::to_string(&result.content).expect("content parts serialize")
-                        },
-                    );
-                }
+                            .filter_map(ContentPart::as_text)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    } else {
+                        serde_json::to_string(&result.content).expect("content parts serialize")
+                    },
+                );
             }
-            entries.push(entry);
         }
+        Some(entry)
     }
-    for observation in observations {
-        if is_retained_observation(&observation.event.payload) {
-            if included(total)
-                && let Some(entry) = observed_entry(&observation.event, redactor)
-            {
-                entries.push(entry);
-            }
-            total += 1;
-        }
-    }
-    (entries, total)
 }
 
 fn is_retained_observation(event: &RuntimeEvent) -> bool {
@@ -309,6 +308,84 @@ fn observed_entry(
     Some(entry)
 }
 
+/// Format only projected, redacted content, never raw history or artifact bytes.
+fn summarize(entry: &mut ChildTranscriptEntry, query: Option<&str>) -> bool {
+    let text = entry
+        .text
+        .take()
+        .or_else(|| entry.arguments.take().map(|v| v.to_string()))
+        .unwrap_or_default();
+    entry.text = match query {
+        None => Some(excerpt(&text, 0, EXCERPT_CHARS)),
+        Some(query) => [
+            Some(text.as_str()),
+            entry.tool_name.as_deref(),
+            entry.call_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|field| {
+            // A lowercased byte offset need not be a boundary in the original.
+            let folded = field.to_lowercase();
+            let at = folded.find(query)?;
+            let mut remaining = at;
+            let start = field
+                .chars()
+                .take_while(|c| {
+                    let width = c.to_lowercase().map(char::len_utf8).sum::<usize>();
+                    if remaining < width {
+                        return false;
+                    }
+                    remaining -= width;
+                    true
+                })
+                .count();
+            Some(excerpt(field, start.saturating_sub(36), EXCERPT_CHARS))
+        }),
+    };
+    for field in [&mut entry.tool_name, &mut entry.call_id]
+        .into_iter()
+        .flatten()
+    {
+        *field = excerpt(field, 0, 64);
+    }
+    entry.text.is_some()
+}
+
+fn excerpt(text: &str, start: usize, limit: usize) -> String {
+    let mut chars = text.chars().skip(start);
+    let mut line = String::new();
+    if start > 0 {
+        line.push('…');
+    }
+    line.extend(chars.by_ref().take(limit).map(|c| {
+        if c.is_whitespace() || c.is_control() {
+            ' '
+        } else {
+            c
+        }
+    }));
+    if chars.next().is_some() {
+        line.push('…');
+    }
+    line
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct TranscriptOptions {
+    cursor: Option<String>,
+    page_size: Option<usize>,
+    query: Option<String>,
+    entry: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct Snapshot {
+    token: String,
+    history: Arc<ChildHistorySnapshot>,
+    query: Option<String>,
+}
+
 /// Read-only projection and parent-owned artifact access for child conversations.
 /// The small snapshot cache bounds retained reads; expired cursors fail explicitly.
 #[derive(Debug)]
@@ -316,7 +393,7 @@ pub struct ChildTranscriptReader {
     store: Option<Arc<dyn ArtifactStore>>,
     redactor: DefaultRedactor,
     policy: ToolOutputContextPolicy,
-    snapshots: Mutex<VecDeque<(String, Arc<ChildHistorySnapshot>)>>,
+    snapshots: Mutex<VecDeque<Snapshot>>,
     next_snapshot: AtomicU64,
 }
 
@@ -336,14 +413,44 @@ impl ChildTranscriptReader {
         }
     }
 
-    /// Reads an authorized immutable history page without executing child work
-    /// or acknowledging any protected completion outcome.
+    pub(super) fn inline_budget(&self, ctx: &InvocationContext) -> usize {
+        (self.policy.inline_bytes as usize).min(ctx.output_limit)
+    }
+
+    /// The cut-off `agent wait` shares with automatic delivery, so an
+    /// unrequested report never grows past the 4 KiB report budget.
+    pub(super) fn reply_budget(&self, ctx: &InvocationContext) -> usize {
+        (self.policy.child_reply_inline_bytes() as usize).min(ctx.output_limit)
+    }
+
+    /// Reads the newest visible steps, or the next older page of the same
+    /// snapshot, without executing work or acknowledging a completion.
     pub async fn page(
         &self,
         coordinator: &DelegationCoordinator,
         child: &ChildId,
         cursor: Option<&str>,
         page_size: Option<usize>,
+        ctx: &InvocationContext,
+    ) -> Result<ChildTranscriptPage, RuntimeError> {
+        self.read(
+            coordinator,
+            child,
+            TranscriptOptions {
+                cursor: cursor.map(str::to_owned),
+                page_size,
+                ..Default::default()
+            },
+            ctx,
+        )
+        .await
+    }
+
+    pub(super) async fn read(
+        &self,
+        coordinator: &DelegationCoordinator,
+        child: &ChildId,
+        options: TranscriptOptions,
         ctx: &InvocationContext,
     ) -> Result<ChildTranscriptPage, RuntimeError> {
         // Resolve authority before touching cached content or protected storage.
@@ -354,11 +461,20 @@ impl ChildTranscriptReader {
                 "only the owning root session may read a child transcript",
             ));
         }
-        let page_size = page_size.unwrap_or(DEFAULT_PAGE_SIZE);
+        let page_size = options.page_size.unwrap_or(DEFAULT_PAGE_SIZE);
+        if options.query.is_some() && options.entry.is_some() {
+            return Err(RuntimeError::tool(
+                "use either transcript query or entry, not both",
+            ));
+        }
+        let query = options.query.map(|query| query.to_lowercase());
+        if query.as_deref() == Some("") {
+            return Err(RuntimeError::tool("transcript query must not be empty"));
+        }
         if !(1..=MAX_PAGE_SIZE).contains(&page_size) {
             return Err(RuntimeError::tool("transcript page_size must be 1..=100"));
         }
-        let (token, offset, snapshot) = if let Some(cursor) = cursor {
+        let (pinned, offset) = if let Some(cursor) = options.cursor.as_deref() {
             let (token, offset) = cursor
                 .rsplit_once(':')
                 .and_then(|(token, offset)| offset.parse::<usize>().ok().map(|n| (token, n)))
@@ -368,15 +484,22 @@ impl ChildTranscriptReader {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
-                .find(|(candidate, _)| candidate == token)
-                .map(|(_, snapshot)| snapshot.clone())
+                .find(|candidate| candidate.token == token)
+                .cloned()
                 .ok_or_else(|| RuntimeError::tool("transcript cursor expired; start a new read"))?;
-            if snapshot.status.child != *child || snapshot.status.parent != ctx.session {
+            if snapshot.history.status.child != *child
+                || snapshot.history.status.parent != ctx.session
+            {
                 return Err(RuntimeError::tool(
                     "transcript cursor belongs to another child",
                 ));
             }
-            (token.to_owned(), offset, snapshot)
+            if query.is_some() && query != snapshot.query {
+                return Err(RuntimeError::tool(
+                    "transcript cursor belongs to another search",
+                ));
+            }
+            (snapshot, offset)
         } else {
             let snapshot = Arc::new(coordinator.child_history(child).await?);
             let ordinal = self.next_snapshot.fetch_add(1, Ordering::Relaxed);
@@ -387,19 +510,16 @@ impl ChildTranscriptReader {
                     ctx.session, child, snapshot.next_event_sequence
                 ))
             );
-            let mut cache = self
-                .snapshots
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            cache.push_back((token.clone(), snapshot.clone()));
-            while cache.len() > MAX_SNAPSHOTS {
-                cache.pop_front();
-            }
-            (token, 0, snapshot)
+            let pinned = Snapshot {
+                token,
+                history: snapshot,
+                query,
+            };
+            (pinned, 0)
         };
-        let (selected_entries, total_entries) =
-            entries(&snapshot, &self.redactor, offset, page_size);
-        if offset > total_entries {
+        let snapshot = &pinned.history;
+        let sources = sources(snapshot);
+        if offset > sources.len() {
             return Err(RuntimeError::tool(
                 "transcript cursor offset is out of range",
             ));
@@ -414,6 +534,7 @@ impl ChildTranscriptReader {
             watermark: snapshot.next_event_sequence,
             entries: Vec::new(),
             next_cursor: None,
+            note: None,
             unavailable: snapshot
                 .unavailable_reason
                 .iter()
@@ -425,32 +546,84 @@ impl ChildTranscriptReader {
                 })
                 .collect(),
         };
-        let budget = (self.policy.inline_bytes as usize)
-            .min(ctx.output_limit)
-            .saturating_sub(64);
-        for (next, mut entry) in (offset..).zip(selected_entries) {
-            self.expand_archived_result(&mut entry, &snapshot, &mut page.unavailable)
+        let budget = if options.entry.is_some() {
+            self.inline_budget(ctx)
+        } else {
+            self.inline_budget(ctx).min(SUMMARY_BYTES)
+        };
+        if let Some(id) = options.entry {
+            // A cursor pins the history, not which entry in it may be opened.
+            let mut entry = sources
+                .iter()
+                .find(|source| source.id() == id)
+                .and_then(|source| source.project(&self.redactor))
+                .ok_or_else(|| RuntimeError::tool("transcript entry not found"))?;
+            self.expand_archived_result(&mut entry, snapshot, &mut page.unavailable)
                 .await;
-            if serde_json::to_vec(&entry).map_err(serialization)?.len() > budget / 2 {
-                self.offload_entry(&mut entry, &snapshot, ctx).await?;
-            }
             page.entries.push(entry);
-            page.next_cursor = (next + 1 < total_entries).then(|| format!("{token}:{}", next + 1));
-            if serde_json::to_vec(&page).map_err(serialization)?.len() > budget {
-                page.entries.pop();
-                if page.entries.is_empty() {
-                    return Err(RuntimeError::tool(
-                        "transcript output budget is too small for a readable entry",
-                    ));
+            if !page.fits(budget)? {
+                self.offload_entry(&mut page.entries[0], snapshot, ctx)
+                    .await?;
+            }
+        } else {
+            let query = pinned.query.as_deref();
+            // Count from the end of the pinned history, not from the end of
+            // the matches: a search may skip many sources between two hits.
+            let mut boundaries = Vec::new();
+            for (index, source) in sources.iter().rev().enumerate().skip(offset) {
+                let Some(mut entry) = source.project(&self.redactor) else {
+                    continue;
+                };
+                let warnings = page.unavailable.len();
+                self.expand_archived_result(&mut entry, snapshot, &mut page.unavailable)
+                    .await;
+                if !summarize(&mut entry, query) {
+                    page.unavailable.truncate(warnings);
+                    continue;
                 }
-                page.next_cursor = Some(format!("{token}:{next}"));
-                break;
+                // Only another visible match warrants a cursor. Try the page
+                // without one first so the oldest match can use all 4 KiB.
+                boundaries.push((index, warnings));
+                page.entries.push(entry);
+                if page.entries.len() > page_size || !page.fits(budget)? {
+                    // Drop the oldest row and its warnings. The cursor itself
+                    // may displace another row, so check the actual wire size.
+                    while let Some((resume, warnings)) = boundaries.pop() {
+                        page.entries.pop();
+                        page.unavailable.truncate(warnings);
+                        if page.entries.is_empty() {
+                            return Err(RuntimeError::tool(
+                                "transcript output budget is too small for a readable entry",
+                            ));
+                        }
+                        page.next_cursor = Some(format!("{}:{resume}", pinned.token));
+                        if page.fits(budget)? {
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+            page.entries.reverse();
+            if query.is_some() && page.entries.is_empty() {
+                page.note = Some("No matching entries in the accessible transcript.".into());
             }
         }
-        if serde_json::to_vec(&page).map_err(serialization)?.len() > budget {
+        if !page.fits(budget)? {
             return Err(RuntimeError::tool(
                 "transcript output budget is too small for history metadata",
             ));
+        }
+        // Single-entry and one-page reads should not evict active cursors.
+        if page.next_cursor.is_some() && options.cursor.is_none() {
+            let mut cache = self
+                .snapshots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            cache.push_back(pinned);
+            if cache.len() > MAX_SNAPSHOTS {
+                cache.pop_front();
+            }
         }
         Ok(page)
     }
@@ -621,6 +794,31 @@ mod tests {
     }
 
     #[test]
+    fn transcript_search_only_sees_displayable_reasoning() {
+        let redactor = DefaultRedactor::new().with_secret("TOP_SECRET");
+        let reasoning = |redacted| ContentPart::Reasoning {
+            text: "Explanation TOP_SECRET".into(),
+            redacted,
+            signature: Some("PRIVATE_SIGNATURE".into()),
+            producer: None,
+        };
+        for (role, part) in [
+            (Role::System, ContentPart::text("private instructions")),
+            (Role::Assistant, reasoning(true)),
+        ] {
+            assert!(Source::Part(0, 0, role, &part).project(&redactor).is_none());
+        }
+        let visible = Source::Part(1, 0, Role::Assistant, &reasoning(false))
+            .project(&redactor)
+            .unwrap();
+        assert_eq!(visible.text.as_deref(), Some("Explanation [redacted]"));
+        for query in ["top_secret", "private_signature"] {
+            assert!(!summarize(&mut visible.clone(), Some(query)));
+        }
+        assert!(summarize(&mut visible.clone(), Some("explanation")));
+    }
+
+    #[test]
     fn native_tool_observations_keep_their_reported_origin_and_redact_details() {
         let redactor = DefaultRedactor::new().with_secret("TOP_SECRET");
         let call = observed_entry(
@@ -648,6 +846,8 @@ mod tests {
         assert_eq!(call.call_id, result.call_id);
         assert!(result.is_error);
         assert_eq!(call.arguments.as_ref().unwrap()["api_key"], "[redacted]");
+        assert!(!summarize(&mut call.clone(), Some("structural_secret")));
+        assert!(summarize(&mut call.clone(), Some("file")));
         assert!(
             result
                 .text

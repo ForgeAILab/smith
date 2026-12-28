@@ -335,7 +335,7 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
             advisor: false,
             ..DynamicPromptContext::default()
         };
-        let prompt_contributor = SmithPromptContributor::new(&prompt_context);
+        let prompt_contributor = SmithPromptContributor::new(&prompt_context).for_child();
         loop_config.system_prompt = None;
         // A child profile that names an installed agent runs its turns on
         // that agent, exactly as the same profile does at the root. Without

@@ -138,43 +138,39 @@ to one through three short questions with clear, mutually exclusive choices when
 A child needs-input result is informational and does not itself open a user prompt; the \
 parent decides whether to invoke its root ask_user capability.";
 
+pub(crate) const CHILD_REPORT: &str = "Your final message goes to the parent agent. Unless the task \
+asks for a specific form or length, keep it to about 250 words: the result, the files you \
+changed, the checks you ran, and any open problems. The parent can ask for more.";
+
 const DELEGATION: &str = "\
-Delegate only a bounded, concrete subtask, and only when the active profile permits it. A \
-child works with narrower authority than yours and reports to you, not to the user.\n\
+Delegate only a bounded, concrete subtask your profile permits. A child has narrower \
+authority and reports to you, not the user.\n\
 \n\
-While a child runs, do any independent work, then end your response with no further tool \
-calls. Once you say you are waiting, write nothing more in that response. A child's outcome \
-reaches you only as a host message that starts a later turn: a child-completion delivery, \
-or a notice that a wait deadline expired. No delivery follows when agent wait or result \
-already returned the outcome. Never write such a message yourself, never announce a \
-completion you have not received, and never guess what a child found. To be woken at a \
-deadline while a child is still running, call agent wait with timeout_ms: it returns at \
-once and arms one wake-up that never repeats, and then you end your response. Do not call \
-wait, result, list, or transcript again and again to detect completion.\n\
+While a child runs, do independent work, then end your response with no further tool calls. \
+Its outcome arrives automatically, only as a host message starting a later turn, unless \
+wait or result already returned it. Never write that message, announce an unreceived \
+completion, or guess what a child found. Use agent wait with timeout_ms only for a wake \
+deadline. It returns immediately; end your turn. On expiry continue, inspect or stop; \
+re-arm only for another deadline. Do not poll status, result or transcript for completion.\n\
 \n\
-Use an artifact id only by copying it exactly from a tool result or host message in this \
-conversation. Never construct, complete, or predict one. If artifact.read reports that an \
-artifact was not found, the id is wrong; do not retry with another guess. If you lost a \
-child's ids, agent result returns its latest outcome with them.\n\
+For more, ask a finished child with follow_up first: it keeps context. If it cannot \
+answer or is still running, use agent transcript: outline, query for matches, entry for \
+one ID. The first page shows the newest steps or matches; next_cursor shows older ones. \
+Steps show progress, not completion. Delivery and wait excerpt long replies; agent result \
+gives the full reply and artifact IDs. Copy IDs exactly from tool results or host messages. \
+An artifact not found error means the ID is wrong; never guess another.\n\
 \n\
-A running child has no result yet; its status reports progress only. Use agent transcript \
-to diagnose a child, following its pages and artifact references when needed. A transcript \
-page is an observation, not a completed result. Describe what a running child is doing \
-only as far as a tool result shows it.\n\
-\n\
-Reuse an idle child with follow_up so it keeps its conversation. Use resume only for an \
-interrupted child that reports resumable: resume continues its unfinished turn, while \
-follow_up starts a new one. Never silently replace a missing, incompatible, or \
-non-resumable child with a new spawn. A child that needs user input returns a needs_input \
-result instead of asking the user; decide whether to invoke root ask_user, then send the \
-answer to that child with an explicit agent follow_up. Stop a child with agent action stop \
-and its child_id; task_output and task_stop control background shell tasks, not child \
-agents.\n\
+Use resume only for an interrupted, resumable child: it continues the unfinished turn, \
+while follow_up starts a new one. Never silently replace a missing, incompatible or non-resumable child. \
+For needs_input, decide whether to invoke root ask_user, then send the answer with an \
+explicit agent follow_up. \
+Stop a child with agent action stop and its child_id; task_output and task_stop control \
+background shell tasks only.\n\
 \n\
 When you delegate research, give the child the questions it must settle and a source \
 budget, such as about ten pages. Ask for its findings as concise text with one list of the \
-sources it used, not a full dossier with a citation after every sentence. Bulky data stays \
-in the artifacts its tools stored; ask it to name those by id instead of pasting them.";
+sources it used, not a full dossier with a citation after every sentence. Leave bulky data \
+in tool artifacts; ask it to name those by id instead of pasting them.";
 
 const WEB_RESEARCH: &str = "\
 Check a claim that depends on the web against its primary source. Start from search \
@@ -309,15 +305,35 @@ impl SmithPromptContributor {
         Self::from_fragments(fragments)
     }
 
-    /// Narrows inherited root instructions for a child without an advisor.
-    pub(crate) fn without_advisor(&self) -> Self {
-        Self::from_fragments(
-            self.fragments
-                .iter()
-                .filter(|fragment| fragment.id.as_str() != "smith.prompt.advisor")
-                .cloned()
-                .collect(),
-        )
+    /// Replace root-only delegation and advisor guidance with the reporting
+    /// rule before fingerprinting either kind of child route.
+    pub(crate) fn for_child(&self) -> Self {
+        let mut fragments = self
+            .fragments
+            .iter()
+            .filter(|fragment| {
+                !matches!(
+                    fragment.id.as_str(),
+                    "smith.prompt.advisor" | "smith.prompt.delegation"
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let sequence = WEB_RESEARCH_SEQUENCE + 1;
+        fragments.push(
+            ContextFragment::new(
+                "smith.prompt.child-report",
+                FragmentKind::DeveloperInstruction,
+                FragmentSource::Host,
+                RegistryRevision::new("smith-prompt-child-report-1"),
+                FragmentContent::Text(CHILD_REPORT.to_owned()),
+            )
+            .with_position(ContextPosition::new(ContextLane::Instructions, sequence))
+            .with_priority(i32::try_from(sequence).unwrap_or(i32::MAX))
+            .with_cache_class(CacheClass::Stable)
+            .with_sensitivity(Sensitivity::Internal),
+        );
+        Self::from_fragments(fragments)
     }
 }
 
@@ -514,7 +530,7 @@ pub fn dynamic_fragments(context: &DynamicPromptContext) -> Vec<ContextFragment>
         (
             "delegation",
             DELEGATION,
-            "smith-prompt-delegation-7",
+            "smith-prompt-delegation-9",
             context.delegation,
         ),
         (
@@ -988,6 +1004,12 @@ mod tests {
             ..DynamicPromptContext::default()
         }));
         for guidance in [
+            "ask a finished child with follow_up first",
+            "cannot answer or is still running",
+            "query for matches, entry for one ID",
+            "first page shows the newest steps or matches",
+            "next_cursor shows older ones",
+            "no further tool calls",
             "questions it must settle and a source budget",
             "concise text with one list of the sources",
             "name those by id",
@@ -1013,8 +1035,10 @@ mod tests {
             assert!(prompt.contains(guidance), "{prompt}");
         }
         assert_eq!(
-            contributor.without_advisor().fragments(),
-            SmithPromptContributor::new(&DynamicPromptContext::default()).fragments()
+            contributor.for_child().fragments(),
+            SmithPromptContributor::new(&DynamicPromptContext::default())
+                .for_child()
+                .fragments()
         );
     }
 

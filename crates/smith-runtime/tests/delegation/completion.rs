@@ -74,6 +74,12 @@ async fn a_spawned_child_completes_and_its_result_reaches_the_parent_model() {
         child_wire.contains("SHARED_PARENT_CHILD_INSTRUCTIONS"),
         "{child_wire}"
     );
+    let report = "Your final message goes to the parent agent";
+    assert!(!child_wire.contains("Delegate only a bounded"));
+    assert_eq!(child_wire.matches(report).count(), 1);
+    assert!(child_wire.contains("specific form or length"));
+    assert!(child_wire.contains("about 250 words"));
+    assert!(child_wire.contains("The parent can ask for more"));
     let names: Vec<&str> = child_request
         .tools
         .iter()
@@ -96,6 +102,7 @@ async fn a_spawned_child_completes_and_its_result_reaches_the_parent_model() {
     wait_for_provider_requests(&provider, 2).await;
     let parent_request = provider.requests()[1].clone();
     let parent_wire = serde_json::to_string(&parent_request.messages).expect("parent messages");
+    assert!(!parent_wire.contains(report));
     assert!(
         parent_wire.contains("SHARED_PARENT_CHILD_INSTRUCTIONS"),
         "{parent_wire}"

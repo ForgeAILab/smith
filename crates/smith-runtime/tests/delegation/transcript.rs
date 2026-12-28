@@ -5,20 +5,6 @@ use smith_runtime::delegation::{ChildTranscriptEntry, project_child_transcript_h
 use smith_runtime::journal::DefaultRedactor;
 use smith_runtime::tool_output::ToolOutputContextPolicy;
 
-fn context(session: &SessionId) -> InvocationContext {
-    InvocationContext {
-        session: session.clone(),
-        turn: None,
-        call_id: ToolCallId::new("transcript-read"),
-        request: RequestId::new("transcript-request"),
-        workspace: Arc::new(LexicalWorkspace::new("/repo")),
-        clock: Arc::new(SystemClock),
-        cancel: Cancellation::new(),
-        deadline: Deadline::never(),
-        output_limit: 65536,
-    }
-}
-
 fn tool(
     coordinator: &agent_runtime::delegation::DelegationCoordinator,
     store: Option<Arc<dyn ArtifactStore>>,
@@ -114,7 +100,7 @@ async fn transcript_pins_pages_without_consuming_completion_or_executing_work() 
     lifecycle.shutdown().await;
     let coordinator = delegation.coordinator().unwrap();
     let tool = tool(coordinator, None, DefaultRedactor::new());
-    let ctx = context(session.id());
+    let ctx = agent_context(session.id());
     invoke_agent(
         &tool,
         serde_json::json!({"action": "spawn", "task": "initial task"}),
@@ -136,8 +122,9 @@ async fn transcript_pins_pages_without_consuming_completion_or_executing_work() 
     .await
     .unwrap();
     assert!(!first.is_error, "{:?}", first.value);
-    assert_eq!(first.value["entries"][0]["role"], "user");
-    assert_eq!(first.value["entries"][0]["text"], "initial task");
+    assert_eq!(first.value["entries"][0]["role"], "assistant");
+    assert_eq!(first.value["entries"][0]["text"], "a completed reply");
+    assert!(first.value["next_cursor"].is_string());
     assert_eq!(coordinator.child_outcome_cursor(), cursor_before);
     assert_eq!(provider.requests().len(), calls_before);
 
@@ -154,8 +141,9 @@ async fn transcript_pins_pages_without_consuming_completion_or_executing_work() 
     }), &ctx).await.unwrap();
     assert!(!second.is_error, "{:?}", second.value);
     assert_eq!(second.value["entries"].as_array().unwrap().len(), 1);
-    assert_eq!(second.value["entries"][0]["role"], "assistant");
-    assert_eq!(second.value["next_cursor"], serde_json::Value::Null);
+    assert_eq!(second.value["entries"][0]["role"], "user");
+    assert_eq!(second.value["entries"][0]["text"], "initial task");
+    assert!(second.value.get("next_cursor").is_none());
     assert_eq!(second.value["watermark"], first.value["watermark"]);
     assert!(!second.value.to_string().contains("later follow-up task"));
 
@@ -176,23 +164,26 @@ async fn transcript_pins_pages_without_consuming_completion_or_executing_work() 
 
     for args in [
         serde_json::json!({"action":"transcript", "child_id":"missing"}),
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "entry":"m999:p0"}),
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "query":""}),
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "query":"initial", "entry":"m0:p0"}),
         serde_json::json!({"action":"transcript", "child_id":"child-1", "cursor":"invalid"}),
         serde_json::json!({"action":"transcript", "child_id":"child-1", "page_size":0}),
         serde_json::json!({"action":"transcript", "child_id":"child-1", "page_size":101}),
     ] {
         assert!(invoke_agent(&tool, args, &ctx).await.unwrap().is_error);
     }
-    let mut unrelated = context(&SessionId::new("unrelated-root"));
+    let mut unrelated = agent_context(&SessionId::new("unrelated-root"));
     unrelated.call_id = ToolCallId::new("unrelated-read");
-    let denied = invoke_agent(
-        &tool,
+    for args in [
         serde_json::json!({"action":"transcript", "child_id":"child-1"}),
-        &unrelated,
-    )
-    .await
-    .unwrap();
-    assert!(denied.is_error);
-    assert!(denied.value.to_string().contains("owning root"));
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "query":"initial", "cursor":first.value["next_cursor"]}),
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "entry":first.value["entries"][0]["id"]}),
+    ] {
+        let denied = invoke_agent(&tool, args, &unrelated).await.unwrap();
+        assert!(denied.is_error);
+        assert!(denied.value.to_string().contains("owning root"));
+    }
     session.shutdown().await.unwrap();
 }
 
@@ -213,7 +204,7 @@ async fn running_child_history_is_read_without_new_provider_work() {
     lifecycle.shutdown().await;
     let coordinator = delegation.coordinator().unwrap();
     let tool = tool(coordinator, None, DefaultRedactor::new());
-    let ctx = context(session.id());
+    let ctx = agent_context(session.id());
     invoke_agent(
         &tool,
         serde_json::json!({"action":"spawn", "task":"inspect this running task"}),
@@ -272,7 +263,7 @@ async fn oversized_replies_are_bounded_redacted_and_parent_readable() {
         Some(store.clone()),
         DefaultRedactor::new().with_secret("TOP_SECRET"),
     );
-    let ctx = context(session.id());
+    let ctx = agent_context(session.id());
     invoke_agent(
         &tool,
         serde_json::json!({"action":"spawn", "task":"write the report"}),
@@ -292,9 +283,36 @@ async fn oversized_replies_are_bounded_redacted_and_parent_readable() {
     .await
     .unwrap();
     assert!(!page.is_error, "{:?}", page.value);
-    assert!(serde_json::to_vec(&page.value).unwrap().len() <= 8192);
+    assert!(serde_json::to_vec(&page).unwrap().len() <= 4096);
+    let outline = &page.value["entries"][1];
+    assert!(outline["text"].as_str().unwrap().starts_with("BEGIN "));
+    assert!(outline.get("artifact").is_none());
+    let search = invoke_agent(
+        &tool,
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "query":"end"}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(search.value["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(search.value["entries"][0]["id"], outline["id"]);
+    assert!(search.value.to_string().contains("[redacted] END"));
+    assert!(!search.value.to_string().contains("TOP_SECRET"));
+    let none = invoke_agent(
+        &tool,
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "query":"top_secret"}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(none.value["entries"], serde_json::json!([]));
+    assert!(none.value["note"].as_str().unwrap().contains("No matching"));
+    let open =
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "entry":outline["id"]});
+    let detail = invoke_agent(&tool, open.clone(), &ctx).await.unwrap();
+    assert!(!detail.is_error, "{:?}", detail.value);
     let archived: ChildTranscriptEntry =
-        serde_json::from_value(page.value["entries"][1].clone()).unwrap();
+        serde_json::from_value(detail.value["entries"][0].clone()).unwrap();
     let reference = archived.artifact.unwrap();
     assert_eq!(reference.provenance.session, *session.id());
     let bytes = store
@@ -324,14 +342,10 @@ async fn oversized_replies_are_bounded_redacted_and_parent_readable() {
             .is_err()
     );
     // The same entry remains idempotently readable from another tool call.
-    let again = invoke_agent(
-        &tool,
-        serde_json::json!({"action":"transcript", "child_id":"child-1"}),
-        &context(session.id()),
-    )
-    .await
-    .unwrap();
-    assert!(!again.is_error, "{:?}", again.value);
+    let again = invoke_agent(&tool, open, &agent_context(session.id()))
+        .await
+        .unwrap();
+    assert_eq!(again.value, detail.value);
     session.shutdown().await.unwrap();
 }
 
@@ -390,7 +404,7 @@ async fn archived_tool_results_keep_call_pairing_and_parent_readable_complete_co
         Some(store.clone()),
         DefaultRedactor::new().with_secret("TOP_SECRET"),
     );
-    let ctx = context(session.id());
+    let ctx = agent_context(session.id());
     invoke_agent(
         &tool,
         serde_json::json!({"action":"spawn", "task":"read large.txt"}),
@@ -423,6 +437,20 @@ async fn archived_tool_results_keep_call_pairing_and_parent_readable_complete_co
         .unwrap();
     assert_eq!(call.call_id, result.call_id);
     assert_eq!(call.tool_name.as_deref(), Some("read"));
+    assert!(result.artifact.is_none());
+    assert!(call.arguments.is_none());
+    let query = invoke_agent(&tool, serde_json::json!({"action":"transcript","child_id":"child-1","query":"retained SOURCE evidence"}), &ctx).await.unwrap();
+    assert_eq!(query.value["entries"][0]["id"], result.id);
+    assert!(!query.value.to_string().contains("TOP_SECRET"));
+    let detail = invoke_agent(
+        &tool,
+        serde_json::json!({"action":"transcript", "child_id":"child-1", "entry": result.id}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let result: ChildTranscriptEntry =
+        serde_json::from_value(detail.value["entries"][0].clone()).unwrap();
     let reference = result
         .artifact
         .as_ref()
@@ -485,7 +513,7 @@ async fn a_dormant_child_transcript_is_readable_after_parent_restart() {
     invoke_agent(
         &first_tool,
         serde_json::json!({"action":"spawn", "task":"a retained delegated task"}),
-        &context(first_session.id()),
+        &agent_context(first_session.id()),
     )
     .await
     .unwrap();
@@ -514,7 +542,7 @@ async fn a_dormant_child_transcript_is_readable_after_parent_restart() {
     let page = invoke_agent(
         &second_tool,
         serde_json::json!({"action":"transcript", "child_id":"child-1"}),
-        &context(second_session.id()),
+        &agent_context(second_session.id()),
     )
     .await
     .unwrap();
@@ -524,4 +552,150 @@ async fn a_dormant_child_transcript_is_readable_after_parent_restart() {
     assert_eq!(provider.requests().len(), 1);
     assert!(coordinator.child_events(&child).is_none());
     second_session.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn outlines_and_queries_page_by_wire_size_and_find_sparse_matches_in_200_entries() {
+    use serde_json::json;
+    let fixture = Fixture::new();
+    let reply = format!("unrelated reply {}", "quoted \"line\"\n".repeat(14));
+    let smith = factory::build_request(request(&fixture, scripted(100, &reply)))
+        .await
+        .unwrap();
+    let session = smith
+        .runtime()
+        .start_session(StartSession::new())
+        .await
+        .unwrap();
+    let delegation = smith.delegation().unwrap();
+    let lifecycle = wire_delegation(&session, delegation).await.unwrap();
+    lifecycle.shutdown().await;
+    let coordinator = delegation.coordinator().unwrap();
+    let agent = tool(
+        coordinator,
+        None,
+        DefaultRedactor::new().with_secret("TOP_SECRET"),
+    );
+    let ctx = agent_context(session.id());
+    let child = ChildId::new("child-1");
+    for n in 0..100 {
+        let error = if matches!(n, 13 | 98) {
+            "ECONNRESET"
+        } else {
+            "ok"
+        };
+        let task = format!(
+            "step {n} {} TOP_SECRET {error} {}",
+            "İ\"中\n".repeat(40),
+            "suffix ".repeat(18)
+        );
+        if n == 0 {
+            invoke_agent(&agent, json!({"action":"spawn","task":task}), &ctx)
+                .await
+                .unwrap();
+        } else {
+            coordinator
+                .follow_up(&child, UserInput::text(task))
+                .await
+                .unwrap();
+        }
+        coordinator.wait_task_outcome(&child).await.unwrap();
+    }
+    let search = invoke_agent(
+        &agent,
+        json!({"action":"transcript","child_id":"child-1","query":"econnreset"}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(!search.is_error, "{}", search.value);
+    let matches = search.value["entries"].as_array().unwrap();
+    assert_eq!(matches.len(), 2);
+    for row in matches {
+        assert!(
+            row["text"]
+                .as_str()
+                .unwrap()
+                .contains("[redacted] ECONNRESET"),
+            "{row}"
+        );
+    }
+    assert!(search.value.get("next_cursor").is_none());
+    assert!(!search.value.to_string().contains("unrelated"));
+
+    // The oldest match is not the oldest entry. Do not send the parent on
+    // to an empty page, even when the last match exactly fills page_size.
+    let newest = invoke_agent(
+        &agent,
+        json!({"action":"transcript","child_id":"child-1","query":"ECONNRESET","page_size":1}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(newest.value["entries"], json!([matches[1]]));
+    assert!(newest.value["next_cursor"].is_string());
+    let older = invoke_agent(
+        &agent,
+        json!({"action":"transcript","child_id":"child-1","cursor":newest.value["next_cursor"],"page_size":1}),
+        &ctx,
+    ).await.unwrap();
+    assert_eq!(older.value["entries"], json!([matches[0]]));
+    assert!(older.value.get("next_cursor").is_none());
+    let opened = invoke_agent(
+        &agent,
+        json!({"action":"transcript","child_id":"child-1","entry":matches[0]["id"]}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let full = opened.value["entries"][0]["text"].as_str().unwrap();
+    assert!(full.starts_with("step 13 ") && full.contains('\n') && full.ends_with("suffix "));
+    assert!(!full.contains("TOP_SECRET"));
+
+    for (query, stride) in [(None, 1), (Some("suffix"), 2)] {
+        // The fixture alternates user tasks and assistant replies. Only the
+        // tasks match "suffix". Each page must be the newest remaining slice.
+        let ids: Vec<_> = (0..200)
+            .step_by(stride)
+            .map(|i| format!("m{i}:p0"))
+            .collect();
+        let mut remaining = ids.as_slice();
+        let mut args =
+            json!({"action":"transcript","child_id":"child-1","page_size":100,"query":query});
+        loop {
+            let page = invoke_agent(&agent, args, &ctx).await.unwrap();
+            assert!(!page.is_error, "{}", page.value);
+            let bytes = serde_json::to_vec(&page).unwrap().len();
+            assert!(bytes <= 4096, "{bytes}");
+            let rows = page.value["entries"].as_array().unwrap();
+            assert!(!rows.is_empty());
+            if remaining.len() == ids.len() {
+                assert!(
+                    bytes > 3500 && rows.len() < 100 && page.value["next_cursor"].is_string(),
+                    "{bytes}"
+                );
+            }
+            let (older, expected) = remaining.split_at(remaining.len() - rows.len());
+            for (row, id) in rows.iter().zip(expected) {
+                assert_eq!(row["id"], *id);
+                let text = row["text"].as_str().unwrap();
+                assert!(!text.contains('\n') && !text.contains("TOP_SECRET"));
+                if let Some(query) = query {
+                    assert!(text.contains(query));
+                }
+            }
+            remaining = older;
+            if remaining.is_empty() {
+                assert!(page.value.get("next_cursor").is_none());
+                break;
+            }
+            let cursor = page.value["next_cursor"]
+                .as_str()
+                .expect("older entries remain");
+            // A continuation retains the query as well as the history.
+            args =
+                json!({"action":"transcript","child_id":"child-1","page_size":100,"cursor":cursor});
+        }
+    }
+    session.shutdown().await.unwrap();
 }

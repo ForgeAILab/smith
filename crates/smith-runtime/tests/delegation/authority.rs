@@ -18,7 +18,15 @@ fn the_agent_ability_advertises_its_host_defined_delegation_authority() {
             .any(|affordance| affordance.as_str() == "host-defined-authority")
     );
 
-    let description = AgentTool::new(Arc::new(OnceLock::new())).spec().description;
+    let spec = AgentTool::new(Arc::new(OnceLock::new())).spec();
+    for field in ["query", "entry", "cursor", "page_size"] {
+        assert!(spec.input_schema["properties"].get(field).is_some());
+    }
+    let description = spec.description;
+    assert!(description.contains("follow_up first"));
+    assert!(description.contains("transcript outlines"));
+    assert!(description.contains("first page shows the newest steps or query matches"));
+    assert!(description.contains("next_cursor leads to older ones"));
     assert!(description.contains("does not open user interface"));
     assert!(description.contains("root ask_user"));
     assert!(description.contains("explicit follow_up"));

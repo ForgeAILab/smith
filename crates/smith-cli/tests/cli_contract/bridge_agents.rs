@@ -439,6 +439,19 @@ fn unread_provider_outcome_gets_one_internal_resumed_harness_turn() {
     }
 }
 
+// Codex takes Smith's instructions in the prompt; Claude takes a separate flag.
+const CHILD_REPORT: &str = "Your final message goes to the parent agent. Unless the task \
+asks for a specific form or length, keep it to about 250 words: the result, the files you \
+changed, the checks you ran, and any open problems. The parent can ask for more.";
+
+fn child_prompt(codex: bool, task: &str) -> String {
+    if codex {
+        format!("{CHILD_REPORT}\n\n{task}")
+    } else {
+        task.to_owned()
+    }
+}
+
 #[test]
 fn running_child_wait_returns_immediately_and_timeout_wakes_the_harness() {
     for codex in [false, true] {
@@ -460,7 +473,7 @@ fn running_child_wait_returns_immediately_and_timeout_wakes_the_harness() {
                     {"call":{"tool":"agent","arguments":{"action":"wait","child_id":{"$last":"/spawned"},"timeout_ms":10}}},
                     {"say":"parent parked"}],
                 "resumed":[{"say":"wake handled"}],
-                "by_prompt":{"monitored harness child":[{"say":"private partial child output"},{"wait_file":release},{"say":"child finished"}]}
+                "by_prompt":{(child_prompt(codex, "monitored harness child")):[{"say":"private partial child output"},{"wait_file":release},{"say":"child finished"}]}
             }),
         );
         let mut command = fixture.command(None, "allow-all");
@@ -572,7 +585,7 @@ fn harness_child_receives_neither_agent_nor_advisor() {
             &fixture,
             json!({
                 "initial":[spawn("inspect harness child"), {"wait_file":gate}, action("wait", "/spawned"), {"say":"read child"}],
-                "by_prompt":{"inspect harness child":[{"list_tools":true},{"say":"harness child ran"}]}
+                "by_prompt":{(child_prompt(codex, "inspect harness child")):[{"list_tools":true},{"say":"harness child ran"}]}
             }),
             &[gate],
         );
@@ -581,8 +594,11 @@ fn harness_child_receives_neither_agent_nor_advisor() {
         let child = run
             .invocations()
             .iter()
-            .find(|record| record["prompt"] == "inspect harness child")
+            .find(|record| record["prompt"] == child_prompt(codex, "inspect harness child"))
             .unwrap();
+        if !codex {
+            assert_eq!(child["flags"]["--append-system-prompt"], CHILD_REPORT);
+        }
         let names = child["tool_names"].as_array().unwrap();
         assert!(!names.contains(&json!("agent")));
         assert!(!names.contains(&json!("advisor")));

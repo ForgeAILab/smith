@@ -25,14 +25,20 @@ context."
 ## What Changes
 
 - **Children are told to report briefly:** the result, files changed, checks
-  run, and open problems, unless the task asks for a specific form.
+  run, and open problems in about 250 words, unless the task asks for a
+  specific form.
 - **The parent receives a long reply as its beginning.** Automatic delivery and
-  `agent wait` use the ordinary 8 KiB inline threshold instead of the 64 KiB
-  ceiling. An explicit `agent result` still returns the whole reply up to the
+  `agent wait` use a 4 KiB report cut-off instead of the 64 KiB
+  ceiling, bounded by `context.tool_output_inline_bytes` or
+  `limits.tool_output_limit_bytes` when either is smaller. An explicit
+  `agent result` still returns the whole reply up to the
   ceiling.
 - **`agent transcript` answers questions about the log.** By default it returns
   an outline with one short line per entry. `query` returns the entries that
-  contain a text, with a short excerpt of each. `entry` returns one entry.
+  contain a text, with a short excerpt of each. Both start with the newest
+  steps or matches so the parent can see current progress in one call. Each
+  page reads chronologically; the cursor goes back in time. `entry` returns
+  one entry.
 - **The guidance says to ask first:** use `follow_up` for detail from a finished
   child, and the transcript when the child cannot answer.
 

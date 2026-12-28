@@ -250,6 +250,20 @@ fn request(fixture: &Fixture, provider: Arc<dyn Provider>) -> RuntimeRequest {
     }
 }
 
+fn agent_context(session: &SessionId) -> InvocationContext {
+    InvocationContext {
+        session: session.clone(),
+        turn: None,
+        call_id: ToolCallId::new("agent-read"),
+        request: RequestId::new("agent-request"),
+        workspace: Arc::new(LexicalWorkspace::new("/repo")),
+        clock: Arc::new(SystemClock),
+        cancel: Cancellation::new(),
+        deadline: Deadline::never(),
+        output_limit: 65536,
+    }
+}
+
 async fn invoke_agent(
     tool: &dyn Tool,
     arguments: serde_json::Value,

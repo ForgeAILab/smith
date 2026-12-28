@@ -54,6 +54,11 @@ const DEFAULT_LIST_ROWS: usize = 20;
 const MAX_LIST_ROWS: usize = 100;
 const MAX_PURPOSE_CHARS: usize = 128;
 
+/// Inline cut-off for a child reply the parent did not explicitly request.
+/// Delivery and `agent wait` share it; an explicit `agent result` still reads
+/// the whole reply up to the output ceiling.
+pub(crate) const CHILD_REPLY_INLINE_BYTES: u32 = 4096;
+
 /// Resolved byte bounds. These are not tokenizer-exact or whole-request limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolOutputContextPolicy {
@@ -62,7 +67,7 @@ pub struct ToolOutputContextPolicy {
     /// Maximum raw bytes requested from the artifact reader per invocation.
     pub artifact_page_bytes: u32,
     /// Per-call ceiling for serialized `read` and `web_fetch` outcomes and
-    /// completed child replies (in `agent` results or automatic deliveries).
+    /// explicit `agent result` replies.
     pub reply_bytes: u32,
 }
 
@@ -79,6 +84,17 @@ impl ToolOutputContextPolicy {
             artifact_page_bytes: (inline_bytes / 4).clamp(1, 4096),
             reply_bytes: limit.min(u64::from(u32::MAX)) as u32,
         }
+    }
+
+    /// Inline budget for a child reply nobody asked to read back in full.
+    ///
+    /// Automatic delivery and `agent wait` use the smaller of this 4 KiB
+    /// report cut-off, the ordinary inline threshold, and the output ceiling;
+    /// `agent result` keeps the ceiling alone.
+    pub fn child_reply_inline_bytes(&self) -> u32 {
+        self.inline_bytes
+            .min(self.reply_bytes)
+            .min(CHILD_REPLY_INLINE_BYTES)
     }
 
     /// Reuses Runtime's durable, idempotent offloader with a small text preview.
@@ -152,7 +168,7 @@ impl ToolOutputProcessor for ContextOffloader {
         ComponentDescriptor::new(
             "harness.artifact.offload",
             RegistryRevision::new(format!(
-                "smith-inline-output-v4-{}-{}",
+                "smith-inline-output-v5-{}-{}",
                 self.policy.inline_bytes, self.policy.reply_bytes
             )),
         )
@@ -204,14 +220,9 @@ impl ToolOutputProcessor for ContextOffloader {
     }
 }
 
-/// Whether an `agent` outcome hands over a completed child's reply: `result`
-/// nests it under `text`, and `wait` on an idle child carries it bare.
+/// Only `agent result` nests a completed reply here. A wait carries a string.
 fn carries_child_reply(value: &Value) -> bool {
-    match value.get("result") {
-        Some(Value::String(_)) => true,
-        Some(Value::Object(result)) => result.get("text").is_some_and(Value::is_string),
-        _ => false,
-    }
+    value.pointer("/result/text").is_some_and(Value::is_string)
 }
 
 /// A file or fetched page too long to show whole: its beginning, up to `budget`
@@ -785,18 +796,17 @@ mod tests {
         let mut agent = view();
         agent.call.name = AGENT_TOOL_NAME.into();
         let report = "a finding\n".repeat(3000);
-        for value in [
+        let outcome = ToolOutcome::json(
             json!({"child_id": "c1", "state": "idle", "result": {"text": report, "artifacts": []}}),
-            json!({"child_id": "c1", "state": "idle", "result": report}),
-        ] {
-            let outcome = ToolOutcome::json(value);
-            let patch = offloader.process(&agent, outcome.clone()).await.unwrap();
-            assert_eq!(
-                serde_json::to_value(patch.outcome).unwrap(),
-                serde_json::to_value(outcome).unwrap()
-            );
-        }
+        );
+        let patch = offloader.process(&agent, outcome.clone()).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(patch.outcome).unwrap(),
+            serde_json::to_value(outcome).unwrap()
+        );
         let offloaded = [
+            // An unbounded wait does not have the explicit result exemption.
+            (&agent, ToolOutcome::json(json!({"result": report}))),
             // Over the ceiling, a reply follows the ordinary rule.
             (
                 &agent,

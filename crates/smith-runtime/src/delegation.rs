@@ -595,13 +595,14 @@ impl ChildRuntimeFactory for SmithChildFactory {
         // is simply never called to produce a turn.
         let external_agent = match &route.execution {
             TurnExecution::Provider => None,
-            TurnExecution::InstalledAgent(plan) => Some(plan.backend(
+            TurnExecution::InstalledAgent(plan) => Some(plan.backend_with_instructions(
                 std::path::PathBuf::from(workspace.root()),
                 // The CLI runs its own tools under its own permission policy,
                 // outside everything the three keys above decided. A child
                 // that was not granted write-capable tools does not get them
                 // back through the agent it happens to run on.
                 write_capable,
+                Some(crate::prompt::CHILD_REPORT),
             )),
             TurnExecution::MissingProgram { kind, program, .. } => {
                 return Err(RuntimeError::new(
@@ -798,13 +799,14 @@ pub async fn wire_delegation_with_wait_policy(
             delegation_tool_names: vec![AGENT_TOOL_NAME.to_owned()],
             wait_default: wait_policy.default_timeout().min(runtime_wait_max),
             wait_max: wait_policy.max_timeout().min(runtime_wait_max),
-            // A delivered child reply stays inline up to the same ceiling as
-            // one `agent result`; a report is text, not a page to read back.
+            // Delivery and `agent wait` excerpt a long reply at the 4 KiB
+            // report cut-off; only an explicit `agent result` opts into the
+            // larger output ceiling.
             delivery_inline_bytes: (delegation
                 .factory
                 .default_route
                 .tool_output_context
-                .reply_bytes as usize)
+                .child_reply_inline_bytes() as usize)
                 .clamp(1, MAX_CHILD_DELIVERY_INLINE_BYTES),
             ..DelegationConfig::default()
         },

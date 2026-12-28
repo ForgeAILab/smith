@@ -4,8 +4,8 @@
 
 Smith SHALL tell every child agent, and no root agent, that its final message
 goes to the parent agent and should give the result, the files it changed, the
-checks it ran, and any open problem in a few short paragraphs, unless the task
-asks for a specific form or length. It SHALL say that the parent can ask for
+checks it ran, and any open problem in about 250 words, unless the task asks
+for a specific form or length. It SHALL say that the parent can ask for
 more. A child on an installed coding agent SHALL receive the same instruction
 where Smith supplies that agent's instructions.
 
@@ -25,9 +25,10 @@ where Smith supplies that agent's instructions.
 
 ### Requirement: Child-completion delivery is bounded but never refused for size
 
-An automatic `delegation.child-completion` delivery SHALL be built within an
-inline budget equal to the effective `context.tool_output_inline_bytes`, the
-ordinary inline threshold, so a long report does not fill the parent's context.
+An automatic `delegation.child-completion` delivery SHALL be built within a
+4 KiB report budget, or the effective `context.tool_output_inline_bytes` or
+`limits.tool_output_limit_bytes` when either is smaller, so a long report does
+not fill the parent's context.
 Each completed child's reply
 SHALL be delivered in full while it fits the remaining budget, in the
 delivery's existing deterministic order; a reply of at most 1,024 bytes SHALL
@@ -41,7 +42,7 @@ outcome MUST NOT delay the delivery of any other outcome.
 #### Scenario: A long report is delivered as excerpt and reference
 
 - **GIVEN** a parent that does not read its child's result
-- **AND** the child's final reply is larger than the inline budget
+- **AND** the child's final reply is larger than the report budget
 - **WHEN** the child completes and the parent is idle
 - **THEN** one child-completion turn starts without a user turn
 - **AND** it carries the start of the reply and a parent-owned artifact
@@ -50,7 +51,7 @@ outcome MUST NOT delay the delivery of any other outcome.
 
 #### Scenario: A reply within the budget is delivered whole
 
-- **GIVEN** a child whose final reply fits the inline budget
+- **GIVEN** a child whose final reply fits the report budget
 - **WHEN** its outcome is delivered automatically
 - **THEN** the delivery contains the reply verbatim
 - **AND** the delivery carries no excerpt marker or artifact reference for it
@@ -93,8 +94,10 @@ outcome MUST NOT delay the delivery of any other outcome.
 When the parent calls `agent` with action `result`, Smith SHALL keep the
 completed child's reply inline up to the resolved
 `limits.tool_output_limit_bytes`, because the parent asked for all of it. An
-`agent` `wait` that returns a completed child's reply SHALL follow the ordinary
-inline threshold, and above it SHALL show the reply's beginning and say that
+`agent` `wait` that returns a completed child's reply SHALL follow the 4 KiB
+report budget delivery uses, or the effective `context.tool_output_inline_bytes`
+or `limits.tool_output_limit_bytes` when either is smaller, and above it SHALL
+show the reply's beginning and say that
 `agent` `result` returns the whole reply. A reply larger than the ceiling SHALL
 follow the ordinary offloading rule.
 
@@ -109,8 +112,8 @@ follow the ordinary offloading rule.
 
 - **GIVEN** the same child, whose outcome the parent has not received
 - **WHEN** the parent calls `agent` with action `wait`
-- **THEN** the outcome shows the reply's beginning, bounded by the inline
-  threshold
+- **THEN** the outcome shows the reply's beginning, bounded by the report
+  budget
 - **AND** it says that `agent` `result` returns the whole reply
 
 ### Requirement: Root agents can inspect a child's committed conversation
@@ -123,10 +126,17 @@ child/session identity, current lifecycle state, and stable pagination. An
 optional `query` SHALL return only the entries whose accessible content
 contains that text, ignoring case, each with a short excerpt around the match.
 An optional `entry` SHALL return that entry's content. An outline or query page
-SHALL stay within 4 KiB. Accessible content SHALL
-include the delegated task, assistant messages, reasoning permitted by existing
-visibility policy, tool invocations/results, and final replies. Internal
-instructions, credentials, and protected reasoning MUST remain excluded.
+SHALL stay within 4 KiB. Without a cursor, Smith SHALL return the newest
+entries or matches that fit the page size and byte budget. Each page SHALL
+list its entries in chronological order. `next_cursor` SHALL lead to the
+next older page of the same snapshot and search, without skipping or
+repeating entries. Smith SHALL omit `next_cursor` when no older entry or
+match remains.
+
+Accessible content SHALL include the delegated task, assistant messages,
+reasoning permitted by existing visibility policy, tool invocations/results,
+and final replies. Internal instructions, credentials, and protected reasoning
+MUST remain excluded.
 
 #### Scenario: The parent diagnoses a running child
 
@@ -135,6 +145,22 @@ instructions, credentials, and protected reasoning MUST remain excluded.
 - **THEN** the parent receives an outline of those messages in order with their
   roles and tool identities, rather than only a status summary
 - **AND** an unfinished model request is not reported as a completed result
+
+#### Scenario: The latest step in a long conversation is on the first page
+
+- **GIVEN** a running child with 200 visible committed entries
+- **WHEN** its parent requests an outline without a cursor
+- **THEN** the first page ends with entry 200, the latest committed step
+- **AND** following `next_cursor` returns successively older pages, each in
+  chronological order, until all 200 entries have appeared exactly once
+- **AND** the page containing entry 1 has no `next_cursor`
+
+#### Scenario: Search pages start with the most recent matches
+
+- **GIVEN** only entries 27 and 197 of 200 match the query
+- **WHEN** the parent searches with `page_size` 1
+- **THEN** the first page contains entry 197 and a `next_cursor`
+- **AND** that cursor returns entry 27 without another cursor
 
 #### Scenario: A large entry requires more than one context insertion
 
@@ -180,7 +206,9 @@ diagnosis. It SHALL discourage repeated status/transcript polling and
 repeated re-arming as a way to obtain completion and SHALL distinguish child
 control from shell-task control. It SHALL tell the model to ask a finished
 child for detail with `follow_up`, and to read the child's transcript when the
-child cannot answer or is still running.
+child cannot answer or is still running. Both the guidance and the `agent`
+tool description SHALL say that transcript pages show the newest steps or
+matches first and that a cursor leads to older ones.
 
 The guidance and the `agent` results that start or re-arm child work SHALL
 tell the model that ending its turn means ending the response with no further

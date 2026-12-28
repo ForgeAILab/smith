@@ -20,11 +20,11 @@ fn long_reply() -> String {
 
 /// A 30,000-byte final answer, the size of a long research report.
 fn research_report() -> String {
-    let line = "a finding with the evidence and source the parent asked for\n";
-    let mut report = format!("{LONG_REPLY_HEAD}\n");
-    while report.len() + line.len() <= 30_000 {
-        report.push_str(line);
-    }
+    let mut report = format!(
+        "{LONG_REPLY_HEAD}{}",
+        "a".repeat(1024 - LONG_REPLY_HEAD.len())
+    );
+    report.push_str("AFTER-EXCERPT");
     report.push_str(&"x".repeat(30_000 - report.len() - REPORT_TAIL.len()));
     report.push_str(REPORT_TAIL);
     report
@@ -295,16 +295,19 @@ async fn a_reply_over_the_inline_budget_is_delivered_as_an_excerpt_and_a_readabl
     session.shutdown().await.expect("a clean shutdown");
 }
 
-/// A research report far over the 8 KiB offloading threshold is still the
-/// answer the parent asked for, so under default limits it arrives whole.
+/// Only an explicit request opts into the full 30,000-byte report.
 #[tokio::test]
-async fn a_research_report_arrives_as_text() {
+async fn a_30kb_report_is_excerpted_for_delivery_and_wait_but_not_result() {
     let fixture = Fixture::new();
     let provider = Arc::new(ReplyByTaskProvider::new(vec![(
         LONG_TASK_MARKER,
         research_report(),
     )]));
-    let smith = Box::pin(factory::build_request(request(&fixture, provider.clone())))
+    let paths = smith_runtime::host::paths(&fixture.config(), fixture.project.path()).unwrap();
+    let store = Arc::new(SmithArtifactStore::new(paths));
+    let mut runtime_request = request(&fixture, provider.clone());
+    runtime_request.artifact_store = Some(store.clone());
+    let smith = Box::pin(factory::build_request(runtime_request))
         .await
         .expect("a root runtime");
     let session = smith
@@ -324,17 +327,143 @@ async fn a_research_report_arrives_as_text() {
         .await
         .expect("the child completes");
     let delivery = wait_for_delivery_naming(&provider, &child).await;
-    let line = "a finding with the evidence and source the parent asked for";
+    let report = research_report();
+    assert_eq!(report.len(), 30_000);
+    assert!(delivery.contains(&report[..1024]));
+    assert!(!delivery.contains("AFTER-EXCERPT"));
+    assert!(!delivery.contains(REPORT_TAIL));
+    assert!(delivery.contains("is stored as artifact "));
+
+    let slot = Arc::new(OnceLock::new());
+    slot.set(coordinator.clone()).unwrap();
+    let agent = AgentTool::new(slot);
+    let ctx = agent_context(session.id());
+    let wait = invoke_agent(
+        &agent,
+        serde_json::json!({"action":"wait","child_id":child.as_str()}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(serde_json::to_vec(&wait).unwrap().len() <= 4096);
     assert_eq!(
-        delivery.matches(line).count(),
-        research_report().matches(line).count(),
-        "every line of the report is delivered"
+        wait.value["result"].as_str().unwrap(),
+        &report[..1024],
+        "wait shows the reply's beginning at the report cut-off"
     );
     assert!(
-        delivery.contains(REPORT_TAIL),
-        "the report's end is delivered"
+        wait.value["note"]
+            .as_str()
+            .unwrap()
+            .contains("agent result")
     );
-    assert!(!delivery.contains("is stored as artifact"), "no excerpt");
+    let result = invoke_agent(
+        &agent,
+        serde_json::json!({"action":"result","child_id":child.as_str()}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.value["result"]["text"], report);
+    let id = result.value["result"]["reply_artifact"].as_str().unwrap();
+    assert!(delivery.contains(id));
+    let stored = store
+        .read(ArtifactRead {
+            session: session.id().clone(),
+            id: agent_runtime_core::artifact::ArtifactId::new(id).unwrap(),
+            offset: 0,
+            limit: MAX_ARTIFACT_READ_BYTES,
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored.bytes, report.as_bytes());
+
+    session.shutdown().await.expect("a clean shutdown");
+}
+
+/// A reply over the 4 KiB report cut-off but under the 8 KiB inline
+/// threshold: delivery and wait still excerpt it, while `agent result`
+/// returns it whole. A reply just under the cut-off stays whole everywhere.
+#[tokio::test]
+async fn replies_between_the_report_cutoff_and_the_inline_threshold_are_excerpted() {
+    let fixture = Fixture::new();
+    // Plain ASCII without newlines: the delivery wire is JSON-escaped, so the
+    // raw reply must survive `contains` byte for byte.
+    let over = format!(
+        "MID-REPLY-HEAD{}MID-REPLY-TAIL{}",
+        "m".repeat(4_000 - 14),
+        "m".repeat(1_000 - 14)
+    );
+    let under = format!("SHORT-WHOLE-HEAD{}", "s".repeat(3_400 - 16));
+    let provider = Arc::new(ReplyByTaskProvider::new(vec![
+        (LONG_TASK_MARKER, over.clone()),
+        (SHORT_TASK_MARKER, under.clone()),
+    ]));
+    let paths = smith_runtime::host::paths(&fixture.config(), fixture.project.path()).unwrap();
+    let store = Arc::new(SmithArtifactStore::new(paths));
+    let mut runtime_request = request(&fixture, provider.clone());
+    runtime_request.artifact_store = Some(store.clone());
+    let smith = Box::pin(factory::build_request(runtime_request))
+        .await
+        .expect("a root runtime");
+    let session = smith
+        .runtime()
+        .start_session(StartSession::new())
+        .await
+        .expect("a session");
+    let delegation = smith.delegation().expect("a delegation surface");
+    let _lifecycle = wire_delegation(&session, delegation)
+        .await
+        .expect("delegation wires once");
+    let coordinator = delegation.coordinator().expect("a coordinator");
+
+    let slot = Arc::new(OnceLock::new());
+    slot.set(coordinator.clone()).unwrap();
+    let agent = AgentTool::new(slot);
+    let ctx = agent_context(session.id());
+    for (task, reply) in [(LONG_TASK_MARKER, &over), (SHORT_TASK_MARKER, &under)] {
+        let child = spawn_read_only(coordinator, task).await;
+        coordinator
+            .wait_task_outcome(&child)
+            .await
+            .expect("the child completes");
+        let delivery = wait_for_delivery_naming(&provider, &child).await;
+        let wait = invoke_agent(
+            &agent,
+            serde_json::json!({"action":"wait","child_id":child.as_str()}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+        let result = invoke_agent(
+            &agent,
+            serde_json::json!({"action":"result","child_id":child.as_str()}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.value["result"]["text"], *reply);
+        if reply.len() > 4096 {
+            // Under the previous 8 KiB inline budget this whole reply was
+            // delivered inline; the 4 KiB report cut-off excerpts it.
+            assert!(delivery.contains(&reply[..1024]), "{delivery}");
+            assert!(!delivery.contains("MID-REPLY-TAIL"), "{delivery}");
+            assert!(delivery.contains("is stored as artifact "), "{delivery}");
+            assert!(serde_json::to_vec(&wait).unwrap().len() <= 4096);
+            assert_eq!(wait.value["result"].as_str().unwrap(), &reply[..1024]);
+            assert!(
+                wait.value["note"]
+                    .as_str()
+                    .unwrap()
+                    .contains("agent result")
+            );
+        } else {
+            assert!(delivery.contains(reply.as_str()), "{delivery}");
+            assert!(!delivery.contains("is stored as artifact "), "{delivery}");
+            assert_eq!(wait.value["result"].as_str().unwrap(), reply.as_str());
+            assert!(wait.value.get("note").is_none());
+        }
+    }
 
     session.shutdown().await.expect("a clean shutdown");
 }

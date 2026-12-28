@@ -66,6 +66,11 @@ pub(super) fn prepare_prompt_stage(
         Some(prompt) => SmithPromptContributor::override_prompt(prompt),
         None => SmithPromptContributor::new(&prompt_context),
     };
+    let contributor = if matches!(request.surface, HostSurface::Child) {
+        contributor.for_child()
+    } else {
+        contributor
+    };
     let skills = request.skills.resolve().map_err(FactoryError::Runtime)?;
     let limits = crate::capability_limits::CapabilityLimits::for_session(
         &request.config.agent.profile.capabilities,
@@ -586,10 +591,14 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         builder = builder
             // A read-only posture does not get write and command authority
             // back through the CLI's own tools.
-            .external_agent(plan.backend(
-                PathBuf::from(workspace.root()),
-                !agent_posture.is_read_only(),
-            ))
+            .external_agent(
+                plan.backend_with_instructions(
+                    PathBuf::from(workspace.root()),
+                    !agent_posture.is_read_only(),
+                    matches!(request.surface, HostSurface::Child)
+                        .then_some(crate::prompt::CHILD_REPORT),
+                ),
+            )
             .external_excluded_tools(crate::cli_bridge::excluded_tool_names());
     }
     if let Some(identity) = cache_endpoint_identity.as_ref() {
@@ -712,7 +721,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
                     context_policy,
                     tool_output_context: ToolOutputContextPolicy::from_config(config),
                     loop_config,
-                    prompt_contributor: prompt.contributor.without_advisor(),
+                    prompt_contributor: prompt.contributor.for_child(),
                     agent_profile_name: agent_profile.name.clone(),
                     agent_profile_revision: agent_profile.revision.clone(),
                     agent_profile_posture: agent_profile.posture.value,

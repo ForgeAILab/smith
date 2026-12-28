@@ -50,12 +50,20 @@ shows status. Only persisted root sessions have goals.
   final reply. Older retained work remains available when you scroll back.
   Opening the view does not start or resume the child. Unavailable historical
   content is identified explicitly.
-- The main agent can inspect the same committed conversation with
-  `agent` action `transcript`, using the child's ID. Follow its continuation
-  cursor and artifact references to read large conversations and tool results.
-  A running task's finished steps are included; a response still streaming is
-  not. `wait` and `list` report a running child's `activity`: elapsed time,
-  steps so far, the last step, and the size of any response in flight.
+- Children report briefly — about 250 words unless the task asks for another
+  form or length. Automatic delivery and `agent wait` carry a reply up to 4 KiB
+  and show the beginning of a longer one. Use `result` for the whole reply,
+  subject to the output limit. For a missing detail, ask the finished child
+  with `follow_up` first: it keeps its conversation.
+- If the child cannot answer or is still running, use `agent` action `transcript`
+  with `child_id` for an outline of committed steps, not a response still
+  streaming. Add `query` for case-insensitive matches with excerpts, or `entry`
+  with an ID for one full entry. The first page shows the newest steps or
+  matches, with the latest at the bottom. Pass `next_cursor` as `cursor` for
+  older entries in the same snapshot, or omit it to see new activity. Outline
+  and search pages fit 4 KiB; large entries use `artifact.read`.
+  `wait` and `list` show running `activity`: elapsed time, steps so far, the
+  last step, and the size of any response in flight.
 - Completed child results are delivered automatically. The main agent should
   continue independent work or end its turn and park while the child works,
   instead of repeatedly checking status. Transcript reads are for inspection

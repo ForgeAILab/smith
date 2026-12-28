@@ -163,10 +163,8 @@ enum AgentAction {
     /// Inspect committed history without acknowledging completion or executing work.
     Transcript {
         child_id: String,
-        #[serde(default)]
-        cursor: Option<String>,
-        #[serde(default)]
-        page_size: Option<usize>,
+        #[serde(flatten)]
+        options: super::transcript::TranscriptOptions,
     },
     /// Send a follow-up task to an idle child.
     FollowUp { child_id: String, task: String },
@@ -241,8 +239,8 @@ pub(super) fn status_json(status: &ChildStatus) -> Value {
 /// What a started task's result tells the model to do next. A model that is
 /// told only "the result will be delivered" may write the delivery itself.
 const OUTCOME_PENDING_NOTE: &str = "The child's outcome will arrive as a host message in a \
-    later turn. Do any independent work, then end your response. Do not predict, announce, or \
-    write the outcome yourself.";
+    later turn. Do any independent work, then end your response with no further tool calls. \
+    Do not predict, announce, or write the outcome yourself.";
 
 fn wait_status_json(
     status: &ChildStatus,
@@ -263,15 +261,56 @@ fn wait_status_json(
         );
         if status.state == ChildState::Running {
             object.remove("result");
-            let note = if monitor.is_some() {
-                "This call returned immediately. The child's outcome, or a notice that the armed deadline expired, will arrive as a host message in a later turn; the deadline fires once. Do any independent work, then end your response. Do not predict, announce, or write the outcome yourself."
+            let timer = if monitor.is_some() {
+                "The deadline fires once and wakes you if the child is still running."
             } else {
-                "This call returned immediately and no deadline is armed. The child's outcome will arrive as a host message in a later turn. Do any independent work, then end your response. Do not predict, announce, or write the outcome yourself."
+                "No deadline is armed."
             };
-            object.insert("note".to_owned(), Value::String(note.to_owned()));
+            object.insert(
+                "note".to_owned(),
+                json!(format!(
+                    "This call returned immediately. {timer} {OUTCOME_PENDING_NOTE}"
+                )),
+            );
         }
     }
     value
+}
+
+/// Wait is an observation, not an explicit request for the whole report.
+/// Bound the serialized outcome (including JSON escapes) even without a store.
+fn wait_outcome(value: Value, budget: usize) -> ToolOutcome {
+    let fits = |outcome: &ToolOutcome| {
+        serde_json::to_vec(outcome).is_ok_and(|bytes| bytes.len() <= budget)
+    };
+    let outcome = ToolOutcome::json(value);
+    let Some(reply) = outcome.value["result"].as_str() else {
+        return outcome;
+    };
+    if reply.len() <= budget && fits(&outcome) {
+        return outcome;
+    }
+    let mut value = outcome.value;
+    let reply = value["result"].take();
+    let reply = reply.as_str().expect("checked string result");
+    value["note"] =
+        json!("Reply excerpt. Use agent result with this child_id for the whole reply.");
+    let mut length = reply.len().min(1024);
+    loop {
+        while !reply.is_char_boundary(length) {
+            length -= 1;
+        }
+        value["result"] = json!(&reply[..length]);
+        let outcome = ToolOutcome::json(value.clone());
+        if fits(&outcome) || length == 0 {
+            return outcome;
+        }
+        length /= 2;
+        if length < 64 && value.get("durability").is_some() {
+            // A small inline budget may not even fit all status fields.
+            value = json!({"child_id": value["child_id"], "state": value["state"], "note": value["note"]});
+        }
+    }
 }
 
 /// Tells Runtime this call's result hands `outcome` to the model, so the
@@ -344,37 +383,28 @@ fn task_outcome_json(outcome: &ChildTaskOutcome) -> Value {
 #[async_trait]
 impl Tool for AgentTool {
     fn spec(&self) -> ToolSpec {
-        const ACTIONS: &str = "Delegate a task to a sub-agent (child). Actions: spawn (start a \
-            child with a task; read-only tools unless tools=\"all\"); list (every child's \
-            status); wait (returns immediately; a positive timeout_ms arms one wake-up, five \
-            minutes by default and at most; 0 only reports status); result (the child's latest \
-            completed result); transcript (pages of the child's committed conversation, by \
-            page_size and cursor, including a running task's finished steps but not a response \
-            still streaming; read large entries with artifact.read; reading does not consume \
-            the outcome delivery); follow_up (a new task for an idle child); \
-            resume (continue an interrupted child from its exact checkpoint); stop.";
-        const DELIVERY: &str = "After spawn, follow_up, or wait, do any independent work, then \
-            end your response with no further tool calls. The child's outcome, or an expired \
-            wait deadline, arrives as a host message that starts a later turn; none follows \
-            when wait or result already returned the outcome. Never write that message \
-            yourself or announce a completion you have not received. Copy artifact ids exactly \
-            from tool results or host messages; never invent one. A running child's status \
-            carries no result; its activity shows elapsed time, steps so far, and any response \
-            still streaming. Do not call list, wait, result, or transcript repeatedly to \
-            detect completion. A child's needs_input result is informational and does not \
-            open user interface; decide whether to call root ask_user, then send the answer \
-            with an explicit follow_up. Stop a child with agent stop and its child_id; \
-            task_stop and task_output control background shell tasks.";
+        const ACTIONS: &str = "Delegate a task to a sub-agent. spawn starts a child; list shows \
+            status and running activity. wait returns immediately; use only for a wake deadline. \
+            Delivery and wait excerpt long replies; result requests the whole latest reply. \
+            Ask a finished child for detail with follow_up first (new task, same conversation). \
+            If it cannot answer or is running, transcript outlines committed steps. The first \
+            page shows the newest steps or query matches; next_cursor leads to older ones. \
+            Open an entry by ID; read large entries with artifact.read. Inspection preserves \
+            delivery. resume continues an interrupted child's checkpoint. stop takes child_id; \
+            task_stop and task_output are for shell tasks.";
+        const DELIVERY: &str = "While a child runs, do independent work, then end your response \
+            with no further tool calls. A host message starts a later turn with the outcome or \
+            expired deadline, unless wait or result already returned the outcome. Never write \
+            that message, predict findings, announce unreceived completion, or poll for it. \
+            Copy artifact IDs exactly from tool results or host messages. A needs_input result \
+            does not open user interface; decide whether to call root ask_user, then send the \
+            answer with an explicit follow_up.";
         let description = if self.profiles.is_empty() {
             format!("{ACTIONS} {DELIVERY}")
         } else {
             format!(
-                "{ACTIONS} spawn may name a registered child-enabled profile ({}) to run the \
-                 child on that profile's own preflighted provider, model, and posture instead of \
-                 inheriting the parent's; omitting it inherits the parent's profile. A profile \
-                 whose posture can write still needs tools=\"all\" to receive write-capable \
-                 tools, and a read-only (the default) or otherwise declared read-only workspace \
-                 keeps the child read-only no matter what posture or tool scope it asked for. \
+                "{ACTIONS} spawn may name a child-enabled profile ({}) instead of inheriting \
+                 yours. Writing requires a write posture, tools=\"all\" and a writable workspace. \
                  {DELIVERY}",
                 self.available_profiles_description()
             )
@@ -410,17 +440,25 @@ impl Tool for AgentTool {
             }),
         );
         properties.insert(
+            "query".to_owned(),
+            json!({"type":"string", "description":"Transcript: case-insensitive search with excerpts."}),
+        );
+        properties.insert(
+            "entry".to_owned(),
+            json!({"type":"string", "description":"Transcript: read one entry by ID instead of searching."}),
+        );
+        properties.insert(
             "cursor".to_owned(),
             json!({
                 "type": "string",
-                "description": "Opaque next_cursor from a transcript page. Omit to capture new history; existing cursors retain the same snapshot."
+                "description": "Transcript next_cursor: older page, same history and search."
             }),
         );
         properties.insert(
             "page_size".to_owned(),
             json!({
                 "type": "integer",
-                "description": "Maximum transcript entries per page, 1..=100 (default 20). The output budget can shorten a page; follow next_cursor."
+                "description": "Transcript rows, 1..=100 (default 20); outline and query pages fit 4 KiB."
             }),
         );
         properties.insert(
@@ -428,7 +466,7 @@ impl Tool for AgentTool {
             json!({
                 "type": "integer",
                 "minimum": 0,
-                "description": "Optional single-use wake timer in milliseconds. Returns immediately. 0 only checks status; positive values have no minimum and are clamped to the configured maximum (at most 300000). End your turn; you wake automatically."
+                "description": "One wake timer (default and max 300000 ms unless configured lower); 0 checks status only."
             }),
         );
         properties.insert(
@@ -698,7 +736,7 @@ impl Tool for AgentTool {
                 }
                 let mut value = wait_status_json(&status, monitor, clamped);
                 self.insert_activity(coordinator, &status, &mut value).await;
-                Ok(ToolOutcome::json(value))
+                Ok(wait_outcome(value, self.transcript.reply_budget(ctx)))
             }
             AgentAction::Result { child_id } => {
                 let outcome = coordinator
@@ -721,15 +759,11 @@ impl Tool for AgentTool {
                     Err(err) => Ok(ToolOutcome::error(err.message)),
                 }
             }
-            AgentAction::Transcript {
-                child_id,
-                cursor,
-                page_size,
-            } => {
+            AgentAction::Transcript { child_id, options } => {
                 let child = agent_runtime_core::ids::ChildId::new(child_id);
                 match self
                     .transcript
-                    .page(coordinator, &child, cursor.as_deref(), page_size, ctx)
+                    .read(coordinator, &child, options, ctx)
                     .await
                 {
                     Ok(page) => Ok(ToolOutcome::json(serde_json::to_value(page).map_err(
@@ -761,6 +795,7 @@ impl Tool for AgentTool {
                     Ok(()) => Ok(ToolOutcome::json(json!({
                         "resumed": child.as_str(),
                         "mode": "exact_checkpoint",
+                        "note": OUTCOME_PENDING_NOTE,
                     }))),
                     Err(err) => Ok(ToolOutcome::error(err.message)),
                 }

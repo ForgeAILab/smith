@@ -65,9 +65,11 @@ async fn the_shared_factory_compacts_optional_history_before_an_over_budget_turn
         .start_session(StartSession::new())
         .await
         .expect("a session");
+    // Leave room for the child's reporting instruction without raising the
+    // pressure boundary. The unabridged history must still trigger compaction.
     for turn in 0..3 {
         session
-            .run(UserInput::text(format!("turn-{turn}:{}", "u".repeat(800))))
+            .run(UserInput::text(format!("turn-{turn}:{}", "u".repeat(600))))
             .await
             .expect("the turn runs");
     }

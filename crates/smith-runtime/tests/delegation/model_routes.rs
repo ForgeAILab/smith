@@ -238,6 +238,12 @@ mode = "allow-all"
         result.text
     );
     let recorded = std::fs::read_to_string(&argv).expect("the CLI recorded its arguments");
+    assert_eq!(
+        recorded
+            .matches("Your final message goes to the parent agent")
+            .count(),
+        1
+    );
     let recorded: Vec<&str> = recorded.lines().collect();
     assert!(
         recorded.contains(&"introduce yourself"),

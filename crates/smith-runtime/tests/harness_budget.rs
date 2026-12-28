@@ -111,6 +111,40 @@ fn the_whole_base_harness_stays_within_budget() {
     );
 }
 
+/// Delegation is conditional, so measure both halves separately from the base
+/// harness. New transcript fields should not cost another paragraph per turn.
+#[test]
+fn delegation_guidance_and_agent_schema_stay_bounded() {
+    use agent_runtime_core::tool::Tool;
+    use smith_runtime::delegation::AgentTool;
+    let sizer = sizer();
+    let prompt = smith_runtime::prompt::fragments(&DynamicPromptContext {
+        delegation: true,
+        ..DynamicPromptContext::default()
+    });
+    let section = prompt
+        .iter()
+        .find(|f| f.id.as_str() == "smith.prompt.delegation")
+        .unwrap();
+    let spec = AgentTool::new(Default::default()).spec();
+    let schema = ToolSchema {
+        name: spec.name,
+        description: spec.description,
+        input_schema: spec.input_schema,
+    };
+    let sizes = vec![
+        (section.id.to_string(), sizer.size_fragment(section)),
+        ("agent".to_owned(), sizer.size_tool_schema(&schema)),
+    ];
+    let total = sizes.iter().map(|(_, size)| size).sum();
+    const CEILING: u32 = 1_350;
+    assert!(
+        total <= CEILING,
+        "{}",
+        report("delegation", &sizes, total, CEILING)
+    );
+}
+
 #[test]
 fn a_capability_gated_section_costs_nothing_when_its_tool_is_absent() {
     // The gating is what keeps the base number honest: if the conditional

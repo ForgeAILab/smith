@@ -1271,10 +1271,12 @@ reserve, or estimated-count slack.
 | `reasoning.effort` | provider/model default | Exact advertised effort when supported |
 | `background.max_monitors` | `8` | Reserved process-monitor capacity |
 
-`[context] tool_output_inline_bytes` controls when most serialized tool output
-is stored as an artifact. `read` and `web_fetch` results and completed child
-replies (via `agent` or automatic delivery) stay inline up to
-`limits.tool_output_limit_bytes` instead. For a longer file or page, Smith
+`[context] tool_output_inline_bytes` sets the ordinary artifact threshold.
+Automatic child replies and `agent wait` use a 4 KiB report cut-off, or this
+threshold or `limits.tool_output_limit_bytes` when either is smaller, so a
+long reply arrives as an excerpt. `agent result` explicitly requests the full
+reply; like `read` and `web_fetch`, it stays inline up to
+`limits.tool_output_limit_bytes`. For a longer file or page, Smith
 shows the beginning of the result with the artifact reference and an
 `artifact.read` continuation offset.
 

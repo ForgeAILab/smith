@@ -36,9 +36,21 @@ the artifact reference and the `artifact.read` offset where the text continues.
 In a text `read` result, each line number ends with a tab. For an `edit`, copy
 only the text after that first tab, including any spaces or tabs that follow it.
 
-A completed child's reply also stays inline up to the ceiling, both in an
-`agent` result (`result`, or `wait` on an idle child) and in an automatic
-child-completion delivery. A longer `agent` reply follows the ordinary rule.
+Automatic child deliveries and `agent wait` use a 4 KiB report cut-off,
+bounded by `context.tool_output_inline_bytes` or
+`limits.tool_output_limit_bytes` when either is smaller. Replies that fit
+arrive whole, as do replies of at most 1,024 bytes. Otherwise Smith sends the
+first 1,024 bytes and a parent-owned artifact reference, or points to
+`agent result` if storage is unavailable. Only `agent result` requests the
+full reply up to the output ceiling; larger results follow the ordinary
+offloading rule.
+
+For a missing detail, ask the finished child with `follow_up` first. If it
+cannot answer or is still running, `agent transcript` returns an outline or,
+with `query`, matching excerpts in pages of at most 4 KiB. The first page
+contains the newest steps or matches. Each page reads chronologically;
+`next_cursor` leads to older entries in the same snapshot. Use `entry` with
+an ID for one full entry, via a parent-readable artifact if necessary.
 
 An ordinary preview contains reported status metadata, head/tail excerpts and
 at most three explicitly **heuristic** diagnostic lines. At the default
