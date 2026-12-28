@@ -1,6 +1,7 @@
 ---
 created_at: 2026-12-28T06:24:55Z
-updated_at: 2026-12-28T06:24:55Z
+updated_at: 2026-12-28T07:40:19Z
+completed_at: 2026-12-28T07:40:19Z
 ---
 
 # Tasks: Short child replies, detail on request
@@ -13,5 +14,5 @@ updated_at: 2026-12-28T06:24:55Z
 - [x] Show the newest steps or matches on the first transcript page and page
       back through older entries in the same snapshot.
 - [x] Verify formatting, Clippy, and workspace tests.
-- [ ] Verify live: a child with a long report, a follow-up question, and a
+- [x] Verify live: a child with a long report, a follow-up question, and a
       transcript query.

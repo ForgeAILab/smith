@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-28T06:24:55Z
-updated_at: 2026-12-28T06:24:55Z
+updated_at: 2026-12-28T07:40:19Z
 ---
 
 # Proposal: Short child replies, detail on request
