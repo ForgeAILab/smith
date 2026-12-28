@@ -74,10 +74,17 @@ shows status. Only persisted root sessions have goals.
 ## Status and history
 
 - `/status` shows the session, usage, workspace, and active ChatGPT email
-  and plan when available. `/status --verbose` opens diagnostics instead.
+  and plan when available. It shows each reported subscription window, for
+  example `5h 24% used · resets 14:05` (local time). The footer shows the
+  active meters separately from context usage. `/status --verbose` opens
+  diagnostics instead.
 - `/account` shows your ChatGPT login, or all logins in a pool with usage,
   cooldowns, and the current selection. Pick a row or type `/account 2` to
   use the second account. From a shell, use `smith setup account`.
+  Smith sends `GET /wham/usage` in the background at startup and when the
+  picker opens, at most about once a minute per login. The reported plan takes
+  precedence over the token's plan. Replies can also update the meters.
+  Failed checks show the last reading with its age, or `usage unavailable`.
 - `/timeline` shows turn, child, and recovery history.
 - `/context` shows how much of the context window is used.
 

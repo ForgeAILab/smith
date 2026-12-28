@@ -32,6 +32,7 @@ fn rate_limit_observations_leave_the_transcript_and_status_unchanged() {
     let mut app = app();
     app.apply(&event(RuntimeEvent::TurnStarted));
     app.status.account = Some(crate::status::AccountStatus {
+        chatgpt_usage: None,
         label: "keychain:smith/work".into(),
         used_percent: Some(40.0),
     });

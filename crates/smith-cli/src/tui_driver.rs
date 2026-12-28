@@ -32,7 +32,7 @@ use smith_tui::app::{Action, App, MouseOutcome, RunningTaskSummary, SubmissionTa
 use smith_tui::theme::Theme;
 
 use crate::local_command::{LocalOutcome, handle_local_command, tool_call_for_display};
-use crate::resources::{abbreviate_home, account_entries, account_status, runtime_resources};
+use crate::resources::{abbreviate_home, runtime_resources, update_accounts};
 use crate::submission::{
     LocalShellApprovals, LocalShellIdentity, attach_from_clipboard, child_summary_projection,
     copy_selection_to_clipboard, dispatch_prepared_with_materialization, follow_up_agent,
@@ -464,6 +464,7 @@ struct TuiLoop<'a> {
     pending_plugin_switch: Option<smith_client::commands::PluginSwitchRequest>,
     last_change_turn: Option<u64>,
     interactions: interaction::InteractionSurface,
+    account_minute: u64,
     dirty: bool,
     window_title: smith_tui::terminal_title::TerminalTitleState,
 }
@@ -487,7 +488,22 @@ where
     B::Error: Send + Sync + 'static,
 {
     tui.restore_child_subscriptions().await;
+    let mut inspecting_accounts = false;
     let exit = loop {
+        let open = matches!(
+            &tui.app.overlay,
+            Some(smith_tui::Overlay::ResourcePicker {
+                target: smith_tui::ResourceTarget::Account,
+                ..
+            })
+        );
+        if open
+            && !inspecting_accounts
+            && let Some(usage) = tui.host.runtime().chatgpt_usage()
+        {
+            usage.refresh();
+        }
+        inspecting_accounts = open;
         if stop.interrupted() {
             break tui.on_quit();
         }
@@ -708,6 +724,7 @@ impl<'a> TuiLoop<'a> {
             pending_plugin_switch: None,
             last_change_turn,
             interactions,
+            account_minute: 0,
             dirty,
             window_title,
         }

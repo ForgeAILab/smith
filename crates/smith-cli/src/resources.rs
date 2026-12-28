@@ -71,7 +71,7 @@ pub(super) fn runtime_resources(
         efforts,
         advisors,
         capability_denials: Vec::new(),
-        accounts: account_entries(credential_pool),
+        accounts: account_entries(credential_pool, None),
         current_session: Some(current_session.to_owned()),
     }
 }
@@ -858,32 +858,71 @@ fn context_window_entries(
         .collect()
 }
 
-/// The active account, as the footer shows it.
+/// A single ChatGPT login has a display row but no switch/rotation policy.
+pub(super) fn account_entries(
+    pool: Option<&SharedPool>,
+    single: Option<&str>,
+) -> Vec<ResourceEntry> {
+    let Some(pool) = pool else {
+        return single
+            .into_iter()
+            .map(|reference| ResourceEntry::new("0", reference, "").active(true))
+            .collect();
+    };
+    let now = smith_client::time_display::now_ms();
+    let (members, active) = pool.read(|pool| (pool.view(now), pool.active_position()));
+    smith_tui::accounts::account_entries(&members, active, now)
+}
+
 pub(super) fn account_status(
-    credential_pool: Option<&SharedPool>,
+    pool: Option<&SharedPool>,
+    accounts: &[ResourceEntry],
 ) -> Option<smith_tui::status::AccountStatus> {
-    let pool = credential_pool?;
-    pool.read(|pool| {
-        let active = pool.active()?;
-        Some(smith_tui::status::AccountStatus {
-            label: active.reference.clone(),
-            used_percent: pool.used_percent(active.position),
-        })
+    let active = accounts.iter().find(|row| row.active)?;
+    Some(smith_tui::status::AccountStatus {
+        label: active.label.clone(),
+        used_percent: if active.chatgpt_usage.is_some() {
+            None
+        } else {
+            pool.and_then(|pool| pool.read(|p| p.used_percent(p.active_position())))
+        },
+        chatgpt_usage: active.chatgpt_usage.clone(),
     })
 }
 
-/// Builds the account picker's entries from live pool state.
-///
-/// Empty without a pool: a provider with one credential has no accounts to
-/// choose between, and an entry for it would only be a row the user cannot act
-/// on.
-pub(super) fn account_entries(credential_pool: Option<&SharedPool>) -> Vec<ResourceEntry> {
-    let Some(pool) = credential_pool else {
-        return Vec::new();
+/// Project live measurements without a storage lookup or rebuilding unrelated pickers.
+pub(super) fn update_accounts(
+    app: &mut smith_tui::App,
+    host: &smith_runtime::host::HostSession,
+    pool: Option<&SharedPool>,
+) {
+    let runtime = host.runtime();
+    let policy = runtime.policy();
+    let chatgpt = policy.provider_kind == smith_config::model::KIND_CHATGPT_RESPONSES;
+    let single = if chatgpt {
+        policy.credential.as_deref()
+    } else {
+        None
     };
-    let now_ms = smith_client::time_display::now_ms();
-    let (members, active) = pool.read(|pool| (pool.view(now_ms), pool.active_position()));
-    smith_tui::accounts::account_entries(&members, active, now_ms)
+    let mut rows = account_entries(pool, single);
+    if chatgpt {
+        let now = smith_client::time_display::now_ms();
+        for (position, row) in rows.iter_mut().enumerate() {
+            row.chatgpt_account = app
+                .resources
+                .accounts
+                .get(position)
+                .filter(|old| old.label == row.label)
+                .and_then(|old| old.chatgpt_account.clone());
+            let reading = runtime
+                .chatgpt_usage()
+                .map(|usage| usage.reading(position))
+                .unwrap_or_default();
+            crate::chatgpt_accounts::decorate(row, &reading, now);
+        }
+    }
+    app.status.account = account_status(pool, &rows);
+    app.set_accounts(rows);
 }
 
 pub(super) fn workspace_file_entries(

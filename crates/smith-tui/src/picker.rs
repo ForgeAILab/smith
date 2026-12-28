@@ -34,6 +34,8 @@ pub struct ResourceEntry {
     pub label: String,
     /// Display only: not part of filtering, selection or the shared member label.
     pub chatgpt_account: Option<smith_runtime::chatgpt::ChatGptAccountLabel>,
+    /// Local-only windows. Like the login, these do not participate in matching.
+    pub chatgpt_usage: Option<smith_client::account_usage::AccountUsage>,
     /// Short context shown on every row.
     pub description: String,
     /// Additional context shown only beneath the selected row.
@@ -52,6 +54,7 @@ impl ResourceEntry {
             id: id.into(),
             label: label.into(),
             chatgpt_account: None,
+            chatgpt_usage: None,
             description: detail.clone(),
             detail,
             active: false,

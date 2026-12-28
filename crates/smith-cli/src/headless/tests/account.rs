@@ -78,12 +78,23 @@ async fn chatgpt_account_display_does_not_escape_into_a_turn() {
     assert_eq!(outcome.exit_code, 0);
     let result: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
     assert_eq!(result["account"]["reference"], "authfile:chatgpt-2");
-    assert!(!result.to_string().contains(CANARY));
-    assert!(!String::from_utf8_lossy(&stderr).contains(CANARY));
+    assert_eq!(
+        result["account"],
+        serde_json::json!({
+            "position": 1, "reference": "authfile:chatgpt-2", "exhausted": false, "unused_members": 1
+        })
+    );
+    fn check_private(value: &str) {
+        for hint in [CANARY, "Business", "weekly 11%", "5h 24%"] {
+            assert!(!value.contains(hint));
+        }
+    }
+    check_private(&result.to_string());
+    check_private(&String::from_utf8_lossy(&stderr));
     assert!(!provider.requests().is_empty());
-    assert!(!format!("{:?}", provider.requests()).contains(CANARY));
-    assert!(!format!("{:?}", host.snapshot()).contains(CANARY));
-    assert!(!format!("{:?}", host.session().history()).contains(CANARY));
+    check_private(&format!("{:?}", provider.requests()));
+    check_private(&format!("{:?}", host.snapshot()));
+    check_private(&format!("{:?}", host.session().history()));
     Box::pin(host.shutdown()).await.unwrap();
     #[cfg(feature = "module-harness-feedback")]
     {
@@ -91,11 +102,7 @@ async fn chatgpt_account_display_does_not_escape_into_a_turn() {
             .list()
             .unwrap();
         assert_eq!(feedback.reports.len(), 1);
-        assert!(
-            !serde_json::to_string(&feedback.reports)
-                .unwrap()
-                .contains(CANARY)
-        );
+        check_private(&serde_json::to_string(&feedback.reports).unwrap());
     }
     // Scan the fixture's persisted journals, snapshots, logs and reports.
     fn assert_private(root: &std::path::Path) {
@@ -106,7 +113,7 @@ async fn chatgpt_account_display_does_not_escape_into_a_turn() {
                 assert_private(&item.path());
             } else if ty.is_file() && item.file_name() != "auth.json" {
                 let bytes = std::fs::read(item.path()).unwrap();
-                assert!(!bytes.windows(CANARY.len()).any(|s| s == CANARY.as_bytes()));
+                check_private(&String::from_utf8_lossy(&bytes));
             }
         }
     }

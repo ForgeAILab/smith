@@ -15,20 +15,62 @@ or rotating.
 
 For ChatGPT, Smith SHALL show the active login in `/status`, every configured
 login in `/account` and `smith setup account`, and the newly connected login
-on successful connection. Smith SHALL derive the display label locally from
-the existing access token, sanitize it for the terminal and bound its length.
+on successful connection. Smith SHALL derive the initial label locally from
+the existing access token and prefer a usable `/wham/usage` plan_type when
+available. It SHALL sanitize and bound all display data for the terminal.
 Smith SHALL validate email and plan independently, showing a usable email
 alone if no plan is usable and falling back to the reference only when email
 is unavailable. Shell inspection SHALL NOT refresh or rewrite credentials.
-Smith SHALL treat these claims as unverified display data only, never as inputs
+Smith SHALL treat claims and server labels as unverified display data only, never as inputs
 to authorization, routing, cache scope or account matching.
+
+Smith SHALL display measured usage windows by length and local reset time for
+single and pooled ChatGPT logins. The picker and shell SHALL show each login;
+status and the compact footer SHALL show the active login's usage. Interactive
+sessions SHALL fetch `GET /wham/usage` asynchronously at startup and on opening
+`/account`, at most about once per minute per account, and use ordinary reply
+rate-limit headers. Local presentation SHALL NOT add email, plan or usage to
+model context, journals, logs, feedback or versioned machine output. Existing
+headless fields SHALL remain unchanged.
+
+#### Scenario: One login, one reported window
+
+- **WHEN** only a 5-hour window is measured for a single login
+- **THEN** `/account` and `/status` show e.g. `5h 24% used · resets 14:05`
+  and the footer shows the corresponding meter without a second window
+- **AND** the login gains neither rotation nor a headless pool entry
+
+#### Scenario: Refresh and failure
+
+- **WHEN** usage arrives with a new plan while the picker is open
+- **THEN** the picker updates without reopening and prefers the sanitized server plan
+- **AND** a late fetch does not replace a newer measurement from a reply
+- **AND** on failure Smith shows the last measurement with its age or usage
+  unavailable, never an invented zero
+
+#### Scenario: Read-only shell usage
+
+- **WHEN** `smith setup account` inspects the configured logins
+- **THEN** it may make one usage request per unexpired token without refresh,
+  write or rotation and shows the same measured windows
+- **AND** expired credentials show usage unavailable until the next session
+
+#### Scenario: Sign in again without losing another login
+
+- **WHEN** multiple ChatGPT logins are configured
+- **THEN** `/connect` offers adding, signing in again to a named slot (email
+  when usable, otherwise reference), or keeping only one
+- **AND** a targeted login changes only the selected slot and preserves the
+  ordered configuration, independent of the claims in either token
+- **AND** keeping only one lists the removals and requires explicit confirmation
+- **AND** with a single login the original add and replace choices remain
 
 #### Scenario: Inspect an existing ChatGPT login
 
 - **GIVEN** a stored ChatGPT bundle with an email and plan in its access token
 - **WHEN** the user opens `/account` or `/status` or runs `smith setup account`
 - **THEN** Smith shows the email and plan, for example `name@example.com · Pro`,
-  without a new login, a network lookup or a credential write
+  without requiring a new login or a successful usage lookup
 - **AND** the shell command opens no TUI or agent session and lists pooled logins
   in order without refreshing even an expired token
 
@@ -58,7 +100,7 @@ to authorization, routing, cache scope or account matching.
 - **GIVEN** a fixture login with a distinctive email
 - **WHEN** the user inspects the account and runs a turn
 - **THEN** the decoded email appears only on the local account, status, login
-  completion and shell inspection surfaces
+  completion, connection choices and shell inspection surfaces
 - **AND** it does not enter provider requests, model context, session journals
   or snapshots, usage or diagnostic logs, feedback reports or versioned `-p` JSON
 

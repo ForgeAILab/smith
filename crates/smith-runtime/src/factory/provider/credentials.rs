@@ -141,7 +141,10 @@ pub(super) fn renewable_credential_source<B: RenewableBundle>(
     target: &ProviderCredentialTarget,
     refresher: Arc<dyn BundleRefresher<B>>,
     active: Arc<dyn ProviderCredentialSource>,
-) -> Arc<dyn ProviderCredentialSource> {
+) -> (
+    Arc<dyn ProviderCredentialSource>,
+    Option<Arc<PoolCredentialSource>>,
+) {
     match (pool, request.credentials.clone()) {
         (Some(pool), Some(resolver)) => {
             let members = RenewableMemberSources::new(
@@ -153,9 +156,10 @@ pub(super) fn renewable_credential_source<B: RenewableBundle>(
             let source = PoolCredentialSource::new(pool.clone(), Arc::new(members));
             let position = pool.read(CredentialPool::active_position);
             source.seed(position, active);
-            Arc::new(source) as Arc<dyn ProviderCredentialSource>
+            let source = Arc::new(source);
+            (source.clone(), Some(source))
         }
-        _ => active,
+        _ => (active, None),
     }
 }
 
@@ -305,76 +309,4 @@ pub(in crate::factory) async fn secret(
         Ok(Err(_)) => Err(FactoryError::CredentialTask),
         Err(_) => Err(FactoryError::CredentialTimeout { timeout_ms }),
     }
-}
-
-/// Reads every pool member's server-reported usage once at session start and
-/// records it in the credential pool, so the account surfaces can show a
-/// measured number for each account before it has served an attempt.
-///
-/// The active member reuses the source already built for the session; the
-/// others are built from their references, which for this provider are
-/// `authfile:` entries that resolve without prompting. Members run
-/// sequentially so two token refreshes never race on the auth file.
-///
-/// Best-effort by design: a failure leaves that member unmeasured, and the
-/// surfaces already render an unmeasured member honestly as "usage unknown".
-/// Requires a running Tokio runtime; without one there is no session about to
-/// serve attempts, so there is nothing to probe for.
-pub(super) fn spawn_chatgpt_usage_probe(
-    pool: SharedPool,
-    members: Option<Arc<dyn PoolMemberSources>>,
-    active_source: Arc<dyn ProviderCredentialSource>,
-    target: ProviderCredentialTarget,
-    active_account: String,
-) {
-    let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
-    handle.spawn(async move {
-        let (active_position, roster) = pool.read(|pool| {
-            (
-                pool.active_position(),
-                pool.members()
-                    .iter()
-                    .map(|member| (member.position, member.reference.clone()))
-                    .collect::<Vec<_>>(),
-            )
-        });
-        for (position, reference) in roster {
-            let source = if position == active_position {
-                active_source.clone()
-            } else if let Some(members) = &members {
-                match members.build(position, &reference).await {
-                    Ok(source) => source,
-                    Err(_) => continue,
-                }
-            } else {
-                continue;
-            };
-            let Ok(lease) = source
-                .acquire(
-                    &target,
-                    crate::chatgpt::CHATGPT_CREDENTIAL_MINIMUM_VALIDITY_MS,
-                    &Cancellation::new(),
-                    Deadline::never(),
-                )
-                .await
-            else {
-                continue;
-            };
-            // Only the active member may fall back to the account identity
-            // frozen at construction: pairing another member's token with it
-            // would query the wrong account's usage.
-            let account = match (lease.account(), position == active_position) {
-                (Some(account), _) => account.to_owned(),
-                (None, true) => active_account.clone(),
-                (None, false) => continue,
-            };
-            if let Ok(snapshot) =
-                crate::chatgpt::fetch_usage_snapshot(lease.secret().expose(), &account).await
-            {
-                pool.write(|pool| pool.record_snapshot(position, snapshot));
-            }
-        }
-    });
 }

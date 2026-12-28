@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use smith_client::account_usage::AccountUsage;
 use smith_config::auth_file::OwnerOnlyAuthFile;
 use smith_config::credential::CredentialRef;
 use smith_config::model::{ConfigFile, KIND_CHATGPT_RESPONSES};
@@ -12,13 +13,17 @@ use smith_config::setup::is_chatgpt_auth_entry;
 use smith_runtime::chatgpt::{ChatGptAccountLabel, ChatGptTokenBundle};
 use smith_tui::ResourceEntry;
 
-fn inspect<'a>(
+pub(super) fn bundles<'a>(
     user_dir: &Path,
     references: impl Iterator<Item = &'a str>,
-) -> Result<BTreeMap<String, ChatGptAccountLabel>> {
+) -> Result<BTreeMap<String, ChatGptTokenBundle>> {
     let entries = references
         .map(|reference| match CredentialRef::parse(reference) {
-            Ok(CredentialRef::AuthFile { entry }) if is_chatgpt_auth_entry(&entry) => Ok(entry),
+            Ok(CredentialRef::AuthFile { entry })
+                if is_chatgpt_auth_entry(&entry) && reference == reference.trim() =>
+            {
+                Ok(entry)
+            }
             _ => anyhow::bail!("invalid ChatGPT credential reference"),
         })
         .collect::<Result<Vec<_>>>()?;
@@ -28,32 +33,41 @@ fn inspect<'a>(
         .filter_map(|(entry, secret)| {
             let bundle = ChatGptTokenBundle::from_secret(&secret).ok()?;
             let reference = CredentialRef::AuthFile { entry };
-            Some((
-                reference.to_string(),
-                bundle.local_account_label(&reference),
-            ))
+            Some((reference.to_string(), bundle))
         })
         .collect())
 }
 
-/// Decorate only the interactive inventory, never the pool, footer or rotation events.
-pub(super) fn bind(user_dir: &Path, single: Option<&str>, accounts: &mut Vec<ResourceEntry>) {
-    if accounts.is_empty()
-        && let Some(reference) = single
-    {
-        accounts.push(ResourceEntry::new("0", reference, "").active(true));
-    }
-    let Ok(labels) = inspect(user_dir, accounts.iter().map(|row| row.label.as_str())) else {
+/// Bind labels once per inventory, not each time a meter changes.
+pub(super) fn bind(user_dir: &Path, accounts: &mut [ResourceEntry]) {
+    let Ok(saved) = bundles(user_dir, accounts.iter().map(|row| row.label.as_str())) else {
         return;
     };
     for row in accounts {
-        row.chatgpt_account = labels.get(&row.label).cloned();
+        row.chatgpt_account = saved.get(&row.label).and_then(|bundle| {
+            Some(bundle.local_account_label(&CredentialRef::parse(&row.label).ok()?))
+        });
     }
+}
+
+/// All local surfaces share this formatting. The pool's generic percentage
+/// is intentionally removed, including from searchable row descriptions.
+pub(super) fn decorate(
+    row: &mut ResourceEntry,
+    reading: &smith_runtime::chatgpt::UsageReading,
+    now: u64,
+) {
+    row.description.clear();
+    row.chatgpt_account = row
+        .chatgpt_account
+        .take()
+        .map(|label| label.with_usage_plan(reading));
+    row.chatgpt_usage = Some(AccountUsage::new(reading, now));
 }
 
 /// `smith setup account` uses user declarations only. No project, model sync,
 /// terminal session, provider preflight or keychain lookup is needed.
-pub(super) fn print(user_dir: &Path, out: &mut impl Write) -> Result<()> {
+pub(super) async fn print(user_dir: &Path, out: &mut impl Write) -> Result<()> {
     let config = match std::fs::read_to_string(user_dir.join("config.toml")) {
         Ok(text) => ConfigFile::parse(&text)
             .map_err(|_| anyhow::anyhow!("cannot parse Smith user config"))?,
@@ -79,13 +93,44 @@ pub(super) fn print(user_dir: &Path, out: &mut impl Write) -> Result<()> {
         )?;
         return Ok(());
     }
-    let labels = inspect(user_dir, references.iter().copied())?;
+    let mut seen = std::collections::BTreeSet::new();
+    references.retain(|reference| seen.insert(*reference));
+    let saved = bundles(user_dir, references.iter().copied())?;
     for (index, reference) in references.iter().enumerate() {
         write!(out, "{}. ChatGPT · ", index + 1)?;
-        match labels.get(*reference) {
-            Some(label) => writeln!(out, "{}", label.for_terminal())?,
-            None => writeln!(out, "Login unavailable · {reference}")?,
+        let Some(bundle) = saved.get(*reference) else {
+            writeln!(out, "Login unavailable · {reference}")?;
+            continue;
+        };
+        let label = bundle.local_account_label(&CredentialRef::parse(reference)?);
+        let reading = bundle.inspect_usage().await;
+        write_login(
+            out,
+            label,
+            reading.as_ref(),
+            smith_client::time_display::now_ms(),
+        )?;
+    }
+    Ok(())
+}
+
+fn write_login(
+    out: &mut impl Write,
+    label: ChatGptAccountLabel,
+    reading: Option<&smith_runtime::chatgpt::UsageReading>,
+    now: u64,
+) -> Result<()> {
+    if let Some(reading) = reading {
+        writeln!(out, "{}", label.with_usage_plan(reading).for_terminal())?;
+        for line in AccountUsage::new(reading, now).lines() {
+            writeln!(out, "   {line}")?;
         }
+    } else {
+        writeln!(out, "{}", label.for_terminal())?;
+        writeln!(
+            out,
+            "   usage unavailable until the next session (expired token)"
+        )?;
     }
     Ok(())
 }
@@ -124,15 +169,26 @@ pub(crate) mod tests {
             .draw(|frame| smith_tui::draw(frame, app, smith_tui::Theme::new()))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        buffer.content.iter().map(|cell| cell.symbol()).collect()
+        buffer
+            .content
+            .chunks(100)
+            .map(|row| {
+                row.iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
-    #[test]
-    fn setup_account_is_read_only_for_expired_pooled_logins() {
+    #[tokio::test]
+    async fn setup_account_is_read_only_for_expired_pooled_logins() {
         let home = tempfile::tempdir().unwrap();
         let user = home.path().join(".smith");
         let mut out = Vec::new();
-        print(&user, &mut out).unwrap();
+        print(&user, &mut out).await.unwrap();
         assert!(!user.exists());
         assert!(matches!(
             crate::cli::parse(["setup".into(), "account".into()]),
@@ -150,20 +206,34 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
         let auth = user.join("auth.json");
         let before = std::fs::metadata(&auth).unwrap().modified().unwrap();
         out.clear();
-        print(&user, &mut out).unwrap();
+        print(&user, &mut out).await.unwrap();
         assert_eq!(
             std::fs::metadata(&auth).unwrap().modified().unwrap(),
             before
         );
         let expected = concat!(
             "1. ChatGPT · two@example.org · Pro\n",
+            "   usage unavailable until the next session (expired token)\n",
             "2. ChatGPT · one@example.org\n",
+            "   usage unavailable until the next session (expired token)\n",
             "3. ChatGPT · Signed in · email not available · authfile:chatgpt-3 · Team\n",
+            "   usage unavailable until the next session (expired token)\n",
             "4. ChatGPT · Login unavailable · authfile:chatgpt-4\n",
         );
         assert!(out == expected.as_bytes());
     }
 
+    fn reading() -> smith_runtime::chatgpt::UsageReading {
+        smith_runtime::chatgpt::UsageReading::from_payload(br#"{
+            "plan_type":"business",
+            "rate_limit":{
+              "primary_window":{"used_percent":24,"limit_window_seconds":18000,"reset_after_seconds":7500},
+              "secondary_window":{"used_percent":11,"limit_window_seconds":604800,"reset_after_seconds":604800}
+            }
+        }"#, NOW).unwrap()
+    }
+
+    const NOW: u64 = 1_798_459_200_000;
     pub(crate) const CANARY: &str = "private-local@example.org";
 
     pub(crate) async fn inspect_switched_pool(
@@ -184,17 +254,28 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
             None,
         ));
         let mut app = smith_tui::App::new("model", "project");
-        app.set_accounts(crate::resources::account_entries(Some(&pool)));
-        bind(&user, None, &mut app.resources.accounts);
+        app.set_accounts(crate::resources::account_entries(Some(&pool), None));
+        bind(&user, &mut app.resources.accounts);
         app.composer.replace("/account");
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let picker = screen(&app);
         assert!(picker.contains("first@example.org · Plus"));
         assert!(picker.contains("private-local@example.org · Pro"));
+        let mut rows = app.resources.accounts.clone();
+        decorate(&mut rows[0], &Default::default(), NOW);
+        decorate(&mut rows[1], &reading(), NOW);
+        app.set_accounts(rows);
+        let picker = screen(&app);
+        assert!(picker.contains("private-local@example.org · Business"));
+        assert!(picker.contains("5h 24% used · resets"));
+        assert!(picker.contains("weekly 11% used · resets"));
+        assert!(picker.contains("usage unavailable"));
+        assert!(!picker.contains("0% used"));
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         pool.write(|p| p.set_active(1));
-        app.set_accounts(crate::resources::account_entries(Some(&pool)));
-        app.status.account = crate::resources::account_status(Some(&pool));
+        app.set_accounts(crate::resources::account_entries(Some(&pool), None));
+        decorate(&mut app.resources.accounts[1], &reading(), NOW);
+        app.status.account = crate::resources::account_status(Some(&pool), &app.resources.accounts);
         assert!(!screen(&app).contains(CANARY));
         let (_, skills) = crate::skills::SkillContext::compose(
             smith_runtime::skills::SmithSkillSources::new(),
@@ -215,7 +296,10 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
         ))
         .await;
         let status = screen(&app);
-        assert!(status.contains("private-local@example.org · Pro"));
+        assert!(status.contains("private-local@example.org · Business"));
+        assert!(status.contains("weekly 11% used · resets"));
+        assert!(status.contains("5h 24% · weekly 11%"));
+        assert!(!format!("{:?}", app.transcript.blocks()).contains("weekly 11%"));
         assert!(!status.contains("first@example.org"));
         assert!(!format!("{:?}", app.transcript.blocks()).contains(CANARY));
         let diagnostics = crate::local_command::diagnostics::report(&app, host, project);
@@ -231,13 +315,30 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
         let user = home.path().join(".smith");
         store(&user, "chatgpt", "single@example.org", "plus");
         let mut app = smith_tui::App::new("model", "project");
-        bind(&user, Some("authfile:chatgpt"), &mut app.resources.accounts);
+        app.resources.accounts = crate::resources::account_entries(None, Some("authfile:chatgpt"));
+        bind(&user, &mut app.resources.accounts);
         assert!(!screen(&app).contains("single@example.org"));
         assert!(!format!("{:?}", app.resources).contains("single@example.org"));
         app.composer.replace("/account");
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(screen(&app).contains("single@example.org · Plus"));
+        let mut rows = app.resources.accounts.clone();
+        let label = rows[0].chatgpt_account.clone().unwrap();
+        decorate(&mut rows[0], &reading(), NOW);
+        app.set_accounts(rows);
+        app.status.account = crate::resources::account_status(None, &app.resources.accounts);
+        let open = screen(&app);
+        assert!(open.contains("single@example.org · Business"));
+        assert!(open.contains("5h 24% used · resets"));
+        assert!(open.contains("weekly 11% used · resets"));
+        let mut setup = Vec::new();
+        write_login(&mut setup, label, Some(&reading()), NOW).unwrap();
+        let setup = String::from_utf8(setup).unwrap();
+        assert!(setup.starts_with("single@example.org · Business\n   5h 24% used"));
+        assert!(setup.contains("weekly 11% used"));
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert!(!screen(&app).contains("single@example.org"));
+        let closed = screen(&app);
+        assert!(!closed.contains("single@example.org"));
+        assert!(closed.contains("5h 24% · weekly 11%"));
     }
 }

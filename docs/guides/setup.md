@@ -24,15 +24,22 @@ prompts, so tell the user to run it.
 session going.
 
 A successful ChatGPT login names the account you just connected. Use `/status`
-for the active login or `/account` to compare pooled logins. `smith setup account`
-lists them from a shell without opening the TUI, contacting OpenAI, refreshing
-tokens or changing credentials. It works with existing Smith logins.
+for the active login or `/account` to compare logins and their usage windows.
+`smith setup account` lists them from a shell without starting a session. It
+can make one usage request per unexpired login, without refreshing, rewriting or
+switching credentials. For an expired login, start a session to get usage again.
+
+With one login, `/connect chatgpt` lets you add another or replace the stored
+login. With several, choose **Sign in again to one account** and select its
+reference (the email is a hint). The other logins keep their places. To remove
+accounts, choose **Keep only one account**, select the login to keep and review
+the removal list. Enter confirms; Esc goes back without removing anything.
 
 These local displays show `name@example.com · Pro` when available, or the email
 alone if the plan is unknown. With no usable email, Smith shows `Signed in ·
 email not available`, the credential reference and any known plan. Treat the
 output as private when sharing a terminal or screenshot. The label is a hint
-from the stored token, not proof of identity or subscription access.
+from the stored token and usage response, not proof of identity or subscription access.
 
 You may also write the provider table yourself, as long as you use a
 credential *reference* and not a secret:

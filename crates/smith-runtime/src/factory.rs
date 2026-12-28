@@ -82,11 +82,12 @@ use agent_runtime::registry::RegistryRevision;
 use agent_runtime::runtime::{Runtime, RuntimeBuilder};
 use agent_runtime_core::approval::{AllowAll, ApprovalPolicy, DenyAll};
 use agent_runtime_core::artifact::ArtifactStore;
+#[cfg(test)]
 use agent_runtime_core::cancel::Cancellation;
 use agent_runtime_core::catalog::{Modality, ModelLimits, ModelRecord};
 use agent_runtime_core::catalog::{ModelCatalogSource, ModelProfileError, ResolvedModelProfile};
 use agent_runtime_core::checkpoint::{CHECKPOINT_SCHEMA_VERSION, CheckpointStore};
-use agent_runtime_core::clock::{Clock, Deadline, SystemClock};
+use agent_runtime_core::clock::{Clock, SystemClock};
 use agent_runtime_core::error::RuntimeError;
 use agent_runtime_core::interaction::{InteractionBroker, InteractionReadiness};
 use agent_runtime_core::observer::EventObserver;
@@ -158,9 +159,7 @@ use crate::reasoning::{
     resolve_reasoning_policy,
 };
 use crate::renewable::{BundleRefresher, RenewableBundle, RenewableMemberSources};
-use crate::rotation::{
-    PoolCredentialSource, PoolMemberSources, PooledProvider, SharedPool, StaticMemberSources,
-};
+use crate::rotation::{PoolCredentialSource, PooledProvider, SharedPool, StaticMemberSources};
 use crate::skills::{ResolvedSmithSkills, SkillIndexEntry, SmithSkillSources};
 use crate::summary::{
     SemanticSummaryRuntimePolicy, SmithProviderSummaryModel, SmithSemanticSummaryConfig,
@@ -753,6 +752,7 @@ impl fmt::Debug for RuntimePolicy {
 /// A built runtime, the policy it was built from, and the surface that asked.
 #[derive(Debug, Clone)]
 pub struct SmithRuntime {
+    chatgpt_usage: Option<Arc<crate::chatgpt::ChatGptUsage>>,
     summary_instructions: Option<Arc<crate::summary::SummaryInstructions>>,
     runtime: Runtime,
     policy: Arc<RuntimePolicy>,
@@ -783,6 +783,11 @@ impl SmithRuntime {
     /// The shared runtime. Cheap to clone; sessions start from it.
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// Local account meter; absent on routes without ChatGPT inspection.
+    pub fn chatgpt_usage(&self) -> Option<&Arc<crate::chatgpt::ChatGptUsage>> {
+        self.chatgpt_usage.as_ref()
     }
 
     /// What this composition mapped onto the shared builder.

@@ -672,6 +672,11 @@ fn entry_view_capped(
                     theme,
                 ));
             }
+            if let Some(usage) = &entry.chatgpt_usage {
+                for line in usage.lines() {
+                    lines.extend(indented_words(line, width, 2, tone, theme));
+                }
+            }
             if chosen {
                 let detail = if picker.numbered {
                     let extra = entry.selected_detail();

@@ -13,6 +13,7 @@ use smith_config::credential::{CredentialEnrollmentBackend, KeychainError};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod account_usage;
 mod image_cache;
 mod system_placement;
 
@@ -251,8 +252,9 @@ fn usage_payload_maps_windows_and_treats_zero_delay_as_filler() {
         },
         "credits": {"has_credits": true, "unlimited": false},
     });
-    let snapshot =
-        usage_snapshot_from_json(&serde_json::to_vec(&body).expect("encodes")).expect("parses");
+    let snapshot = usage_from_json(&serde_json::to_vec(&body).expect("encodes"))
+        .expect("parses")
+        .snapshot;
     assert_eq!(snapshot.windows.len(), 2);
     assert_eq!(snapshot.windows[0].id.as_deref(), Some("primary"));
     assert_eq!(snapshot.windows[0].used_percent, Some(42.0));
@@ -267,8 +269,9 @@ fn usage_payload_maps_windows_and_treats_zero_delay_as_filler() {
 #[test]
 fn usage_payload_without_rate_limit_reads_as_unmeasured() {
     let body = json!({"plan_type": "plus"});
-    let snapshot =
-        usage_snapshot_from_json(&serde_json::to_vec(&body).expect("encodes")).expect("parses");
+    let snapshot = usage_from_json(&serde_json::to_vec(&body).expect("encodes"))
+        .expect("parses")
+        .snapshot;
     assert!(snapshot.is_empty());
 }
 
@@ -1349,10 +1352,14 @@ impl HttpTransport for TurnRoutingTransport {
         let body = b"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n".to_vec();
         Ok(agent_runtime::provider::transport::HttpResponse {
             status: 200,
-            headers: vec![(
-                "x-codex-turn-state".into(),
-                format!("route-{}", requests.len()),
-            )],
+            headers: vec![
+                (
+                    "x-codex-turn-state".into(),
+                    format!("route-{}", requests.len()),
+                ),
+                ("x-codex-primary-used-percent".into(), "24".into()),
+                ("x-codex-primary-window-minutes".into(), "300".into()),
+            ],
             body: Box::pin(futures_util::stream::once(async move { Ok(body) })),
         })
     }

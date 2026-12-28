@@ -2,9 +2,9 @@ use super::{
     Action, ApprovalPrompt, CancelReason, Context, InteractiveExit, KeyCode, KeyEventKind,
     KeyModifiers, LocalResult, LocalShellIdentity, MouseOutcome, NoticeKind, RecoveryAction,
     RecoveryReport, Result, RotationPrompt, SessionControl, SubmissionTarget, TermEvent, TuiLoop,
-    account_entries, account_status, attach_from_clipboard, copy_selection_to_clipboard,
-    dispatch_prepared_with_materialization, follow_up_agent, handle_local_command, local_command,
-    reconfigure_exit, resume_agent, start_agent, start_local_shell, start_review, switch_account,
+    attach_from_clipboard, copy_selection_to_clipboard, dispatch_prepared_with_materialization,
+    follow_up_agent, handle_local_command, local_command, reconfigure_exit, resume_agent,
+    start_agent, start_local_shell, start_review, switch_account, update_accounts,
 };
 
 impl TuiLoop<'_> {
@@ -308,9 +308,7 @@ impl TuiLoop<'_> {
                 {
                     Some(notice) => {
                         self.app.transcript.push_notice(NoticeKind::Account, notice);
-                        self.app
-                            .set_accounts(account_entries(self.credential_pool.as_ref()));
-                        self.app.status.account = account_status(self.credential_pool.as_ref());
+                        update_accounts(&mut self.app, self.host, self.credential_pool.as_ref());
                     }
                     None => self
                         .app

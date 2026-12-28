@@ -53,6 +53,7 @@ mod tests {
             profile: "dev".to_owned(),
             provider: "local".to_owned(),
             chatgpt_account: None,
+            chatgpt_usage: None,
             model: "gpt-5.3".to_owned(),
             permission: "ask".to_owned(),
             reasoning: "provider default".to_owned(),

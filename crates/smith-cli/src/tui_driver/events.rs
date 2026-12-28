@@ -1,9 +1,8 @@
 use super::{
     AgentSnapshot, ChildId, ChildPhase, EventEnvelope, InteractiveExit, LocalOutcome, NoticeKind,
-    Result, RunningTaskSummary, RuntimeEvent, SubmissionTarget, TuiLoop, VecDeque, account_entries,
-    account_status, change_notice, compact_command_hint, dispatch_prepared_with_materialization,
-    remember_active_account, resolve_child_usage_binding, subscribe_to_child,
-    tool_call_for_display,
+    Result, RunningTaskSummary, RuntimeEvent, SubmissionTarget, TuiLoop, VecDeque, change_notice,
+    compact_command_hint, dispatch_prepared_with_materialization, remember_active_account,
+    resolve_child_usage_binding, subscribe_to_child, tool_call_for_display, update_accounts,
 };
 
 impl TuiLoop<'_> {
@@ -410,6 +409,13 @@ impl TuiLoop<'_> {
     }
 
     pub(super) fn on_spinner(&mut self) {
+        if let Some(usage) = self.host.runtime().chatgpt_usage() {
+            let minute = smith_client::time_display::now_ms() / 60_000;
+            if usage.take_changed() || self.account_minute != minute {
+                self.account_minute = minute;
+                self.dirty = true;
+            }
+        }
         let exit_hint_expired = self.app.expire_ctrl_c_exit_hint();
         // Rows retire while the session is idle — that is the whole
         // point of them retiring — so this cannot ride on `tick`,
@@ -475,10 +481,10 @@ impl TuiLoop<'_> {
         // rotation the runtime performed, a snapshot that arrived
         // mid-turn — and a footer refreshed only on manual switches
         // would keep naming an account the session had already left.
+        if self.credential_pool.is_some() || self.host.runtime().chatgpt_usage().is_some() {
+            update_accounts(&mut self.app, self.host, self.credential_pool.as_ref());
+        }
         if self.credential_pool.is_some() {
-            self.app.status.account = account_status(self.credential_pool.as_ref());
-            self.app
-                .set_accounts(account_entries(self.credential_pool.as_ref()));
             // Rotation happens inside the runtime, which cannot reach
             // user-scope state, so the account it moved to is
             // remembered here. `remember` reports whether anything

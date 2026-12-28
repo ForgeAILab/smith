@@ -30,11 +30,15 @@ use crate::config_command::prepare;
 use crate::screen_runner::{EffectCancellation, ScreenContext, ScreenResult, ScreenSession};
 use crate::{chatgpt, setup};
 
+mod accounts;
+
 /// How `/connect` proceeds for a login-kind provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConnectMode {
-    /// First connection, or an explicit replacement of whatever is stored.
+    /// First connection, or an explicit replacement for other login kinds.
     Replace,
+    /// Replace only the selected slot; the provider declaration stays intact.
+    Renew { reference: String },
     /// Keep the stored login(s) and add another account to the pool.
     Add {
         /// The references already declared, in pool order.
@@ -152,29 +156,39 @@ struct ReviewedLogin {
 /// both halves back; a caller without one accepts immediately.
 async fn publish_login(
     user_dir: &Path,
-    display: &str,
+    existing: Option<&[String]>,
     reference: &CredentialRef,
     secret: Secret,
     patch: &ConfigFile,
     session: &mut ScreenSession<'_>,
 ) -> Result<FlowOutcome<PublishedLogin>> {
-    let reviewed = match review_login(user_dir, display, patch, session).await? {
+    let display = "ChatGPT";
+    let reviewed = match review_login(user_dir, display, Some(reference), patch, session).await? {
         FlowOutcome::Completed(reviewed) => reviewed,
         FlowOutcome::Back => return Ok(FlowOutcome::Back),
         FlowOutcome::Cancelled => return Ok(FlowOutcome::Cancelled),
     };
+    // The browser ceremony may outlive a concurrent edit. Check the roster
+    // the user saw as well as the config transaction's own commit guard.
+    accounts::check_roster(user_dir, existing)?;
     publish_reviewed_login(reviewed, display, reference, secret, session).await
 }
 
 async fn review_login(
     user_dir: &Path,
     display: &str,
+    slot: Option<&CredentialRef>,
     patch: &ConfigFile,
     session: &mut ScreenSession<'_>,
 ) -> Result<FlowOutcome<ReviewedLogin>> {
     let prepared = prepare_user_config_edit(user_dir, patch)
         .with_context(|| format!("preparing the {display} connection configuration"))?;
-    let preview = prepared.preview();
+    let mut preview = prepared.preview();
+    if let Some(slot) = slot {
+        preview.push_str(&format!(
+            "Store the new login in {slot}. Other accounts will not change.\n"
+        ));
+    }
     let title = if display == "ChatGPT" {
         "Connect ChatGPT · experimental".to_owned()
     } else {
@@ -468,6 +482,7 @@ fn login_patch_section(
     entry_prefix: &str,
 ) -> (String, ProviderSection) {
     match mode {
+        ConnectMode::Renew { reference } => (reference.clone(), ProviderSection::default()),
         ConnectMode::Replace => (
             fixed_reference.to_owned(),
             ProviderSection {
@@ -551,7 +566,7 @@ async fn connect_xai(
         }
         // Review before OAuth so browser approval cannot leave a new token
         // waiting in memory for an easily missed second confirmation.
-        let reviewed = match review_login(&user_dir, "xAI", &patch, session).await? {
+        let reviewed = match review_login(&user_dir, "xAI", None, &patch, session).await? {
             FlowOutcome::Completed(reviewed) => reviewed,
             FlowOutcome::Back if existing.is_some() => continue,
             FlowOutcome::Back | FlowOutcome::Cancelled => return Ok(FlowOutcome::Cancelled),
@@ -635,10 +650,13 @@ pub(super) async fn connect_chatgpt_from_setup(
     from_setup: bool,
 ) -> Result<FlowOutcome<Vec<String>>> {
     let existing = existing_login_references(&user_dir, CHATGPT_PROVIDER, KIND_CHATGPT_RESPONSES);
+    if let Some(existing) = &existing {
+        accounts::validate_references(existing)?;
+    }
     let mut account_picker = existing.as_ref().map(|existing| {
         ResourcePicker::choices(
             "Connect ChatGPT · already connected",
-            connect_mode_entries(existing.len()),
+            accounts::choices(existing.len()),
             "No connection choices",
         )
         .with_back(from_setup)
@@ -662,10 +680,34 @@ pub(super) async fn connect_chatgpt_from_setup(
                     .await?
                 {
                     ScreenResult::Outcome(FlowOutcome::Completed(choice)) => {
-                        let Some(mode) = connect_mode_from_choice(&choice, existing) else {
-                            return Ok(FlowOutcome::Cancelled);
-                        };
-                        mode
+                        match choice.as_str() {
+                            "renew" | "keep" if existing.len() > 1 => {
+                                let keep = choice == "keep";
+                                let Some(reference) =
+                                    accounts::select(&user_dir, existing, keep, session).await?
+                                else {
+                                    continue;
+                                };
+                                if keep {
+                                    match accounts::keep_only(
+                                        &user_dir, existing, &reference, session,
+                                    )
+                                    .await?
+                                    {
+                                        FlowOutcome::Back => continue,
+                                        outcome => return Ok(outcome),
+                                    }
+                                }
+                                ConnectMode::Renew { reference }
+                            }
+                            "replace" if existing.len() == 1 => ConnectMode::Renew {
+                                reference: existing[0].clone(),
+                            },
+                            "add" => ConnectMode::Add {
+                                existing: existing.clone(),
+                            },
+                            _ => return Ok(FlowOutcome::Cancelled),
+                        }
                     }
                     ScreenResult::Outcome(FlowOutcome::Back) => {
                         return Ok(FlowOutcome::Back);
@@ -692,18 +734,7 @@ pub(super) async fn connect_chatgpt_from_setup(
         // storage before anything is committed on its behalf.
         smith_runtime::chatgpt::ChatGptTokenBundle::from_secret(&secret)
             .context("the completed ChatGPT login did not produce a storable bundle")?;
-        let (reference, section) = login_patch_section(
-            &mode,
-            KIND_CHATGPT_RESPONSES,
-            CHATGPT_ENDPOINT,
-            CHATGPT_CREDENTIAL,
-            "chatgpt",
-        );
-        let reference = CredentialRef::parse(&reference).map_err(|error| anyhow::anyhow!(error))?;
-        let mut patch = ConfigFile {
-            providers: BTreeMap::from([(CHATGPT_PROVIDER.to_owned(), section)]),
-            ..ConfigFile::default()
-        };
+        let (reference, mut patch) = accounts::login_patch(&mode)?;
         if !model_configured {
             patch.models.insert(
                 format!("{CHATGPT_PROVIDER}/{}", CHATGPT_TERRA.model),
@@ -745,7 +776,16 @@ pub(super) async fn connect_chatgpt_from_setup(
             enroller,
             receipt,
             preview,
-        } = match publish_login(&user_dir, "ChatGPT", &reference, secret, &patch, session).await? {
+        } = match publish_login(
+            &user_dir,
+            existing.as_deref(),
+            &reference,
+            secret,
+            &patch,
+            session,
+        )
+        .await?
+        {
             FlowOutcome::Completed(published) => published,
             FlowOutcome::Back => {
                 previous_mode = Some(mode);
@@ -889,6 +929,114 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[tokio::test]
+    async fn chatgpt_renew_one_slot_then_cancel_and_confirm_removals() {
+        use crate::chatgpt_accounts::tests::fixture;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".smith");
+        let auth = Arc::new(OwnerOnlyAuthFile::new(&dir));
+        let first = fixture("one@example.org", "plus");
+        auth.store("chatgpt", &first).unwrap();
+        auth.store("chatgpt-2", &fixture("two@example.org", "team"))
+            .unwrap();
+        let config = dir.join("config.toml");
+        let original = r#"[providers.chatgpt]
+kind = "chatgpt-responses"
+credentials = ["authfile:chatgpt", "authfile:chatgpt-2"] # order matters
+rotate_at_percent = 90
+"#;
+        fs::write(&config, original).unwrap();
+        let existing =
+            existing_login_references(&dir, CHATGPT_PROVIDER, KIND_CHATGPT_RESPONSES).unwrap();
+        assert_eq!(accounts::choices(1), connect_mode_entries(1));
+        assert_eq!(
+            accounts::choices(2)
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["add", "renew", "keep"]
+        );
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
+        let events = futures_util::stream::iter(
+            [KeyCode::Down, KeyCode::Enter, KeyCode::Enter]
+                .map(|code| Ok(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))),
+        )
+        .chain(futures_util::stream::pending());
+        let mut session = ScreenSession::testing(&mut terminal, events);
+        let reference = accounts::select(&dir, &existing, false, &mut session)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reference, existing[1]);
+        let (target, patch) = accounts::login_patch(&ConnectMode::Renew { reference }).unwrap();
+        let FlowOutcome::Completed(mut reviewed) =
+            review_login(&dir, "ChatGPT", Some(&target), &patch, &mut session)
+                .await
+                .unwrap()
+        else {
+            panic!("review")
+        };
+        reviewed.enroller = CredentialEnroller::with_backends(Arc::new(NoKeychain), auth.clone());
+        // Even an identical email does not redirect the write to the first slot.
+        let replacement = fixture("one@example.org", "pro");
+        let FlowOutcome::Completed(published) = publish_reviewed_login(
+            reviewed,
+            "ChatGPT",
+            &target,
+            replacement.clone(),
+            &mut session,
+        )
+        .await
+        .unwrap() else {
+            panic!("publish")
+        };
+        published.committed.accept();
+        assert!(auth.read("chatgpt").unwrap().as_ref() == Some(&first));
+        assert!(auth.read("chatgpt-2").unwrap().as_ref() == Some(&replacement));
+        assert_eq!(fs::read_to_string(&config).unwrap(), original);
+        drop(session);
+        for key in [KeyCode::Esc, KeyCode::Enter] {
+            let events = futures_util::stream::iter([Ok(Event::Key(KeyEvent::new(
+                key,
+                KeyModifiers::NONE,
+            )))]);
+            let mut session = ScreenSession::testing(&mut terminal, events);
+            let outcome = accounts::keep_only(&dir, &existing, &existing[1], &mut session)
+                .await
+                .unwrap();
+            drop(session);
+            let screen = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(screen.contains("authfile:chatgpt · one@example.org"));
+            if key == KeyCode::Esc {
+                assert!(matches!(outcome, FlowOutcome::Back));
+                assert_eq!(fs::read_to_string(&config).unwrap(), original);
+                assert!(auth.read("chatgpt").unwrap().is_some());
+            } else {
+                assert!(matches!(outcome, FlowOutcome::Completed(_)));
+                assert!(auth.read("chatgpt").unwrap().is_none());
+                assert!(auth.read("chatgpt-2").unwrap().as_ref() == Some(&replacement));
+                let saved = ConfigFile::parse(&fs::read_to_string(&config).unwrap()).unwrap();
+                assert_eq!(
+                    saved.providers[CHATGPT_PROVIDER].credential.as_ref(),
+                    Some(&existing[1])
+                );
+                assert!(
+                    saved.providers[CHATGPT_PROVIDER]
+                        .rotate_at_percent
+                        .is_none()
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn reviewed_login_saves_replacement_without_post_login_input() {
         check_login_publication(false).await;
@@ -922,7 +1070,7 @@ mod tests {
         .chain(futures_util::stream::pending());
         let mut session = ScreenSession::testing(&mut terminal, events);
         let FlowOutcome::Completed(mut reviewed) =
-            review_login(&user_dir, "xAI", &patch, &mut session)
+            review_login(&user_dir, "xAI", None, &patch, &mut session)
                 .await
                 .unwrap()
         else {

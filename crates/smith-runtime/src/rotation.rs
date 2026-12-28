@@ -172,6 +172,26 @@ impl PoolCredentialSource {
             .get(&position)
             .cloned()
     }
+
+    /// Resolve a fixed position without moving the active member. Usage probes
+    /// and ordinary calls share the very same renewable source, even on a race.
+    pub(crate) async fn member_source(
+        &self,
+        position: usize,
+        reference: &str,
+    ) -> Result<Arc<dyn ProviderCredentialSource>, ProviderCredentialError> {
+        if let Some(source) = self.cached(position) {
+            return Ok(source);
+        }
+        let source = self.members.build(position, reference).await?;
+        Ok(self
+            .sources
+            .lock()
+            .expect("member sources poisoned")
+            .entry(position)
+            .or_insert(source)
+            .clone())
+    }
 }
 
 #[async_trait]
@@ -194,18 +214,7 @@ impl ProviderCredentialSource for PoolCredentialSource {
         });
         let reference = reference.ok_or(ProviderCredentialError::Unavailable)?;
 
-        let source = match self.cached(position) {
-            Some(source) => source,
-            None => {
-                let source = self.members.build(position, &reference).await?;
-                self.sources
-                    .lock()
-                    .expect("member sources poisoned")
-                    .insert(position, source.clone());
-                source
-            }
-        };
-
+        let source = self.member_source(position, &reference).await?;
         let lease = source
             .acquire(target, minimum_validity_ms, cancel, deadline)
             .await?;

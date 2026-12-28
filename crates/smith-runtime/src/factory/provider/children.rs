@@ -284,6 +284,7 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
                 command: command.map(|command| command.provider),
             },
             Some(&mut image_binding),
+            None,
         )?;
         let provider = Arc::new(crate::image_fitting::ImageFittingProvider::new(
             provider,

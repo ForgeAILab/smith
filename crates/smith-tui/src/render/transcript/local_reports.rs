@@ -37,6 +37,14 @@ pub(in crate::render) fn render_status_card(
         ("project", report.project.clone()),
         ("Git", report.git.clone()),
     ];
+    if let Some(usage) = &report.chatgpt_usage {
+        for (i, line) in usage.lines().iter().enumerate() {
+            fields.insert(
+                3 + i,
+                (if i == 0 { "plan usage" } else { "" }, line.clone()),
+            );
+        }
+    }
     if let Some(account) = &report.chatgpt_account {
         fields.insert(3, ("account", account.for_terminal().to_owned()));
     }

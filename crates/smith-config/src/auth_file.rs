@@ -77,6 +77,18 @@ impl OwnerOnlyAuthFile {
         Ok((root, root.join(AUTH_FILE_NAME), root.join(AUTH_LOCK_NAME)))
     }
 
+    /// Remove the reviewed set in one owner-only document replacement. A
+    /// failed write must not leave a partially disconnected pool.
+    pub fn remove_entries(&self, entries: &[String]) -> Result<(), AuthFileError> {
+        self.with_document(|document| {
+            let before = document.credentials.len();
+            for entry in entries {
+                document.credentials.remove(entry);
+            }
+            Ok(((), document.credentials.len() != before))
+        })
+    }
+
     /// Inspect selected entries from one atomic snapshot. Unlike normal credential
     /// resolution this must not create directories or locks or repair permissions.
     /// Writers publish by rename, so an open descriptor sees one complete version.

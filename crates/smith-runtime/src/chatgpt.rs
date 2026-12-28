@@ -49,6 +49,7 @@ pub use crate::renewable::{BundleRefresher, RenewableBundle, RenewableCredential
 mod decoding;
 mod display;
 mod encoding;
+mod monitor;
 mod oauth;
 mod provider;
 mod usage;
@@ -59,9 +60,11 @@ use encoding::{response_items, response_tool_choice, response_tool_names};
 use encoding::{response_wire_tool_name, valid_response_tool_name};
 use usage::codex_rate_limit_snapshot;
 #[cfg(test)]
-use usage::usage_snapshot_from_json;
+use usage::usage_from_json;
 
 pub use display::ChatGptAccountLabel;
+pub(crate) use monitor::UsageSource;
+pub use monitor::{ChatGptUsage, UsageReading};
 pub use oauth::{
     BrowserAuthorization, ChatGptOAuthClient, DeviceAuthorization, browser_authorization_url,
 };

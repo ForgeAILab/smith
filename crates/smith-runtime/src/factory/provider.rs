@@ -99,6 +99,7 @@ struct ImageBackendBinding {
 }
 
 pub(super) struct ProviderStage {
+    pub(super) chatgpt_usage: Option<Arc<crate::chatgpt::ChatGptUsage>>,
     pub(super) provider: Arc<dyn Provider>,
     pub(super) image_binding: Option<smith_module::ImageBinding>,
 }
@@ -121,6 +122,7 @@ pub(super) fn construct_runtime(
     // adapter never consulted.
     let pool = credentials::credential_pool_for(request);
     let mut image_binding = None;
+    let mut chatgpt_usage = None;
     let provider = match request.provider.clone() {
         Some(provider) => provider,
         None => adapter::construct(
@@ -135,6 +137,7 @@ pub(super) fn construct_runtime(
                 command,
             },
             Some(&mut image_binding),
+            Some(&mut chatgpt_usage),
         )?,
     };
     let provider = Arc::new(crate::image_fitting::ImageFittingProvider::new(
@@ -168,6 +171,7 @@ pub(super) fn construct_runtime(
             chatgpt: binding.chatgpt,
         });
     Ok(ProviderStage {
+        chatgpt_usage,
         provider: credentials::apply_credential_pool(request, provider, pool),
         image_binding: module_image_binding,
     })

@@ -5,7 +5,10 @@ use super::{ChatGptTokenBundle, CredentialRef, Value, fmt, jwt_claims};
 
 /// Terminal-only label. No serialization or implicit string formatting.
 #[derive(Clone, PartialEq, Eq)]
-pub struct ChatGptAccountLabel(String);
+pub struct ChatGptAccountLabel {
+    text: String,
+    name_len: usize,
+}
 
 impl fmt::Debug for ChatGptAccountLabel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -16,7 +19,17 @@ impl fmt::Debug for ChatGptAccountLabel {
 impl ChatGptAccountLabel {
     /// Only for local account, status and successful login displays.
     pub fn for_terminal(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// Prefer only an allowlisted plan from this login's usage response.
+    pub fn with_usage_plan(mut self, usage: &super::UsageReading) -> Self {
+        if let Some(plan) = usage.plan {
+            self.text.truncate(self.name_len);
+            self.text.push_str(" · ");
+            self.text.push_str(plan);
+        }
+        self
     }
 }
 
@@ -37,11 +50,15 @@ impl ChatGptTokenBundle {
             || format!("Signed in · email not available · {reference}"),
             str::to_owned,
         );
+        let name_len = label.len();
         if let Some(plan) = plan {
             label.push_str(" · ");
             label.push_str(plan);
         }
-        ChatGptAccountLabel(label)
+        ChatGptAccountLabel {
+            text: label,
+            name_len,
+        }
     }
 }
 
@@ -72,7 +89,7 @@ fn safe_email(email: &str) -> bool {
 }
 
 // Keep terminal output independent of arbitrary strings in the plan claim.
-fn plan_name(raw: &str) -> Option<&'static str> {
+pub(super) fn plan_name(raw: &str) -> Option<&'static str> {
     if raw.len() > 40 {
         return None;
     }

@@ -305,10 +305,12 @@ checkpoints, persistence, cancellation, recovery, events, and usage remain in
 force. No Codex executable or another client's auth cache is used.
 
 **Which ChatGPT account am I using?** `/status` shows the active email and
-plan (for example `name@example.com · Pro`). `/account` lists each login,
-including pooled accounts, and `/connect chatgpt` confirms the one you added.
-Run `smith setup account` from a shell to list stored logins without a TUI,
-network request or credential refresh. Existing Smith logins work as-is.
+plan (for example `name@example.com · Pro`) and each measured usage window.
+The footer shows compact active meters. `/account` lists every login, even
+if there is only one. `/connect chatgpt` can renew one named login without
+replacing the others; keeping just one requires confirming the removals.
+Run `smith setup account` to inspect stored logins from a shell. It can request
+usage once per valid login, but never refreshes or writes credentials.
 A missing plan leaves the email alone. If the email is unavailable, Smith shows
 `Signed in · email not available`, the reference and any known plan. These
 local labels are private display hints, not verified identities or part of

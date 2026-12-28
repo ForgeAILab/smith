@@ -766,7 +766,11 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
             slot,
         }
     }));
+    if let Some(usage) = &provider_stage.chatgpt_usage {
+        usage.refresh();
+    }
     Ok(SmithRuntime {
+        chatgpt_usage: provider_stage.chatgpt_usage,
         summary_instructions: request
             .semantic_summary
             .as_ref()

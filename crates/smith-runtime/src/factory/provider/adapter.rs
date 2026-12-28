@@ -333,6 +333,7 @@ pub(super) fn construct(
     profile: &ResolvedModelProfile,
     inputs: ProviderConstructionInputs<'_>,
     image_binding: Option<&mut Option<ImageBackendBinding>>,
+    usage_binding: Option<&mut Option<Arc<crate::chatgpt::ChatGptUsage>>>,
 ) -> Result<Arc<dyn Provider>, FactoryError> {
     let ProviderConstructionInputs {
         endpoint,
@@ -512,25 +513,21 @@ pub(super) fn construct(
                 request.persistence_redactor.clone(),
                 Arc::new(SystemClock),
             )) as Arc<dyn ProviderCredentialSource>;
-            if let Some(pool) = pool {
-                let members = request.credentials.clone().map(|resolver| {
-                    Arc::new(RenewableMemberSources::new(
-                        resolver,
-                        target.clone(),
-                        refresher.clone(),
-                        request.persistence_redactor.clone(),
-                    )) as Arc<dyn PoolMemberSources>
-                });
-                credentials::spawn_chatgpt_usage_probe(
-                    pool.clone(),
-                    members,
-                    active.clone(),
-                    target.clone(),
-                    account_id.clone(),
-                );
-            }
-            let source =
+            let (source, pooled) =
                 credentials::renewable_credential_source(request, pool, &target, refresher, active);
+            let mut usage = None;
+            if let Some(binding) = usage_binding
+                && (request.surface == HostSurface::Terminal
+                    || (request.surface == HostSurface::Headless && pool.is_some()))
+            {
+                use crate::chatgpt::{ChatGptUsage, UsageSource};
+                let sources = match (pool, pooled) {
+                    (Some(pool), Some(members)) => UsageSource::Pool(pool.clone(), members),
+                    _ => UsageSource::Single(source.clone()),
+                };
+                usage = Some(ChatGptUsage::new(sources, target.clone()));
+                *binding = usage.clone();
+            }
             if let Some(binding) = image_binding {
                 remember_image_binding(
                     binding,
@@ -550,9 +547,9 @@ pub(super) fn construct(
                 account_id,
             )
             .map_err(FactoryError::Transport)?;
-            Ok(Arc::new(ChatGptProvider::new(
-                transport, config, target, source,
-            )))
+            Ok(Arc::new(
+                ChatGptProvider::new(transport, config, target, source).with_usage(usage),
+            ))
         }
         Adapter::XaiResponses => {
             let transport = ReqwestTransport::new(request.transport.clone())
@@ -607,7 +604,7 @@ pub(super) fn construct(
                 request.persistence_redactor.clone(),
                 Arc::new(SystemClock),
             )) as Arc<dyn ProviderCredentialSource>;
-            let source =
+            let (source, _) =
                 credentials::renewable_credential_source(request, pool, &target, refresher, active);
             let provider =
                 ResponsesProvider::with_credential_source(transport, config, target, source)

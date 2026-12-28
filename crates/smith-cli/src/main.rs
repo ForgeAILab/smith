@@ -135,8 +135,9 @@ async fn execute(command: Command) -> Result<u8> {
         Command::SetupAccount => {
             chatgpt_accounts::print(
                 &smith_config::credential::user_state_root()?,
-                &mut std::io::stdout().lock(),
-            )?;
+                &mut std::io::stdout(),
+            )
+            .await?;
             Ok(0)
         }
         Command::Setup(args) => {

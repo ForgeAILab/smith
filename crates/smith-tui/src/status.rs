@@ -45,6 +45,8 @@ pub struct AccountStatus {
     pub label: String,
     /// Server-reported consumption, absent when nothing measured it.
     pub used_percent: Option<f64>,
+    /// Local window meters, including single ChatGPT logins.
+    pub chatgpt_usage: Option<smith_client::account_usage::AccountUsage>,
 }
 
 /// Declared MCP servers that have not settled yet.
@@ -84,9 +86,7 @@ impl McpStatus {
 /// The header's model of session status.
 #[derive(Debug, Clone)]
 pub struct Status {
-    /// The credential-pool account serving attempts, when the provider
-    /// declares a pool. Absent for a single-credential provider, which has no
-    /// account to disambiguate.
+    /// The active account for a pool or a single ChatGPT login.
     pub account: Option<AccountStatus>,
     /// What the agent is doing.
     pub activity: Activity,
@@ -110,6 +110,9 @@ impl Status {
     /// measurement of one session. Adjacent, never merged.
     pub fn render_account_footer(&self) -> Option<String> {
         let account = self.account.as_ref()?;
+        if let Some(usage) = &account.chatgpt_usage {
+            return Some(usage.compact().to_owned());
+        }
         Some(match account.used_percent {
             Some(percent) => format!("{} {}%", account.label, percent.round() as i64),
             // Unknown stays unknown: the account is named, its consumption is
@@ -154,6 +157,7 @@ mod tests {
         assert_eq!(status.render_account_footer(), None, "no pool, no segment");
 
         status.account = Some(AccountStatus {
+            chatgpt_usage: None,
             label: "keychain:smith/work".to_owned(),
             used_percent: Some(82.4),
         });
@@ -167,6 +171,7 @@ mod tests {
     fn an_unmeasured_account_is_named_without_a_number() {
         let mut status = Status::new("gpt-5.3", "~/work");
         status.account = Some(AccountStatus {
+            chatgpt_usage: None,
             label: "keychain:smith/work".to_owned(),
             used_percent: None,
         });
@@ -181,6 +186,7 @@ mod tests {
     fn the_account_meter_is_separate_from_the_context_footer() {
         let mut status = Status::new("gpt-5.3", "~/work");
         status.account = Some(AccountStatus {
+            chatgpt_usage: None,
             label: "keychain:smith/work".to_owned(),
             used_percent: Some(82.0),
         });

@@ -642,6 +642,11 @@ fn remove_alternative_credential_fields(
             .iter()
             .filter(|(_, present)| !*present)
             .map(|(name, _)| *name)
+            // A rotation threshold is invalid without another member.
+            .chain(
+                (section.credential.is_some() && provider_table.contains_key("credentials"))
+                    .then_some("rotate_at_percent"),
+            )
         {
             let Some(previous_item) = provider_table.remove(alternative) else {
                 continue;

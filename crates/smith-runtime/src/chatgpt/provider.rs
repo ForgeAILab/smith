@@ -89,6 +89,7 @@ impl Drop for ChatGptProviderConfig {
 
 /// Direct ChatGPT Codex Responses provider over Smith's normal runtime loop.
 pub struct ChatGptProvider<T: HttpTransport> {
+    usage: Option<Arc<ChatGptUsage>>,
     transport: T,
     config: ChatGptProviderConfig,
     credential_source: Arc<dyn ProviderCredentialSource>,
@@ -122,6 +123,7 @@ impl<T: HttpTransport> ChatGptProvider<T> {
         credential_source: Arc<dyn ProviderCredentialSource>,
     ) -> Self {
         Self {
+            usage: None,
             transport,
             config,
             credential_source,
@@ -130,6 +132,11 @@ impl<T: HttpTransport> ChatGptProvider<T> {
             clock: Arc::new(SystemClock),
             turn_states: std::sync::Mutex::default(),
         }
+    }
+
+    pub(crate) fn with_usage(mut self, usage: Option<Arc<ChatGptUsage>>) -> Self {
+        self.usage = usage;
+        self
     }
 
     /// Overrides time for deterministic tests.
@@ -457,6 +464,9 @@ impl<T: HttpTransport> Provider for ChatGptProvider<T> {
                 "the ChatGPT Responses request could not be encoded",
             )
         })?;
+        // Bind the observation at acquisition, never to the member active when
+        // a slow response eventually arrives.
+        let position = self.usage.as_ref().map(|usage| usage.active());
         let lease = self.acquire_credential(&ctx).await?;
         let rejected_revision = lease.revision().clone();
         // The lease's account wins over the one frozen at construction: a
@@ -525,6 +535,9 @@ impl<T: HttpTransport> Provider for ChatGptProvider<T> {
             self.record_turn_state(ctx.session.as_str(), &account_id, &response.headers);
         }
         let rate_limits = codex_rate_limit_snapshot(&response.headers);
+        if let (Some(usage), Some(position)) = (&self.usage, position) {
+            usage.observe(position, &rate_limits);
+        }
         let mut bytes = response.body;
         let cancel = ctx.cancel.clone();
         let deadline = ctx.deadline;

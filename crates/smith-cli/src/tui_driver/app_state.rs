@@ -1,9 +1,9 @@
 use super::usage::{resolve_catalog_price, resolve_inventory_price};
 use super::{
     App, AppBinding, CounterKind, GitChanges, HostSession, InteractiveResources, NoticeKind,
-    PresentationOptions, RestoreReport, abbreviate_home, account_status, child_summary_projection,
+    PresentationOptions, RestoreReport, abbreviate_home, child_summary_projection,
     last_session_usage, resolve_price, restore_transcript, restore_usage_with_bindings,
-    runtime_resources,
+    runtime_resources, update_accounts,
 };
 
 pub(super) async fn seed_app(
@@ -258,11 +258,11 @@ async fn seed_host_state(
         policy.harness.as_ref(),
     );
     if policy.provider_kind == smith_config::model::KIND_CHATGPT_RESPONSES {
-        crate::chatgpt_accounts::bind(
-            &policy.user_dir,
+        runtime_resources.accounts = crate::resources::account_entries(
+            resources.credential_pool.as_ref(),
             policy.credential.as_deref(),
-            &mut runtime_resources.accounts,
         );
+        crate::chatgpt_accounts::bind(&policy.user_dir, &mut runtime_resources.accounts);
     }
     runtime_resources.capability_denials = resources.capability_denials.clone();
     app.set_resources(runtime_resources);
@@ -273,7 +273,7 @@ async fn seed_host_state(
             host.session(),
         ));
     app.set_command_catalog(resources.commands.catalog());
-    app.status.account = account_status(resources.credential_pool.as_ref());
+    update_accounts(app, host, resources.credential_pool.as_ref());
     let children = host
         .runtime()
         .delegation()

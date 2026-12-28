@@ -78,9 +78,20 @@ impl App {
         // A meter or active-member update is not a new binding. Keep the local
         // display hints without touching credential storage on every frame.
         for (old, new) in self.resources.accounts.iter_mut().zip(&mut accounts) {
-            if old.id == new.id && old.label == new.label {
+            if old.id == new.id && old.label == new.label && new.chatgpt_account.is_none() {
                 new.chatgpt_account = old.chatgpt_account.take();
             }
+        }
+        // An open picker owns a copy. Preserve its query and cursor, replacing
+        // only the inventory when a background response actually changed it.
+        if let Some(Overlay::ResourcePicker {
+            target: ResourceTarget::Account,
+            picker,
+            ..
+        }) = &mut self.overlay
+            && picker.entries != accounts
+        {
+            picker.entries.clone_from(&accounts);
         }
         self.resources.accounts = accounts;
     }

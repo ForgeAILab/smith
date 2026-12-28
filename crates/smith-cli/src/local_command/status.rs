@@ -49,16 +49,13 @@ pub(super) fn report(app: &App, host: &HostSession, project: &Path) -> StatusRep
         }
     };
 
+    let active = app.resources.accounts.iter().find(|entry| entry.active);
     StatusReport {
         session: host.session().id().to_string(),
         profile: policy.agent_profile.clone(),
         provider: policy.provider_name.clone(),
-        chatgpt_account: app
-            .resources
-            .accounts
-            .iter()
-            .find(|entry| entry.active)
-            .and_then(|entry| entry.chatgpt_account.clone()),
+        chatgpt_account: active.and_then(|entry| entry.chatgpt_account.clone()),
+        chatgpt_usage: active.and_then(|entry| entry.chatgpt_usage.clone()),
         model: policy.model.to_string(),
         permission: diagnostic_label(policy.approval_mode),
         reasoning,

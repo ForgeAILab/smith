@@ -626,6 +626,19 @@ pub(super) fn draw_identity_footer_with_hint(
         _ => app.status.model.clone(),
     };
     let mut identity = vec![Span::styled(model, theme.style(Tone::StatusModel))];
+    // Put usage ahead of optional details so it survives normal-width clipping.
+    if let Some(usage) = app
+        .status
+        .account
+        .as_ref()
+        .and_then(|a| a.chatgpt_usage.as_ref())
+    {
+        push_segment(
+            &mut identity,
+            theme,
+            Span::styled(usage.compact().to_owned(), theme.style(Tone::Dim)),
+        );
+    }
     push_segment(
         &mut identity,
         theme,
@@ -654,7 +667,13 @@ pub(super) fn draw_identity_footer_with_hint(
             Span::styled(reasoning.clone(), theme.style(Tone::Reasoning)),
         );
     }
-    if let Some(account) = app.status.render_account_footer() {
+    if app
+        .status
+        .account
+        .as_ref()
+        .is_some_and(|a| a.chatgpt_usage.is_none())
+        && let Some(account) = app.status.render_account_footer()
+    {
         push_segment(
             &mut identity,
             theme,
