@@ -948,7 +948,7 @@ impl App {
                             // visible where the user typed: the panel row and
                             // the child's own view carry the same state.
                             self.transcript.push_error(format!(
-                                "`{agent}` is {}; it takes a follow-up once it settles{}",
+                                "`{agent}` is {}; it cannot accept a follow-up{}",
                                 existing.state.label(),
                                 if existing.state.is_resumable() {
                                     ", and `/agent resume <id>` continues its exact checkpoint"
@@ -967,13 +967,18 @@ impl App {
                             None => self.status.model.clone(),
                         };
                         self.composer.record_current();
+                        let operation = if existing.state.is_running() {
+                            "message the running task; start a new follow-up turn if it finishes first"
+                        } else {
+                            "new follow-up turn"
+                        };
                         let content = format!(
-                            "child: {agent}\noperation: new follow-up turn\ncontinuity: reuse prior child history and cumulative limits\nprovider/model: {model}\nprovider spend: yes\ncheckpoint replay: no"
+                            "child: {agent}\noperation: {operation}\ncontinuity: reuse prior child history and cumulative limits\nprovider/model: {model}\nprovider spend: yes\ncheckpoint replay: no"
                         );
                         self.confirm_child(
                             "existing child follow-up",
-                            "start follow-up and spend provider tokens",
-                            "y start follow-up turn · n/esc cancel",
+                            "send follow-up and spend provider tokens",
+                            "y send follow-up · n/esc cancel",
                             content,
                             Action::FollowUpAgent {
                                 child_id: agent.clone(),

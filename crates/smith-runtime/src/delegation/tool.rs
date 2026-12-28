@@ -166,7 +166,7 @@ enum AgentAction {
         #[serde(flatten)]
         options: super::transcript::TranscriptOptions,
     },
-    /// Send a follow-up task to an idle child.
+    /// Message the running task or start a new task on the same child.
     FollowUp { child_id: String, task: String },
     /// Resume the exact checkpoint of an interrupted durable child.
     Resume { child_id: String },
@@ -383,15 +383,15 @@ fn task_outcome_json(outcome: &ChildTaskOutcome) -> Value {
 #[async_trait]
 impl Tool for AgentTool {
     fn spec(&self) -> ToolSpec {
-        const ACTIONS: &str = "Delegate a task to a sub-agent. spawn starts a child; list shows \
-            status and running activity. wait returns immediately; use only for a wake deadline. \
-            Delivery and wait excerpt long replies; result requests the whole latest reply. \
-            Ask a finished child for detail with follow_up first (new task, same conversation). \
-            If it cannot answer or is running, transcript outlines committed steps. The first \
-            page shows the newest steps or query matches; next_cursor leads to older ones. \
-            Open an entry by ID; read large entries with artifact.read. Inspection preserves \
-            delivery. resume continues an interrupted child's checkpoint. stop takes child_id; \
-            task_stop and task_output are for shell tasks.";
+        const ACTIONS: &str = "Delegate to a child. spawn starts one; list shows status and activity. \
+            wait returns immediately; use only for a wake deadline. Delivery and wait excerpt \
+            long replies; result gets the full reply. follow_up sends a message to a running child \
+            (mode: running_task) or starts a new task on an idle child (mode: new_task). \
+            For detail from a finished child try follow_up first. transcript outlines committed \
+            steps without consuming delivery. The first page shows the newest steps or query \
+            matches; next_cursor leads to older ones. Open an entry by ID; read large entries with artifact.read. \
+            resume continues an interrupted checkpoint. stop takes child_id; task_stop and \
+            task_output are for shell tasks.";
         const DELIVERY: &str = "While a child runs, do independent work, then end your response \
             with no further tool calls. A host message starts a later turn with the outcome or \
             expired deadline, unless wait or result already returned the outcome. Never write \
@@ -422,21 +422,21 @@ impl Tool for AgentTool {
                 // authoritative parser, and its preparation error becomes a
                 // canonical tool-error result that the model can correct on
                 // the next loop step.
-                "description": "The delegation operation. Must be one of: spawn, list, wait, result, transcript, follow_up, resume, stop."
+                "description": "One of: spawn, list, wait, result, transcript, follow_up, resume, stop."
             }),
         );
         properties.insert(
             "task".to_owned(),
             json!({
                 "type": "string",
-                "description": "The task text (spawn and follow_up)."
+                "description": "Task or message (spawn, follow_up)."
             }),
         );
         properties.insert(
             "child_id".to_owned(),
             json!({
                 "type": "string",
-                "description": "The child to address (wait, result, transcript, follow_up, resume, stop)."
+                "description": "Child ID (except spawn, list)."
             }),
         );
         properties.insert(
@@ -474,9 +474,7 @@ impl Tool for AgentTool {
             json!({
                 "type": "string",
                 "enum": ["read_only", "all"],
-                "description": "The child's tool scope (spawn). Defaults to read_only. A \
-                                 write-posture profile still needs \"all\" to receive \
-                                 write-capable tools."
+                "description": "Spawn scope (default read_only). Even write profiles need \"all\" to write."
             }),
         );
         properties.insert(
@@ -778,14 +776,19 @@ impl Tool for AgentTool {
             }
             AgentAction::FollowUp { child_id, task } => {
                 let child = agent_runtime_core::ids::ChildId::new(child_id);
-                match coordinator.follow_up(&child, UserInput::text(task)).await {
-                    Ok(()) => {
-                        self.wait_timers.task_restarted(child.as_str());
-                        Ok(ToolOutcome::json(json!({
-                            "follow_up_sent": child.as_str(),
-                            "note": OUTCOME_PENDING_NOTE,
-                        })))
-                    }
+                match follow_up::follow_up_child(
+                    coordinator,
+                    &self.wait_timers,
+                    &child,
+                    UserInput::text(task),
+                )
+                .await
+                {
+                    Ok(mode) => Ok(ToolOutcome::json(json!({
+                        "follow_up_sent": child.as_str(),
+                        "mode": mode,
+                        "note": OUTCOME_PENDING_NOTE,
+                    }))),
                     Err(err) => Ok(ToolOutcome::error(err.message)),
                 }
             }

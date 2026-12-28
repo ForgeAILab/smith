@@ -199,10 +199,12 @@ Failed or invalid summaries leave the structural history plan unchanged.
 When both child snapshot and protected checkpoint stores are available, a
 child is durable. Parent startup validates its catalog and renders retained
 children without constructing providers, invoking tools, or consuming tokens.
-An idle child accepts an explicit new-turn `follow_up` under its original
-history and cumulative limits. An orphaned running record becomes
-`interrupted`; only explicit `resume` may continue its exact safe checkpoint,
-without incrementing the child task count again.
+`follow_up` starts a new task on an idle child under its original history and
+cumulative limits. On a running child it messages the current turn without
+consuming another task slot or acknowledging the outcome. Acceptance is local
+to the process until the child commits the message at its next safe boundary.
+An orphaned running record becomes `interrupted`; only explicit `resume` may
+continue its exact safe checkpoint, without incrementing the task count.
 
 Resume refuses a missing, corrupt, terminal, regressed, policy-incompatible,
 or unsafe checkpoint. A checkpoint immediately before provider I/O is unsafe:
@@ -229,9 +231,9 @@ restarted by navigation.
 - Use `smith sessions list` to obtain exact project-scoped identities.
 - Resume interactively with `smith --resume <session-id>` when a protected
   approval/question is pending.
-- Inspect retained children with `/agent`; use `@child-id …` for a new
-  follow-up turn and `/agent resume <child-id>` only for the exact interrupted
-  task.
+- Inspect retained children with `/agent`; use `@child-id …` to message a
+  running child or start a new task on an idle one. Use `/agent resume
+  <child-id>` only for the exact interrupted task.
 - A schema, integrity, key, lifecycle-lease, or retained-gap error is a real
   recovery boundary; do not delete it merely to make startup proceed.
 - Back up the whole project partition together. Copying only a JSONL journal

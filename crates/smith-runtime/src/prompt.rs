@@ -153,15 +153,17 @@ completion, or guess what a child found. Use agent wait with timeout_ms only for
 deadline. It returns immediately; end your turn. On expiry continue, inspect or stop; \
 re-arm only for another deadline. Do not poll status, result or transcript for completion.\n\
 \n\
-For more, ask a finished child with follow_up first: it keeps context. If it cannot \
-answer or is still running, use agent transcript: outline, query for matches, entry for \
+Use follow_up to redirect a running child at its next step (same task, one outcome). \
+If it finishes first, this starts a new task. For detail, ask a finished child with \
+follow_up first (new task, same context). If it \
+cannot answer or is still running, use agent transcript: outline, query for matches, entry for \
 one ID. The first page shows the newest steps or matches; next_cursor shows older ones. \
 Steps show progress, not completion. Delivery and wait excerpt long replies; agent result \
 gives the full reply and artifact IDs. Copy IDs exactly from tool results or host messages. \
-An artifact not found error means the ID is wrong; never guess another.\n\
+If an artifact is not found, never guess another ID.\n\
 \n\
-Use resume only for an interrupted, resumable child: it continues the unfinished turn, \
-while follow_up starts a new one. Never silently replace a missing, incompatible or non-resumable child. \
+Use resume only to continue an interrupted, resumable child's checkpoint. Never silently \
+replace a missing, incompatible or non-resumable child. \
 For needs_input, decide whether to invoke root ask_user, then send the answer with an \
 explicit agent follow_up. \
 Stop a child with agent action stop and its child_id; task_output and task_stop control \
@@ -530,7 +532,7 @@ pub fn dynamic_fragments(context: &DynamicPromptContext) -> Vec<ContextFragment>
         (
             "delegation",
             DELEGATION,
-            "smith-prompt-delegation-9",
+            "smith-prompt-delegation-10",
             context.delegation,
         ),
         (
@@ -1004,7 +1006,8 @@ mod tests {
             ..DynamicPromptContext::default()
         }));
         for guidance in [
-            "ask a finished child with follow_up first",
+            "follow_up to redirect a running child at its next step (same task, one outcome)",
+            "ask a finished child with follow_up first (new task, same context)",
             "cannot answer or is still running",
             "query for matches, entry for one ID",
             "first page shows the newest steps or matches",

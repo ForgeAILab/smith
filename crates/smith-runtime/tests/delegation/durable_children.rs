@@ -413,6 +413,19 @@ async fn an_interrupted_smith_child_resumes_exactly_once_and_never_on_startup() 
         deadline: Deadline::never(),
         output_limit: 100_000,
     };
+    let refused = invoke_agent(
+        &tool,
+        serde_json::json!({"action":"follow_up", "child_id":child.as_str(), "task":"not a resume"}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(refused.is_error);
+    assert!(refused.value.as_str().unwrap().contains("interrupted"));
+    assert!(refused.value.as_str().unwrap().contains("resume"));
+    assert_eq!(provider.requests().len(), 1);
+    assert_eq!(second_coordinator.status(&child).unwrap(), recovered);
+
     let resumed = invoke_agent(
         &tool,
         serde_json::json!({ "action": "resume", "child_id": child.as_str() }),

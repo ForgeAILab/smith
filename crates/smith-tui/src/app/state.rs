@@ -313,11 +313,11 @@ pub enum Action {
         /// Bounded task supplied after the reference.
         task: String,
     },
-    /// Start a new turn on one existing idle child session.
+    /// Message an existing child's running task or start a new one.
     FollowUpAgent {
         /// Stable existing child identity.
         child_id: String,
-        /// Bounded new task.
+        /// Message or bounded new task.
         task: String,
     },
     /// Continue one interrupted child's exact protected checkpoint.

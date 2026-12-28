@@ -824,12 +824,14 @@ pub async fn wire_delegation_with_wait_policy(
     ))
 }
 
+mod follow_up;
 mod lifecycle;
 mod progress;
 mod tool;
 mod transcript;
 mod wait_timers;
 
+pub use follow_up::FollowUpDelivery;
 pub use wait_timers::{AgentWaitTimers, ChildWaitMonitor};
 
 pub(crate) use lifecycle::DelegationParkingMonitor;

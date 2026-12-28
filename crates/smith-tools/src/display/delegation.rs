@@ -71,8 +71,8 @@ pub fn project_delegation_approval_display(
             display.token_limit = nullable_positive_integer(fields, "max_tokens")?;
             display.time_limit_ms = nullable_positive_integer(fields, "deadline_ms")?;
         }
-        "delegation.follow_up" | "delegation.resume" | "delegation.stop" => {
-            let follow_up = prepared.tool() == "delegation.follow_up";
+        "delegation.steer" | "delegation.follow_up" | "delegation.resume" | "delegation.stop" => {
+            let follow_up = matches!(prepared.tool(), "delegation.steer" | "delegation.follow_up");
             if fields
                 .keys()
                 .any(|key| key != "child_id" && !(follow_up && key == "task"))
@@ -81,6 +81,7 @@ pub fn project_delegation_approval_display(
             }
             let child = required_target(fields, "child_id")?;
             display.title = match prepared.tool() {
+                "delegation.steer" => "Message a running child agent",
                 "delegation.follow_up" => "Send a child agent a follow-up",
                 "delegation.resume" => "Resume a child agent",
                 _ => "Stop a child agent",

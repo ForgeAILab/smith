@@ -108,6 +108,7 @@ fn provider_child_wait_is_acknowledged_and_all_actions_round_trip() {
         assert_eq!(calls[2]["children"][0]["child_id"], child);
         assert_eq!(calls[3]["result"]["text"], REPLY);
         assert_eq!(calls[4]["follow_up_sent"], child);
+        assert_eq!(calls[4]["mode"], "new_task");
         // FakeProvider consumes its single scripted reply, then emits only
         // Finish::Stop. The second turn commits no new text; agent's result
         // projection therefore still reads the last assistant reply.
@@ -471,6 +472,7 @@ fn running_child_wait_returns_immediately_and_timeout_wakes_the_harness() {
             &json!({
                 "initial":[spawn("monitored harness child"),
                     {"call":{"tool":"agent","arguments":{"action":"wait","child_id":{"$last":"/spawned"},"timeout_ms":10}}},
+                    {"call":{"tool":"agent","arguments":{"action":"follow_up","child_id":{"$last":"/child_id"},"task":"redirect the harness child"}}},
                     {"say":"parent parked"}],
                 "resumed":[{"say":"wake handled"}],
                 "by_prompt":{(child_prompt(codex, "monitored harness child")):[{"say":"private partial child output"},{"wait_file":release},{"say":"child finished"}]}
@@ -497,6 +499,16 @@ fn running_child_wait_returns_immediately_and_timeout_wakes_the_harness() {
         assert_eq!(waited["state"], "running");
         assert_eq!(waited["armed"], true);
         assert_eq!(waited["wake_after_ms"], 10);
+        assert_eq!(replies[2]["result"]["isError"], true);
+        let refusal = response_text(&replies[2]);
+        assert!(
+            refusal.contains("cannot take messages while it runs"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("wait for its outcome or stop it"),
+            "{refusal}"
+        );
         let wakes = run
             .invocations()
             .iter()

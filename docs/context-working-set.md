@@ -45,8 +45,12 @@ first 1,024 bytes and a parent-owned artifact reference, or points to
 full reply up to the output ceiling; larger results follow the ordinary
 offloading rule.
 
-For a missing detail, ask the finished child with `follow_up` first. If it
-cannot answer or is still running, `agent transcript` returns an outline or,
+To redirect a running child, send `follow_up`. The message enters its history
+at the next step, after any pending tool result. It does not request a second
+report. If the child finishes first, the same text starts a new task instead.
+
+For a missing detail, ask the finished child with `follow_up` first. To inspect
+work without sending a message, `agent transcript` returns an outline or,
 with `query`, matching excerpts in pages of at most 4 KiB. The first page
 contains the newest steps or matches. Each page reads chronologically;
 `next_cursor` leads to older entries in the same snapshot. Use `entry` with

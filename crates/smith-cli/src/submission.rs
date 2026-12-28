@@ -580,12 +580,9 @@ pub(super) fn follow_up_agent(
     task: String,
     outcomes: tokio::sync::mpsc::UnboundedSender<LocalOutcome>,
 ) {
-    let Some(coordinator) = host
-        .runtime()
-        .delegation()
-        .and_then(|delegation| delegation.coordinator())
-        .cloned()
-    else {
+    use smith_runtime::delegation::FollowUpDelivery;
+
+    let Some(delegation) = host.runtime().delegation().cloned() else {
         let _ = outcomes.send(LocalOutcome::Error(
             "child follow-up is unavailable because the coordinator is not wired".to_owned(),
         ));
@@ -593,15 +590,22 @@ pub(super) fn follow_up_agent(
     };
     tokio::spawn(async move {
         let child = agent_runtime_core::ids::ChildId::new(child_id);
-        let message = match coordinator.follow_up(&child, UserInput::text(task)).await {
-            Ok(()) => LocalOutcome::Notice {
+        let message = match delegation.follow_up(&child, UserInput::text(task)).await {
+            Ok(mode) => LocalOutcome::Notice {
                 kind: NoticeKind::Agents,
-                text: format!("{child} follow-up started · same child session and prior history"),
+                text: match mode {
+                    FollowUpDelivery::RunningTask => {
+                        format!("{child} accepted the message in its running task")
+                    }
+                    FollowUpDelivery::NewTask => {
+                        format!("{child} follow-up started · same child session and prior history")
+                    }
+                },
             },
-            Err(error) => LocalOutcome::Error(format!(
-                "{child} follow-up did not start: {}",
-                error.message
-            )),
+            Err(error) => LocalOutcome::ChildError {
+                child: child.to_string(),
+                message: format!("{child} follow-up refused: {}", error.message),
+            },
         };
         let _ = outcomes.send(message);
     });

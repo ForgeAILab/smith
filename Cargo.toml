@@ -63,7 +63,7 @@ smith-tui = { path = "crates/smith-tui", version = "0.8.3" }
 # own 0.1.0, so the `git`/`rev` keys -- not the version -- are what identify
 # the dependency. Never relax them to a bare version requirement.
 #
-# This is Agent Runtime v0.15.0 on runtime `main`.
+# This is Agent Runtime v0.16.2 on runtime `main`.
 # Smith uses the opt-in flat semantic summary
 # (`RuntimeBuilder::semantic_summary`); LCM is not enabled.
 agent-runtime = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "cac4a210a88e6832c4d8d95927bff5ae4f8b12c4", version = "=0.16.2" }

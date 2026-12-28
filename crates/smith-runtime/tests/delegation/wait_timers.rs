@@ -333,6 +333,33 @@ async fn completion_cancels_the_timer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_message_preserves_the_deadline_and_the_one_automatic_delivery() {
+    let f = WaitFixture::new().await;
+    let child = f.spawn().await;
+    f.settle().await;
+    let armed = f.wait(&child, 100).await;
+    f.advance(40).await;
+    let sent = f
+        .call(
+            serde_json::json!({"action":"follow_up", "child_id":child, "task":"narrow the review"}),
+        )
+        .await;
+    assert_eq!(sent["mode"], "running_task", "{sent}");
+    let status = f.wait(&child, 0).await;
+    assert_eq!(status["deadline"], armed["deadline"]);
+    assert_eq!(status["wake_after_ms"], 60);
+    assert_eq!(status["activity"]["elapsed_ms"], 40);
+    f.provider.child_release.add_permits(2);
+    f.settle().await;
+    f.advance(101).await;
+    assert_eq!(f.wakes("narrow the review").len(), 1);
+    assert_eq!(f.wakes("delegation.child-completion").len(), 1);
+    assert!(f.wakes("delegation.wait-timeout").is_empty());
+    assert_eq!(f.wait(&child, 0).await["turns_used"], 1);
+    f.close().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_running_follow_up_reports_no_earlier_result() {
     let f = WaitFixture::new().await;
     let child = f.spawn().await;
@@ -348,6 +375,7 @@ async fn a_running_follow_up_reports_no_earlier_result() {
         .call(serde_json::json!({"action":"follow_up", "child_id":child, "task":"second task"}))
         .await;
     assert_eq!(sent["follow_up_sent"], child.as_str(), "{sent}");
+    assert_eq!(sent["mode"], "new_task");
     assert!(sent["note"].as_str().is_some(), "{sent}");
     let listed = f.call(serde_json::json!({"action":"list"})).await;
     assert_eq!(listed["children"][0]["state"], "running", "{listed}");

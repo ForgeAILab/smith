@@ -119,9 +119,11 @@ impl ChildState {
         matches!(self, Self::Completed | Self::Idle)
     }
 
-    /// Whether the child can accept a new follow-up turn.
+    /// Whether the child can be addressed with a message or new task.
     pub fn accepts_follow_up(&self) -> bool {
-        self.retires_when_read() || matches!(self, Self::NeedsInput | Self::LimitReached { .. })
+        self.is_running()
+            || self.retires_when_read()
+            || matches!(self, Self::NeedsInput | Self::LimitReached { .. })
     }
 
     /// Whether an interrupted child has an exact checkpoint to continue.

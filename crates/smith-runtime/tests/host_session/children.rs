@@ -104,13 +104,20 @@ async fn durable_child_follow_up_survives_a_full_smith_host_restart() {
     assert_eq!(recovered.session, before.session);
     assert_eq!(recovered.state, ChildState::Idle);
 
-    resumed_coordinator
+    let delivery = resumed
+        .runtime()
+        .delegation()
+        .unwrap()
         .follow_up(
             &child,
             UserInput::text("Identify the highest-risk regression using that retained review."),
         )
         .await
         .expect("the recovered child accepts a follow-up");
+    assert_eq!(
+        delivery,
+        smith_runtime::delegation::FollowUpDelivery::NewTask
+    );
     resumed_coordinator
         .wait_task_outcome(&child)
         .await
@@ -506,6 +513,18 @@ async fn a_parent_resumes_after_its_child_profile_changed_or_was_removed() {
             status.incompatibility.is_some(),
             "a child recorded under another policy is reported changed (removed={removed})"
         );
+        let requests = provider.requests().len();
+        let delegation = resumed.runtime().delegation().unwrap();
+        let refused = delegation
+            .follow_up(&child, UserInput::text("do not restart"))
+            .await
+            .unwrap_err();
+        assert!(refused.message.contains("cannot be recovered"), "{refused}");
+        assert_eq!(
+            delegation.coordinator().unwrap().status(&child).unwrap(),
+            status
+        );
+        assert_eq!(provider.requests().len(), requests);
         resumed
             .shutdown()
             .await

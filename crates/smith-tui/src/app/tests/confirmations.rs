@@ -87,7 +87,7 @@ fn confirmation_cases() -> Vec<ConfirmationCase> {
             title: "existing child follow-up",
             tone: Tone::Accent,
             warning: None,
-            label: "start follow-up and spend provider tokens",
+            label: "send follow-up and spend provider tokens",
             accept: Some(Action::FollowUpAgent {
                 child_id: "child-1".to_owned(),
                 task: "inspect the diff".to_owned(),

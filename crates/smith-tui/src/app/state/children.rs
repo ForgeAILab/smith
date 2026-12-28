@@ -588,8 +588,8 @@ impl App {
         conversation.transcript.close_open();
     }
 
-    /// Records a failure the child reported.
-    pub(in crate::app) fn push_child_error(&mut self, child: &str, message: impl Into<String>) {
+    /// Shows a child failure or refused operation in the child's own view.
+    pub fn push_child_error(&mut self, child: &str, message: impl Into<String>) {
         let conversation = self.child_conversation_mut(child);
         conversation.transcript.push_error(message);
     }

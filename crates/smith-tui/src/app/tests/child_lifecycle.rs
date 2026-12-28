@@ -197,7 +197,7 @@
         assert!(matches!(
             app.transcript.blocks().last(),
             Some(Block::Error { message })
-                if message == "`child-checkpoint` is interrupted (resumable); it takes a follow-up once it settles, and `/agent resume <id>` continues its exact checkpoint"
+                if message == "`child-checkpoint` is interrupted (resumable); it cannot accept a follow-up, and `/agent resume <id>` continues its exact checkpoint"
         ));
         assert_eq!(
             child_log(&app, "child-checkpoint"),
@@ -751,24 +751,21 @@
     }
 
     #[test]
-    fn a_working_child_refuses_a_follow_up_where_the_user_can_see_it() {
+    fn a_working_child_confirms_a_message_and_discloses_the_new_turn_fallback() {
         let mut app = agent_first_app();
         app.restore_child("child-1", ChildState::Running, Some("ran Read".to_owned()));
         app.on_key(key(KeyCode::Down));
 
         type_text(&mut app, "also check the parser");
         assert_eq!(app.on_key(key(KeyCode::Enter)), None);
-        assert!(app.overlay.is_none(), "no follow-up may be confirmed");
-        assert!(app.transcript.blocks().iter().any(|block| matches!(
-            block,
-            Block::Error { message } if message.contains("takes a follow-up once it settles")
-        )));
-        assert!(
-            child_log(&app, "child-1")
-                .iter()
-                .any(|line| line.contains("follow-up refused")),
-            "the refusal is also visible in the view the user is reading"
-        );
+        assert!(matches!(app.overlay, Some(Overlay::Confirm(ref dialog))
+            if dialog.body.join("\n").contains("message the running task")
+                && dialog.body.join("\n").contains("new follow-up turn if it finishes first")
+        ));
+        elapse_prompt_guard(&mut app);
+        assert_eq!(app.on_key(key(KeyCode::Char('y'))), Some(Action::FollowUpAgent {
+            child_id: "child-1".to_owned(), task: "also check the parser".to_owned(),
+        }));
     }
 
     #[test]

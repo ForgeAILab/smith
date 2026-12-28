@@ -66,6 +66,7 @@ mod child_interactions;
 mod completion;
 mod durable_children;
 mod fallback;
+mod follow_up;
 mod limit_outcome;
 mod model_routes;
 mod profile_selection;

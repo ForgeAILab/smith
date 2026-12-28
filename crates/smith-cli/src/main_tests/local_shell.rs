@@ -164,7 +164,10 @@ fn assert_success(result: LocalOutcome) {
             assert!(content.contains("shortcut"), "{content}");
         }
         LocalOutcome::Error(error) => panic!("local shell failed: {error}"),
-        LocalOutcome::Notice { .. } | LocalOutcome::Agent(_) | LocalOutcome::Review(_) => {
+        LocalOutcome::Notice { .. }
+        | LocalOutcome::ChildError { .. }
+        | LocalOutcome::Agent(_)
+        | LocalOutcome::Review(_) => {
             panic!("expected a shell result")
         }
     }
@@ -323,7 +326,10 @@ async fn unconsumed_authorization_is_discarded_when_local_call_is_cancelled() {
             assert!(content.contains("cancel"), "{content}");
         }
         LocalOutcome::Error(error) => assert!(error.contains("cancel"), "{error}"),
-        LocalOutcome::Notice { .. } | LocalOutcome::Agent(_) | LocalOutcome::Review(_) => {
+        LocalOutcome::Notice { .. }
+        | LocalOutcome::ChildError { .. }
+        | LocalOutcome::Agent(_)
+        | LocalOutcome::Review(_) => {
             panic!("expected cancellation")
         }
     }

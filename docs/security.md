@@ -211,11 +211,16 @@ ledger.
 
 Durable child records are parent-owned and policy-fingerprinted. Startup only
 reconciles metadata; it does not construct a provider or execute a tool.
-Follow-up reuses an idle child's canonical history, while exact resume requires
-a compatible safe checkpoint and explicit confirmation. Missing, corrupt,
-regressed, indeterminate-provider, or incompatible state fails closed without
-spawning a replacement. The parent's cross-process lifecycle lease and the
-runtime's one-coordinator lease prevent competing child continuations.
+`follow_up` authorizes a message to a running child through `delegation.steer`.
+Only if there is no active turn or the turn changed during authorization can
+Smith submit the unaccepted text as an ordinary follow-up. That operation
+requires its own authorization and an idle child. An accepted message is never
+resent. Denials, limits and other refusals are reported, not retried.
+Exact resume requires a compatible safe checkpoint and explicit confirmation.
+Missing, corrupt, regressed, indeterminate-provider, or incompatible state
+fails closed without spawning a replacement. The parent's cross-process
+lifecycle lease and the runtime's one-coordinator lease prevent competing
+child continuations.
 Journal-only legacy children and process monitor markers are interrupted on
 restart, not re-executed. Smith does not claim recovery for arbitrary shell
 side effects.

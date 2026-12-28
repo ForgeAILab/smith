@@ -93,11 +93,13 @@ The default `wasm-modules` feature can be omitted without removing content plugi
 
 When ordinary session persistence and protected checkpoints are both
 available, delegated children are durable addressable sessions. `@child-1
-continue …` starts a confirmed follow-up on that same child's canonical
-history; `/agent resume child-1` separately confirms continuation of one safe
-interrupted checkpoint. Startup, `/agent`, `/timeline`, and headless status
-only inspect retained metadata and never spend provider tokens. Smith never
-turns a missing or incompatible child ID into an implicit new spawn.
+continue …` and `agent follow_up` send a message to the running task or, if
+idle, start a new task with that child's history. A running installed coding
+agent cannot take messages. `/agent resume child-1` separately confirms
+continuation of one safe interrupted checkpoint. Startup, `/agent`, `/timeline`,
+and headless status only inspect retained metadata and never spend provider
+tokens. Smith never turns a missing or incompatible child ID into an implicit
+new spawn.
 
 Persisted root sessions may also own one explicit multi-turn goal. `/goal
 <objective>` creates it locally; bare `/goal` shows canonical status, reported

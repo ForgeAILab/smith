@@ -259,6 +259,7 @@ impl TuiLoop<'_> {
                 || matches!(
                     envelope.payload,
                     RuntimeEvent::ProviderAttemptStarted { .. }
+                        | RuntimeEvent::TurnSteerCommitted { .. }
                 )
             {
                 match self.host.child_transcript(&child).await {
@@ -365,6 +366,10 @@ impl TuiLoop<'_> {
                 }
                 LocalOutcome::Notice { kind, text } => {
                     self.app.transcript.push_notice(kind, text);
+                }
+                LocalOutcome::ChildError { child, message } => {
+                    self.app.push_child_error(&child, &message);
+                    self.app.transcript.push_error(message);
                 }
                 LocalOutcome::Error(text) => self.app.transcript.push_error(text),
                 LocalOutcome::Shell {

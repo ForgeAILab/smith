@@ -440,6 +440,10 @@ pub(super) enum LocalOutcome {
         text: String,
     },
     Error(String),
+    ChildError {
+        child: String,
+        message: String,
+    },
     Shell {
         echo: u64,
         call: Option<agent_runtime_core::ids::ToolCallId>,

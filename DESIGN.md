@@ -560,8 +560,11 @@ intersection of parent authority, the host child ceiling, and profile posture;
 children cannot delegate again or widen root policy.
 
 Retained children appear as separate `@child-id` entries. Selecting one keeps
-the stable child/session identity and confirms a new follow-up turn with its
-cumulative limits and prior history. It is never interpreted as a preset or a
+the stable child/session identity and confirms a message to its running task
+or a new follow-up turn with its prior history and cumulative limits. If the
+child finishes before accepting the message, the confirmation also covers a
+new turn. The inspector shows the message in committed history, after any
+in-flight tool result, not as a speculative echo. A follow-up never means a
 spawn. Interrupted children instead expose `/agent resume <child-id>`, whose
 no-default confirmation names exact checkpoint continuation and does not
 consume another task slot.

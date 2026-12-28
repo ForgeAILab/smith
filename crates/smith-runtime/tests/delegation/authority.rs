@@ -23,6 +23,9 @@ fn the_agent_ability_advertises_its_host_defined_delegation_authority() {
         assert!(spec.input_schema["properties"].get(field).is_some());
     }
     let description = spec.description;
+    assert!(description.contains("follow_up sends a message to a running child"));
+    assert!(description.contains("mode: running_task"));
+    assert!(description.contains("mode: new_task"));
     assert!(description.contains("follow_up first"));
     assert!(description.contains("transcript outlines"));
     assert!(description.contains("first page shows the newest steps or query matches"));

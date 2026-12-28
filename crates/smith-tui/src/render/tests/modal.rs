@@ -376,7 +376,7 @@
             follow_up.open_overlay(Overlay::Confirm(crate::app::ConfirmDialog::new(
                 "existing child follow-up", Tone::Accent,
                 "child: child-1\noperation: new follow-up turn\ncontinuity: reuse prior child history\nprovider spend: yes\n".lines().map(str::to_owned).collect(),
-                "start follow-up and spend provider tokens",
+                "send follow-up and spend provider tokens",
                 crate::app::ConfirmOutcome::Action(crate::app::Action::FollowUpAgent {
                     child_id: "child-1".to_owned(), task: "check the parser".to_owned(),
                 }),
@@ -973,6 +973,13 @@
     #[tokio::test]
     async fn child_agent_addressed_approvals_use_reviewed_words_without_dumping_fields() {
         for (operation, title, material, evidence, warning) in [
+            (
+                "delegation.steer",
+                "Message a running child agent",
+                serde_json::json!({"child_id": "child-1", "task": "Check the parser instead"}),
+                "Check the parser instead child-1",
+                "the child acts on its own with these tools",
+            ),
             (
                 "delegation.follow_up",
                 "Send a child agent a follow-up",
