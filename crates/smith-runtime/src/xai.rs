@@ -90,6 +90,15 @@ impl Provider for XaiCacheIdentityProvider {
     fn pre_output_replay_safe(&self, request: &ProviderRequest) -> bool {
         self.inner.pre_output_replay_safe(request)
     }
+
+    fn requires_nonempty_assistant_content(&self) -> bool {
+        self.inner.requires_nonempty_assistant_content()
+    }
+
+    fn replays_prior_reasoning(&self) -> bool {
+        self.inner.replays_prior_reasoning()
+    }
+
     fn describe(&self) -> Vec<ModelDescriptor> {
         self.inner.describe()
     }

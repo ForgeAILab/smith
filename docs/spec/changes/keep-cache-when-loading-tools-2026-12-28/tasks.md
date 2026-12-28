@@ -1,13 +1,13 @@
 ---
 created_at: 2026-12-28T21:48:06Z
-updated_at: 2026-12-28T21:48:06Z
+updated_at: 2026-12-28T23:11:37Z
 completed_at:
 ---
 
 # Tasks: Load tools and start turns without losing the cache
 
-- [ ] Agent Runtime: let a provider declare that earlier unsigned thinking is
-      replayed; declare it for the Z.ai Coding Plan endpoint.
+- [x] Agent Runtime: return a model's own thinking from earlier turns, and pass
+      the setting through every Smith provider wrapper.
 - [ ] Agent Runtime: add fixed-list loading with `registry_call`, unwrapped
       before validation, approval, hooks, display and records.
 - [ ] Agent Runtime: send Anthropic tool loads as `tool_addition` blocks.

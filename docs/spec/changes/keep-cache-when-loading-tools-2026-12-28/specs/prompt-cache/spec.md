@@ -5,9 +5,10 @@
 Within a session, starting a turn or loading a tool SHALL NOT change what an
 earlier request already sent, except where the provider's own tool form is
 measured to keep its cache. Compaction, a model or profile change, and an edited
-system prompt MAY change it. Where a provider requires earlier thinking to be
-returned, Smith SHALL return it complete and unmodified until compaction removes
-it.
+system prompt MAY change it. On an endpoint that returns readable thinking, Smith
+SHALL send the model's own earlier thinking back complete and unmodified until
+compaction removes it. Changing the effort or turning thinking off MUST NOT
+remove it.
 
 #### Scenario: A new message on the Z.ai Coding Plan endpoint
 

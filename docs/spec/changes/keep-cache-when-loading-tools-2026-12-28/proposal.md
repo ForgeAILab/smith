@@ -1,11 +1,12 @@
 ---
 created_at: 2026-12-28T21:48:06Z
-updated_at: 2026-12-28T21:48:06Z
+updated_at: 2026-12-28T23:11:37Z
 ---
 
 # Proposal: Load tools and start turns without losing the cache
 
-Status: waiting for the owner's approval.
+Status: approved by the owner on 2026-12-28, with earlier thinking kept by
+default on every Chat Completions endpoint, not only Z.ai's.
 
 ## Why
 
@@ -28,9 +29,9 @@ The amount sent again grows with the conversation.
 
 ## What Changes
 
-- **Keep GLM's thinking.** A provider can declare that unsigned thinking from
-  earlier turns must be replayed. Smith declares it for the Z.ai Coding Plan
-  endpoint. Compaction may still remove it.
+- **Keep the model's thinking.** Agent Runtime returns a model's own thinking
+  from earlier turns on every Chat Completions endpoint. Compaction may still
+  remove it. Changing the effort or turning thinking off keeps it.
 - **Never edit the tool list on GLM.** `tools` stays as it was at the first
   request. Loading a tool returns its description and schema as the result, and
   the model calls it through one fixed tool, `registry_call`. Agent Runtime

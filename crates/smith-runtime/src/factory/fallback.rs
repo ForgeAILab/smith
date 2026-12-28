@@ -141,6 +141,13 @@ impl Provider for DeferredProvider {
         )
     }
 
+    fn replays_prior_reasoning(&self) -> bool {
+        self.request.provider.as_ref().map_or(
+            self.adapter == provider::Adapter::OpenAiCompatible,
+            |provider| provider.replays_prior_reasoning(),
+        )
+    }
+
     async fn stream(
         &self,
         request: ProviderRequest,

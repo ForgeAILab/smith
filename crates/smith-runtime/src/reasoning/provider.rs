@@ -72,6 +72,10 @@ impl Provider for ReasoningDialectProvider {
     fn requires_nonempty_assistant_content(&self) -> bool {
         self.inner.requires_nonempty_assistant_content()
     }
+
+    fn replays_prior_reasoning(&self) -> bool {
+        self.inner.replays_prior_reasoning()
+    }
     fn describe(&self) -> Vec<ModelDescriptor> {
         self.inner.describe()
     }

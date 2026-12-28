@@ -156,6 +156,10 @@ impl Provider for ImageFittingProvider {
         self.inner.requires_nonempty_assistant_content()
     }
 
+    fn replays_prior_reasoning(&self) -> bool {
+        self.inner.replays_prior_reasoning()
+    }
+
     fn cache_resource_provider(&self) -> Option<&dyn CacheResourceProvider> {
         self.inner.cache_resource_provider()
     }
