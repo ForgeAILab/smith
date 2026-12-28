@@ -56,6 +56,7 @@ mod workspace;
 
 use workspace::LexicalWorkspace;
 
+mod background_tasks;
 mod compaction;
 mod credential_scrubbing;
 mod credentials;

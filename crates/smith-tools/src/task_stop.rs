@@ -42,6 +42,14 @@ impl Default for TaskStopTool {
     }
 }
 
+/// Signalling a task this session owns touches no files.
+///
+/// `ToolEffects::read_only()` would claim a workspace read, and the executor
+/// rejects a call whose effects exceed its declared permissions.
+fn stop_effects() -> ToolEffects {
+    ToolEffects::new(vec![]).with_spawn()
+}
+
 #[async_trait]
 impl Tool for TaskStopTool {
     fn spec(&self) -> ToolSpec {
@@ -60,7 +68,7 @@ impl Tool for TaskStopTool {
                 "required": ["task_id"],
                 "additionalProperties": false
             }),
-            ToolEffects::read_only().with_spawn(),
+            stop_effects(),
         )
         .with_permission_upper_bound(PermissionSet::single(Permission::ProcessSpawn))
     }
@@ -80,7 +88,7 @@ impl Tool for TaskStopTool {
             arguments,
             PermissionSet::single(Permission::ProcessSpawn),
             SecurityResource::other("background_task", task_id.clone()),
-            ToolEffects::read_only().with_spawn(),
+            stop_effects(),
             ToolCallDisplay::new(format!("Stop task {task_id}")),
         ))
     }

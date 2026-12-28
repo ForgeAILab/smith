@@ -221,6 +221,22 @@ mod tests {
         assert_eq!(sorted.len(), names.len(), "tool names must be unique");
     }
 
+    /// The executor refuses every call from a tool whose effects imply a
+    /// permission outside its declared upper bound.
+    #[test]
+    fn every_built_in_tool_declares_the_permissions_its_effects_imply() {
+        for tool in all() {
+            let spec = tool.spec();
+            let implied = spec.effects.permission_upper_bound();
+            assert!(
+                implied.is_subset(&spec.permission_upper_bound),
+                "`{}` implies {implied:?} but declares {:?}",
+                spec.name,
+                spec.permission_upper_bound
+            );
+        }
+    }
+
     #[test]
     fn the_read_only_set_declares_no_mutating_effects() {
         for tool in read_only() {
