@@ -2,15 +2,34 @@ use super::*;
 
 #[tokio::test]
 async fn a_child_artifact_is_explicitly_transferred_without_widening_source_ownership() {
-    child_artifact_policy_case(10_000, 8192).await;
+    child_artifact_policy_case(
+        10_000,
+        8192,
+        "read",
+        serde_json::json!({ "path": "child-artifact.txt", "limit": 10_000 }),
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn a_child_uses_the_resolved_small_inline_threshold_not_the_runtime_default() {
-    child_artifact_policy_case(100, 1024).await;
+    // A medium search still uses the ordinary threshold; a read of this
+    // file would now stay inline up to the output ceiling.
+    child_artifact_policy_case(
+        100,
+        1024,
+        "search",
+        serde_json::json!({ "path": "child-artifact.txt", "pattern": "child-owned" }),
+    )
+    .await;
 }
 
-async fn child_artifact_policy_case(lines: usize, inline_bytes: u32) {
+async fn child_artifact_policy_case(
+    lines: usize,
+    inline_bytes: u32,
+    tool: &str,
+    arguments: serde_json::Value,
+) {
     let fixture = Fixture::new();
     let large_fixture = "child-owned artifact line\n".repeat(lines);
     std::fs::write(
@@ -18,20 +37,15 @@ async fn child_artifact_policy_case(lines: usize, inline_bytes: u32) {
         large_fixture,
     )
     .expect("large read-only child fixture");
-    let mut read = tool_call_fragments(
-        0,
-        "child-large-read",
-        "read",
-        &serde_json::json!({ "path": "child-artifact.txt", "limit": 10_000 }).to_string(),
-    );
-    read.push(ProviderStreamEvent::Finish {
+    let mut call = tool_call_fragments(0, "child-call", tool, &arguments.to_string());
+    call.push(ProviderStreamEvent::Finish {
         reason: FinishReason::ToolCalls,
     });
     let provider = Arc::new(FakeProvider::new(
         "example-model",
         Capabilities::basic_streaming(),
         vec![
-            ScriptedStream::new(read),
+            ScriptedStream::new(call),
             ScriptedStream::new(vec![
                 ProviderStreamEvent::TextDelta {
                     text: "child artifact ready".into(),
@@ -90,7 +104,7 @@ async fn child_artifact_policy_case(lines: usize, inline_bytes: u32) {
     let spawned = coordinator
         .spawn(ChildSpec {
             task: UserInput::text(
-                "Read the large fixture so its bounded result is retained as an artifact.",
+                "Inspect the fixture so its bounded result is retained as an artifact.",
             ),
             model: ChildModelSelection::Inherit,
             limits: ChildLimits::turns(1),

@@ -8,8 +8,8 @@ large text result into every subsequent model request.
 tool_output_inline_bytes = 8192
 ```
 
-The default threshold is **8192 serialized bytes**, not an exact token count.
-Normal configuration layering applies, including
+For most tools the default threshold is **8192 serialized bytes**, not a token
+count. Normal configuration layering applies, including
 `SMITH_CONTEXT_TOOL_OUTPUT_INLINE_BYTES`; valid values are 256 through 1048576.
 When a text-only tool outcome exceeds the effective threshold, Smith stores the
 unchanged captured outcome in the existing session-owned artifact store and
@@ -24,23 +24,26 @@ resolved policy, including explicitly selected child-profile routes.
 2. `context.tool_output_inline_bytes` decides when a serialized text outcome
    moves into recoverable artifact storage. Metadata and content both contribute.
 3. `limits.tool_output_limit_bytes` is the existing final model-facing rendering
-   ceiling; it is not the process capture limit. The effective offload threshold
-   is the smaller of the inline setting and this existing ceiling.
+   ceiling; it is not the process capture limit. For most tools the offload
+   threshold is the smaller of the inline setting and this ceiling.
 
-A completed child's reply is the exception. An `agent` outcome that carries
-one (`result`, or `wait` on an idle child) and an automatic child-completion
-delivery stay inline up to `limits.tool_output_limit_bytes`, so the parent reads
-a report as text in one step. A longer reply follows the ordinary rule.
+`read` and `web_fetch` keep the whole result inline when it fits
+`limits.tool_output_limit_bytes` (64 KiB by default), even if it exceeds the
+ordinary threshold. This counts the serialized result, not just the file or
+page size. Smith stores a larger result unchanged and shows its beginning with
+the artifact reference and the `artifact.read` offset where the text continues.
 
-A fetched page is the other exception. A `web_fetch` result stays inline up to
-`limits.tool_output_limit_bytes` (64 KiB by default). A longer page is stored
-whole, and the model sees its beginning up to that ceiling with a note giving
-the `artifact.read` offset at which the unshown text starts in the stored
-result, so reading on neither repeats the beginning nor guesses.
+In a text `read` result, each line number ends with a tab. For an `edit`, copy
+only the text after that first tab, including any spaces or tabs that follow it.
 
-A preview contains reported status metadata, head/tail excerpts and at most three
-explicitly **heuristic** diagnostic lines. At the default threshold its body is
-bounded to 1200 Unicode characters, plus the runtime-generated artifact marker.
+A completed child's reply also stays inline up to the ceiling, both in an
+`agent` result (`result`, or `wait` on an idle child) and in an automatic
+child-completion delivery. A longer `agent` reply follows the ordinary rule.
+
+An ordinary preview contains reported status metadata, head/tail excerpts and
+at most three explicitly **heuristic** diagnostic lines. At the default
+threshold its body is bounded to 1200 Unicode characters, plus the
+runtime-generated artifact marker.
 An `error` line in a successful command does not turn the result into a failure.
 This is not a semantic summary or a promise to select every relevant log line.
 Inline typed images and opaque continuation are never replaced by this text-only

@@ -469,7 +469,7 @@ fn reads_and_updates_have_one_line_summaries_with_expandable_detail() {
         &[],
     );
     app.transcript.complete_tool_call("read", ToolStatus::Ok);
-    app.set_tool_result_preview("read", "1  first\n2  second\n3  third");
+    app.set_tool_result_preview("read", "1\tfirst\n2\tsecond\n3\tthird");
     app.transcript.push_tool_call("edit", "edit", Some(&serde_json::json!({"path": "src/retry.rs", "old_string": "before", "new_string": "one\ntwo\nthree\nfour"})), &[]);
     app.transcript.complete_tool_call("edit", ToolStatus::Ok);
     app.set_tool_result_preview("edit", "edited `src/retry.rs` (1 replacement(s))");
@@ -492,8 +492,8 @@ fn reads_and_updates_have_one_line_summaries_with_expandable_detail() {
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>();
-    assert!(expanded.iter().any(|line| line == "  ⎿  1  first"));
-    assert!(expanded.iter().any(|line| line == "     3  third"));
+    assert!(expanded.iter().any(|line| line == "  ⎿  1 first"));
+    assert!(expanded.iter().any(|line| line == "     3 third"));
 }
 
 #[test]

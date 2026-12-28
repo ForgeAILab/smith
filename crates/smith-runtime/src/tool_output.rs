@@ -61,9 +61,8 @@ pub struct ToolOutputContextPolicy {
     pub inline_bytes: u32,
     /// Maximum raw bytes requested from the artifact reader per invocation.
     pub artifact_page_bytes: u32,
-    /// Serialized bound up to which a completed child's reply stays inline,
-    /// in an `agent` outcome or an automatic delivery, and a fetched page
-    /// stays inline: the per-call ceiling.
+    /// Per-call ceiling for serialized `read` and `web_fetch` outcomes and
+    /// completed child replies (in `agent` results or automatic deliveries).
     pub reply_bytes: u32,
 }
 
@@ -153,7 +152,7 @@ impl ToolOutputProcessor for ContextOffloader {
         ComponentDescriptor::new(
             "harness.artifact.offload",
             RegistryRevision::new(format!(
-                "smith-inline-output-v3-{}-{}",
+                "smith-inline-output-v4-{}-{}",
                 self.policy.inline_bytes, self.policy.reply_bytes
             )),
         )
@@ -169,18 +168,6 @@ impl ToolOutputProcessor for ContextOffloader {
         if view.call.name == "artifact.read" || view.call.name == ARTIFACT_LIST_TOOL_NAME {
             return Ok(ToolOutputPatch::outcome(outcome));
         }
-        // A child's reply is the report the parent asked for. Offloaded, it
-        // comes back one page per request, each resending the conversation.
-        // A fetched page is the same: read back in pages, it costs a request
-        // per page, so up to the ceiling it stays inline too.
-        let fetched_page = view.call.name == WEB_FETCH_TOOL_NAME;
-        if (fetched_page
-            || view.call.name == AGENT_TOOL_NAME && carries_child_reply(&outcome.value))
-            && serde_json::to_vec(&outcome)
-                .is_ok_and(|encoded| encoded.len() <= self.policy.reply_bytes as usize)
-        {
-            return Ok(ToolOutputPatch::outcome(outcome));
-        }
         let Some(parts) = outcome.content.as_inline() else {
             return Ok(ToolOutputPatch::outcome(outcome));
         };
@@ -192,8 +179,18 @@ impl ToolOutputProcessor for ContextOffloader {
         {
             return Ok(ToolOutputPatch::outcome(outcome));
         }
+        // Reading a file, a fetched page or a child's report back one chunk
+        // per request resends the conversation each time.
+        let file_or_page = view.call.name == "read" || view.call.name == WEB_FETCH_TOOL_NAME;
+        if (file_or_page
+            || view.call.name == AGENT_TOOL_NAME && carries_child_reply(&outcome.value))
+            && serde_json::to_vec(&outcome)
+                .is_ok_and(|encoded| encoded.len() <= self.policy.reply_bytes as usize)
+        {
+            return Ok(ToolOutputPatch::outcome(outcome));
+        }
         let page_budget = (self.policy.reply_bytes as usize).saturating_sub(PAGE_PREVIEW_ROOM);
-        let preview = (fetched_page && page_budget > self.preview_chars)
+        let preview = (file_or_page && page_budget > self.preview_chars)
             .then(|| page_preview(&outcome, page_budget))
             .flatten()
             .unwrap_or_else(|| text_preview(&outcome, self.preview_chars));
@@ -217,7 +214,7 @@ fn carries_child_reply(value: &Value) -> bool {
     }
 }
 
-/// A fetched page too long to show whole: its beginning, up to `budget`
+/// A file or fetched page too long to show whole: its beginning, up to `budget`
 /// bytes, and where the unshown text starts in the stored outcome. `None`
 /// when the outcome is not a single text part.
 fn page_preview(outcome: &ToolOutcome, budget: usize) -> Option<String> {
@@ -813,6 +810,42 @@ mod tests {
             let patch = offloader.process(view, outcome).await.unwrap();
             assert!(patch.outcome.content.artifact_reference().is_some());
         }
+    }
+    #[tokio::test]
+    async fn a_read_stays_inline_through_the_serialized_ceiling_then_shows_the_file_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let mut read = view();
+        read.call.name = "read".into();
+        let first = format!("1\t    let s = \"{}\";\n", "é".repeat(6000));
+        let mut file = ToolOutcome::text(format!("{first}2\t{}\n", "x".repeat(2048)));
+        file.value = json!({"path": "src.rs", "lines": 2, "shown": [1, 2]});
+        let encoded = serde_json::to_vec(&file).unwrap();
+        let mut limits = policy();
+        limits.reply_bytes = encoded.len() as u32;
+        let offloader = limits.offloader(store.clone()).unwrap();
+        let patch = offloader.process(&read, file.clone()).await.unwrap();
+        assert!(patch.outcome.content.as_inline().is_some());
+        assert_eq!(serde_json::to_vec(&patch.outcome).unwrap(), encoded);
+        assert!(!store.directory().exists());
+
+        // One byte over: the second line continues in the stored JSON, after
+        // the escaped tab, quotes and newline of the first line.
+        limits.reply_bytes -= 1;
+        let offloader = limits.offloader(store.clone()).unwrap();
+        let patch = offloader.process(&read, file).await.unwrap();
+        let ToolContent::Artifact {
+            preview, reference, ..
+        } = &patch.outcome.content
+        else {
+            panic!("an oversized read must be recoverable");
+        };
+        let preview = preview[0].as_text().unwrap();
+        assert!(preview.starts_with(&first));
+        let stored = bytes(store.as_ref(), reference).await;
+        assert_eq!(stored, encoded);
+        let offset = std::str::from_utf8(&stored).unwrap().find("2\\tx").unwrap();
+        assert!(preview.contains(&format!("artifact.read at offset {offset}.")));
     }
     #[tokio::test]
     async fn a_fetched_page_stays_inline_up_to_the_ceiling_and_then_shows_its_beginning() {

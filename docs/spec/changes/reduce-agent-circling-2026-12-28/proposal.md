@@ -1,11 +1,12 @@
 ---
 created_at: 2026-12-28T05:10:50Z
-updated_at: 2026-12-28T05:10:50Z
+updated_at: 2026-12-28T05:40:22Z
 ---
 
 # Proposal: Reduce agent circling and wasted requests
 
-Status: draft, waiting for the owner's approval. Nothing here is implemented.
+Status: The owner approved only the `read` line separator and inline output
+changes. The rest of this proposal remains a draft.
 
 ## Why
 

@@ -14,7 +14,7 @@ fn live_and_history_replay_render_the_same_changed_rows() {
         (
             "read",
             serde_json::json!({"path": "src/retry.rs"}),
-            "1  first\n2  second\n3  third".to_owned(),
+            "1\tfirst\n2\tsecond\n3\tthird".to_owned(),
         ),
         (
             "edit",

@@ -64,7 +64,7 @@ fn reviewed_labels_survive_protected_arguments() {
 fn read_summary_counts_only_the_returned_numbered_lines() {
     let display = project_tool_call_display("read", &json!({"path": "src/retry.rs"})).unwrap();
     assert_eq!(
-        display.result_summary("10  first\n11  second\n\n[9 more lines; read from offset 12]\n"),
+        display.result_summary("10\tfirst\n11\tsecond\n\n[9 more lines; read from offset 12]\n"),
         Some("Read 2 lines".to_owned())
     );
     assert_eq!(display.result_summary("read failed"), None);

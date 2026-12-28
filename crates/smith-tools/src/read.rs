@@ -49,8 +49,8 @@ impl Tool for ReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read",
-            "Read a file: line-numbered text or the image itself. \
-             Use `offset`/`limit` for part of a large text file.",
+            "Read text or an image. Text starts after the tab following each line number. \
+             Page with `offset`/`limit`.",
             json!({
                 "type": "object",
                 "properties": {
@@ -155,7 +155,7 @@ impl Tool for ReadTool {
         let mut rendered = String::new();
         for (index, line) in all[start..end].iter().enumerate() {
             let number = start + index + 1;
-            rendered.push_str(&format!("{number:>width$}  {line}\n"));
+            rendered.push_str(&format!("{number:>width$}\t{line}\n"));
         }
         if end < total {
             rendered.push_str(&format!(
@@ -242,7 +242,7 @@ mod tests {
             .invoke(json!({"path": "text.png"}), &ctx)
             .await
             .unwrap();
-        assert_eq!(crate::testing::text_of(&outcome), "1  still text\n");
+        assert_eq!(crate::testing::text_of(&outcome), "1\tstill text\n");
         std::fs::write(dir.path().join("binary.png"), b"other\0binary").unwrap();
         let error = ReadTool::default()
             .invoke(json!({"path": "binary.png"}), &ctx)
@@ -264,9 +264,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_file_is_returned_line_numbered() {
+    async fn a_tab_separates_line_numbers_from_exact_file_indentation() {
         let (dir, ctx) = project();
-        std::fs::write(dir.path().join("a.rs"), "fn main() {\n    ok();\n}\n").unwrap();
+        std::fs::write(
+            dir.path().join("a.rs"),
+            "fn main() {\n    ok();\n\n\tmore();\n}\n",
+        )
+        .unwrap();
 
         let outcome = ReadTool::default()
             .invoke(json!({"path": "a.rs"}), &ctx)
@@ -275,9 +279,17 @@ mod tests {
         let text = crate::testing::text_of(&outcome);
 
         assert!(!outcome.is_error);
-        assert!(text.contains("1  fn main() {"), "{text}");
-        assert!(text.contains("2      ok();"), "{text}");
-        assert_eq!(outcome.value["lines"], 3);
+        assert_eq!(
+            text,
+            "1\tfn main() {\n2\t    ok();\n3\t\n4\t\tmore();\n5\t}\n"
+        );
+        assert_eq!(outcome.value["lines"], 5);
+        assert!(
+            ReadTool::default()
+                .spec()
+                .description
+                .contains("starts after the tab")
+        );
     }
 
     #[tokio::test]
@@ -292,8 +304,8 @@ mod tests {
             .unwrap();
         let text = crate::testing::text_of(&outcome);
 
-        assert!(text.contains("10  line 10"), "{text}");
-        assert!(text.contains("14  line 14"), "{text}");
+        assert!(text.contains("10\tline 10"), "{text}");
+        assert!(text.contains("14\tline 14"), "{text}");
         assert!(!text.contains("line 15"), "{text}");
         assert!(
             text.contains("[86 more lines; read from offset 15]"),

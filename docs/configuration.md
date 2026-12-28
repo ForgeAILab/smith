@@ -1236,7 +1236,7 @@ reserve, or estimated-count slack.
 
 | Key | Built-in default | Meaning |
 | --- | ---: | --- |
-| `context.tool_output_inline_bytes` | `8192` | Serialized tool-output offload threshold, range 256–1048576 bytes |
+| `context.tool_output_inline_bytes` | `8192` | Default offload threshold for serialized tool results, range 256–1048576 bytes |
 | `context.inline_images` | `10` | Recent-image window size, range 1–100 |
 | `context.reasoning_reserve` | `0` | Continuation/reasoning reserve |
 | `context.capability_budget` | derived | Tokens activated tool schemas and skill instructions share |
@@ -1259,7 +1259,7 @@ reserve, or estimated-count slack.
 | `limits.max_retries` | `5` | Retries after the first provider attempt (six attempts total). Exponential backoff with equal jitter: 0.5–1s, 1–2s, 2–4s, 4–8s, 8–16s; later waits cap at 15–30s. Longer provider retry hints take precedence; rate limits without a hint wait at least 2s. |
 | `limits.max_tool_steps` | `0` | Tool-loop ceiling per turn; `0` removes it |
 | `limits.turn_time_limit_ms` | `0` | Whole-turn deadline; `0` removes it |
-| `limits.tool_output_limit_bytes` | `65536` | Inline output/offload threshold |
+| `limits.tool_output_limit_bytes` | `65536` | Per-call output ceiling in bytes |
 | `persistence.enabled` | `true` | Save project-partitioned sessions |
 | `persistence.sessions_dir` | `~/.smith/sessions` | User-owned state root |
 | `persistence.journal_events` | `true` | Write redacted JSONL events |
@@ -1271,11 +1271,14 @@ reserve, or estimated-count slack.
 | `reasoning.effort` | provider/model default | Exact advertised effort when supported |
 | `background.max_monitors` | `8` | Reserved process-monitor capacity |
 
-`[context] tool_output_inline_bytes` controls when serialized tool output is
-stored as an artifact. A completed child's reply, read with `agent` or delivered
-automatically, and a `web_fetch` page stay inline up to
-`limits.tool_output_limit_bytes` instead; a longer page shows its beginning up
-to that ceiling. `[context] inline_images` independently sets the recent
+`[context] tool_output_inline_bytes` controls when most serialized tool output
+is stored as an artifact. `read` and `web_fetch` results and completed child
+replies (via `agent` or automatic delivery) stay inline up to
+`limits.tool_output_limit_bytes` instead. For a longer file or page, Smith
+shows the beginning of the result with the artifact reference and an
+`artifact.read` continuation offset.
+
+`[context] inline_images` independently sets the recent
 image window, default 10, range 1–100. The window advances in batches, retaining
 between that count and twice that count minus one; images in the newest user
 message are always included and do not count toward the window. A text-only

@@ -136,6 +136,42 @@ async fn exact(store: &dyn ArtifactStore, session: &SessionId, id: &str) -> Tool
 }
 
 #[tokio::test]
+async fn a_medium_file_reaches_the_next_request_as_numbered_text_without_an_artifact() {
+    let fixture = Fixture::new();
+    let line = "    some text\n";
+    std::fs::write(fixture.project.path().join("medium.txt"), line.repeat(950)).unwrap();
+    let provider = Arc::new(FakeProvider::new(
+        "example-model",
+        Capabilities::basic_streaming(),
+        vec![
+            tool_stream("file", "read", serde_json::json!({"path": "medium.txt"})),
+            done(),
+        ],
+    ));
+    let host = start(fixture.request(provider.clone(), None))
+        .await
+        .unwrap();
+    host.session()
+        .run(UserInput::text("Read medium.txt"))
+        .await
+        .unwrap();
+    let requests = provider.requests();
+    let messages = &requests[1].messages;
+    assert!(artifacts(messages).is_empty());
+    let text = messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .find_map(|part| match part {
+            ContentPart::ToolResult(result) if result.name == "read" => result.content[0].as_text(),
+            _ => None,
+        })
+        .unwrap();
+    let expected: String = (1..=950).map(|i| format!("{i:>3}\t{line}")).collect();
+    assert_eq!(text, expected);
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn many_medium_tool_results_in_one_task_survive_restart_without_replaying_effects() {
     const CALLS: usize = 18;
     let fixture = Fixture::new();
