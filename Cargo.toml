@@ -143,3 +143,23 @@ unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Full debug info made the build folder pass 50 GB. Backtraces keep file and
+# line for Smith's own crates; panics name their location either way.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Smith waits on the network, so the shipped program favours size: 33 MB
+# instead of 91 MB.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+# Pixel loops are the exception.
+[profile.release.package.image]
+opt-level = 3
