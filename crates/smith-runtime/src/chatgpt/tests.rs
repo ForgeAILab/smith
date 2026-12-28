@@ -860,8 +860,10 @@ async fn direct_adapter_maps_tools_usage_headers_and_terminal_without_codex() {
     let body: Value = serde_json::from_slice(&sent[0].body).expect("body");
     assert_eq!(body.get("store"), Some(&Value::Bool(false)));
     assert_eq!(body.get("max_output_tokens"), None);
+    assert_eq!(body.get("instructions").and_then(Value::as_str), Some(""));
     assert_eq!(
-        body.get("instructions").and_then(Value::as_str),
+        body.pointer("/input/0/content/0/text")
+            .and_then(Value::as_str),
         Some("Be concise")
     );
     assert_eq!(

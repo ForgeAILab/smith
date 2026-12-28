@@ -28,15 +28,23 @@ fn changing_tail_context_does_not_move_ahead_of_cached_chatgpt_history() {
     request.messages[3] = Message::system("Current todo state: verifying");
     let (after, _) = provider.build_payload(&request, &session).unwrap();
 
-    assert_eq!(before["instructions"], json!("Stable host instructions"));
-    assert_eq!(after["instructions"], before["instructions"]);
+    // A non-empty `instructions` field keeps newer models from caching the
+    // tools, so the host instructions open the conversation.
+    assert_eq!(before["instructions"], json!(""));
     assert_eq!(after["prompt_cache_key"], before["prompt_cache_key"]);
     let first = before["input"].as_array().unwrap();
     let second = after["input"].as_array().unwrap();
-    assert_eq!(&first[..2], &second[..2]);
-    assert_eq!(first.len(), 3);
     assert_eq!(
-        second[2],
+        first[0],
+        json!({
+            "type":"message", "role":"developer",
+            "content":[{"type":"input_text","text":"Stable host instructions"}]
+        })
+    );
+    assert_eq!(&first[..3], &second[..3]);
+    assert_eq!(first.len(), 4);
+    assert_eq!(
+        second[3],
         json!({
             "type":"message", "role":"developer",
             "content":[{"type":"input_text","text":"Current todo state: verifying"}]
@@ -98,14 +106,14 @@ fn a_kept_note_renders_the_same_item_closing_and_in_history() {
     assert_eq!(second["instructions"], first["instructions"]);
     let first = first["input"].as_array().unwrap();
     let second = second["input"].as_array().unwrap();
-    assert_eq!(first.len(), 2);
+    assert_eq!(first.len(), 3);
     assert_eq!(
-        &second[..2],
+        &second[..3],
         &first[..],
         "the kept note stays a developer item"
     );
-    assert_eq!(second[1]["role"], "developer");
-    assert_eq!(second[2]["type"], "reasoning");
+    assert_eq!(second[2]["role"], "developer");
+    assert_eq!(second[3]["type"], "reasoning");
 }
 
 #[test]

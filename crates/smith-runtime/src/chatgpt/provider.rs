@@ -68,9 +68,8 @@ impl ChatGptProviderConfig {
             contract.key_revision = Some(RegistryRevision::new(CHATGPT_CACHE_KEY_REVISION));
             contract
         };
-        // Only a leading system message becomes `instructions`; every later
-        // one is a developer item where it stands, so a closing note does not
-        // move ahead of the history.
+        // Every system message is a developer item where it stands, so a
+        // closing note does not move ahead of the history.
         contract.trailing_system = TrailingSystemPlacement::InPlace;
         capabilities.cache_contract = Some(contract);
         Ok(Self {
@@ -174,16 +173,9 @@ impl<T: HttpTransport> ChatGptProvider<T> {
                 "the experimental ChatGPT Responses binding does not accept provider extensions",
             ));
         }
-        // Only the leading instruction block belongs before conversation
-        // history. Hoisting later host context here makes a changing todo or
-        // continuation invalidate the otherwise unchanged history prefix.
-        let (instructions, messages) = match request.messages.split_first() {
-            Some((first, rest)) if first.role == Role::System => (first.joined_text(), rest),
-            _ => (String::new(), request.messages.as_slice()),
-        };
         let tool_names = response_tool_names(&request.tools)?;
         let mut input = Vec::new();
-        for message in messages {
+        for message in &request.messages {
             input.extend(response_items(message, &tool_names)?);
         }
         let mut tools = request
@@ -223,7 +215,11 @@ impl<T: HttpTransport> ChatGptProvider<T> {
         let cache_key = session.as_str();
         let mut payload = json!({
             "model": self.config.model.as_str(),
-            "instructions": instructions,
+            // The instructions open `input` as a developer item instead, as
+            // Codex sends them. With this field set, GPT-6.2 and later reuse
+            // only the first ~1.6K tokens plus the history and bill the rest,
+            // tool schemas included, as new input on every request.
+            "instructions": "",
             "input": input,
             "tools": tools,
             "tool_choice": response_tool_choice(&request.tool_choice, &tool_names)?,
