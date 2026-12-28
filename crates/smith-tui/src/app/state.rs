@@ -361,9 +361,8 @@ pub struct RuntimeResources {
     pub context_windows: Vec<ResourceEntry>,
     /// Active context window name when the binding has named windows.
     pub context_window: Option<String>,
-    /// Declared credential-pool members for the active provider, with their
-    /// server-reported usage and cooldown state. Empty when the provider
-    /// declares a single credential, which is not a pool.
+    /// Declared credential-pool members for the active provider with usage and
+    /// cooldowns, or a single ChatGPT login for local inspection.
     pub accounts: Vec<ResourceEntry>,
     /// Active session ID.
     pub current_session: Option<String>,

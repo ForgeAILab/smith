@@ -268,8 +268,8 @@ limits, profiles, or default.
 The same credential funnel is available at an idle TUI boundary with
 `/connect [PROVIDER]`; omitting the name opens a searchable provider picker.
 `/disconnect [PROVIDER]` removes only that authentication source, and
-`/status` reports the connection method/readiness without showing a key,
-account ID, or credential locator. OpenRouter is built in: `/connect
+`/status` reports the connection without showing a key or opaque account ID.
+For ChatGPT, see the account display below. OpenRouter is built in: `/connect
 openrouter` fixes `https://openrouter.ai/api/v1`, offers the normal protected
 credential choices, and hands off to a reviewed catalog-model picker with
 enforceable limits. Existing OpenRouter connections change only authentication.
@@ -292,8 +292,8 @@ the gateway's endpoint and the model's limits.
 
 ChatGPT subscription login is deliberately different and explicitly
 experimental. `/connect chatgpt` offers Smith-owned browser PKCE or device-code
-login in a bounded popup, stores one renewable token bundle in the `chatgpt`
-entry of the fixed owner-only plaintext file `~/.smith/auth.json`, and adds a
+login in a bounded popup, stores a renewable token bundle per account in
+the fixed owner-only plaintext file `~/.smith/auth.json`, and adds a
 trusted `chatgpt/gpt-5.6-terra` model. Smith creates `~/.smith` as mode `0700`
 and `auth.json` as mode `0600`; same-user processes and backups can still read
 or retain these tokens, so treat the file like a password. ChatGPT connect,
@@ -303,6 +303,16 @@ Smith then calls the fixed ChatGPT Codex Responses endpoint directly through
 its normal runtime, so Smith tools, approvals, attachments, steering, goals,
 checkpoints, persistence, cancellation, recovery, events, and usage remain in
 force. No Codex executable or another client's auth cache is used.
+
+**Which ChatGPT account am I using?** `/status` shows the active email and
+plan (for example `name@example.com · Pro`). `/account` lists each login,
+including pooled accounts, and `/connect chatgpt` confirms the one you added.
+Run `smith setup account` from a shell to list stored logins without a TUI,
+network request or credential refresh. Existing Smith logins work as-is.
+A missing plan leaves the email alone. If the email is unavailable, Smith shows
+`Signed in · email not available`, the reference and any known plan. These
+local labels are private display hints, not verified identities or part of
+`-p` JSON.
 
 This subscription-token endpoint is not a supported public OpenAI Platform API
 contract and may change without compatibility notice. Use an OpenAI Platform

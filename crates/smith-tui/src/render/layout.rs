@@ -375,7 +375,7 @@ fn desired_compact_rows(app: &App, width: u16) -> u16 {
         Some(Overlay::Palette {
             selected, error, ..
         }) => desired_palette_rows(app, *selected, error.as_deref()),
-        Some(Overlay::ResourcePicker { picker, .. }) => compact_resource_picker_rows(picker),
+        Some(Overlay::ResourcePicker { picker, .. }) => compact_resource_picker_rows(picker, width),
         Some(Overlay::HistorySearch { .. }) => 2,
         Some(Overlay::Questionnaire { state }) => questionnaire_rows(state, width),
         Some(Overlay::Approval { .. }) => approval_rows(app, width),

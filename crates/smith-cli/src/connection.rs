@@ -819,17 +819,29 @@ pub(super) async fn connect_chatgpt_from_setup(
         }
         committed.accept();
         drop(receipt);
-        let result = if matches!(mode, ConnectMode::Add { .. }) {
-            "Added another ChatGPT account. Switch or inspect accounts with `/account`.".to_owned()
-        } else {
-            format!(
-                "Connected ChatGPT directly in Smith (experimental). Select `{CHATGPT_PROVIDER}/{}` with /model.",
-                CHATGPT_TERRA.model
-            )
-        };
+        // An added account need not be the one currently active in the pool.
+        let result =
+            chatgpt_confirmation(&bundle, &reference, matches!(mode, ConnectMode::Add { .. }));
         return Ok(FlowOutcome::Completed(
             session.login_messages(preview, vec![result]),
         ));
+    }
+}
+
+fn chatgpt_confirmation(
+    bundle: &smith_runtime::chatgpt::ChatGptTokenBundle,
+    reference: &CredentialRef,
+    added: bool,
+) -> String {
+    let label = bundle.local_account_label(reference);
+    let account = label.for_terminal();
+    if added {
+        format!("Added ChatGPT account: {account}\nSwitch or inspect accounts with `/account`.")
+    } else {
+        format!(
+            "Connected ChatGPT directly in Smith (experimental): {account}\nSelect `{CHATGPT_PROVIDER}/{}` with /model.",
+            CHATGPT_TERRA.model
+        )
     }
 }
 
@@ -846,6 +858,20 @@ mod tests {
     use smith_tui::transcript::Block;
 
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn login_success_identifies_the_just_connected_bundle() {
+        let secret = crate::chatgpt_accounts::tests::fixture("new@example.org", "pro");
+        let bundle = smith_runtime::chatgpt::ChatGptTokenBundle::from_secret(&secret).unwrap();
+        let reference = CredentialRef::parse("authfile:chatgpt-2").unwrap();
+        for added in [false, true] {
+            let confirmation = chatgpt_confirmation(&bundle, &reference, added);
+            assert!(confirmation.contains("new@example.org · Pro"));
+            assert!(!confirmation.contains("opaque-fixture"));
+            assert!(!confirmation.contains("refresh-fixture"));
+        }
+    }
 
     struct NoKeychain;
 

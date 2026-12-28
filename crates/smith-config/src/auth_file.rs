@@ -77,6 +77,45 @@ impl OwnerOnlyAuthFile {
         Ok((root, root.join(AUTH_FILE_NAME), root.join(AUTH_LOCK_NAME)))
     }
 
+    /// Inspect selected entries from one atomic snapshot. Unlike normal credential
+    /// resolution this must not create directories or locks or repair permissions.
+    /// Writers publish by rename, so an open descriptor sees one complete version.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn inspect(&self, entries: &[String]) -> Result<BTreeMap<String, Secret>, AuthFileError> {
+        use rustix::fs::{Mode, OFlags, open, openat};
+
+        let (root, _, _) = self.paths()?;
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let dir = open(root, flags | OFlags::DIRECTORY, Mode::empty())
+            .map_err(|_| AuthFileError::UnsafePath)?;
+        let file = match openat(&dir, AUTH_FILE_NAME, flags, Mode::empty()) {
+            Ok(fd) => fs::File::from(fd),
+            Err(rustix::io::Errno::NOENT) => return Ok(BTreeMap::new()),
+            Err(_) => return Err(AuthFileError::UnsafePath),
+        };
+        ensure_regular_descriptor(&file)?;
+        let stat = rustix::fs::fstat(&file).map_err(|_| AuthFileError::Io)?;
+        if stat.st_mode & 0o077 != 0 || stat.st_uid != rustix::process::geteuid().as_raw() {
+            return Err(AuthFileError::UnsafePath);
+        }
+        let mut document = decode_document(file)?;
+        Ok(entries
+            .iter()
+            .filter_map(|entry| {
+                document
+                    .credentials
+                    .remove(entry)
+                    .map(|value| (entry.clone(), Secret::new(value)))
+            })
+            .collect())
+    }
+
+    /// Read-only inspection is unavailable without owner-only storage.
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub fn inspect(&self, _entries: &[String]) -> Result<BTreeMap<String, Secret>, AuthFileError> {
+        Err(AuthFileError::UnsupportedPlatform)
+    }
+
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn with_document<T>(
         &self,
@@ -246,11 +285,15 @@ fn read_document(path: &Path) -> Result<AuthFileDocument, AuthFileError> {
         Err(rustix::io::Errno::LOOP) => return Err(AuthFileError::UnsafePath),
         Err(_) => return Err(AuthFileError::Io),
     };
-    let mut file = fs::File::from(descriptor);
+    let file = fs::File::from(descriptor);
     ensure_regular_descriptor(&file)?;
     rustix::fs::fchmod(&file, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
         .map_err(|_| AuthFileError::Io)?;
+    decode_document(file)
+}
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn decode_document(mut file: fs::File) -> Result<AuthFileDocument, AuthFileError> {
     let stat = rustix::fs::fstat(&file).map_err(|_| AuthFileError::Io)?;
     if stat.st_size < 0
         || u64::try_from(stat.st_size).unwrap_or(u64::MAX)
@@ -329,6 +372,38 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+
+    #[test]
+    fn inspection_never_creates_locks_repairs_modes_or_reads_unrequested_entries() {
+        let parent = tempfile::tempdir().expect("temporary parent");
+        let root = parent.path().join(".smith");
+        let store = OwnerOnlyAuthFile::new(&root);
+        let requested = ["chatgpt".to_owned()];
+        assert!(store.inspect(&requested).is_err());
+        assert!(!root.exists());
+        store
+            .store("chatgpt", &Secret::new("fixture"))
+            .expect("store");
+        store
+            .store("other", &Secret::new("unrelated"))
+            .expect("other");
+        let path = root.join(AUTH_FILE_NAME);
+        fs::remove_file(root.join(AUTH_LOCK_NAME)).expect("remove fixture lock");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).expect("read only");
+        let result = store.inspect(&requested).expect("inspect");
+        assert_eq!(result.len(), 1);
+        assert!(result.contains_key("chatgpt"));
+        assert_eq!(
+            fs::metadata(&path).expect("mode").permissions().mode() & 0o777,
+            0o400
+        );
+        assert!(!root.join(AUTH_LOCK_NAME).exists());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("insecure");
+        assert!(matches!(
+            store.inspect(&requested),
+            Err(AuthFileError::UnsafePath)
+        ));
+    }
 
     #[test]
     fn writes_private_versioned_document_and_preserves_other_entries() {

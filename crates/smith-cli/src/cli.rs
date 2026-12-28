@@ -42,6 +42,8 @@ pub(crate) enum Command {
     Feedback(FeedbackAction),
     /// Manage user-owned plugin bundles without starting a session.
     Plugin(PluginAction),
+    /// Display ChatGPT logins locally without entering guided setup.
+    SetupAccount,
     /// Enter guided user-scoped provider/model setup.
     Setup(SetupArgs),
     /// Print command help.
@@ -384,6 +386,14 @@ fn parse_setup(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
         return Ok(Command::Help);
     }
     let action = match args.front().and_then(|value| value.to_str()) {
+        Some("account") => {
+            args.pop_front();
+            return match args.front() {
+                None => Ok(Command::SetupAccount),
+                Some(arg) if is_help(arg.to_str()) => Ok(Command::Help),
+                _ => Err(ParseError::new("usage: smith setup account")),
+            };
+        }
         Some("add-provider") => {
             args.pop_front();
             SetupAction::AddProvider
@@ -404,7 +414,7 @@ fn parse_setup(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
         }
         Some(value) if !value.starts_with('-') => {
             return Err(ParseError::new(format!(
-                "unknown setup action `{value}`; expected `add-provider`, `add-model`, `credential`, or `checkpoint-key`"
+                "unknown setup action `{value}`; expected `account`, `add-provider`, `add-model`, `credential`, or `checkpoint-key`"
             )));
         }
         _ => SetupAction::Menu,
@@ -844,6 +854,7 @@ USAGE:
   smith setup add-provider [--project <PATH>]
   smith setup add-model [--provider <NAME>] [--project <PATH>]
   smith setup credential --provider <NAME> [--project <PATH>]
+  smith setup account                         Show stored ChatGPT logins (read-only)
   smith setup checkpoint-key [--project <PATH>]
 
 RUN OPTIONS:

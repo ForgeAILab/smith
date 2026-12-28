@@ -32,6 +32,8 @@ pub struct ResourceEntry {
     pub id: String,
     /// Primary display label.
     pub label: String,
+    /// Display only: not part of filtering, selection or the shared member label.
+    pub chatgpt_account: Option<smith_runtime::chatgpt::ChatGptAccountLabel>,
     /// Short context shown on every row.
     pub description: String,
     /// Additional context shown only beneath the selected row.
@@ -49,6 +51,7 @@ impl ResourceEntry {
         Self {
             id: id.into(),
             label: label.into(),
+            chatgpt_account: None,
             description: detail.clone(),
             detail,
             active: false,

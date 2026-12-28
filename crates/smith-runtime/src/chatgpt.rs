@@ -47,6 +47,7 @@ use crate::renewable::wait_for_deadline;
 pub use crate::renewable::{BundleRefresher, RenewableBundle, RenewableCredentialSource};
 
 mod decoding;
+mod display;
 mod encoding;
 mod oauth;
 mod provider;
@@ -60,6 +61,7 @@ use usage::codex_rate_limit_snapshot;
 #[cfg(test)]
 use usage::usage_snapshot_from_json;
 
+pub use display::ChatGptAccountLabel;
 pub use oauth::{
     BrowserAuthorization, ChatGptOAuthClient, DeviceAuthorization, browser_authorization_url,
 };

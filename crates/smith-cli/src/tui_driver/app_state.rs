@@ -257,6 +257,13 @@ async fn seed_host_state(
         resources.credential_pool.as_ref(),
         policy.harness.as_ref(),
     );
+    if policy.provider_kind == smith_config::model::KIND_CHATGPT_RESPONSES {
+        crate::chatgpt_accounts::bind(
+            &policy.user_dir,
+            policy.credential.as_deref(),
+            &mut runtime_resources.accounts,
+        );
+    }
     runtime_resources.capability_denials = resources.capability_denials.clone();
     app.set_resources(runtime_resources);
     resources

@@ -405,7 +405,7 @@ pub(crate) fn compact_picker_rows(picker: &ResourcePicker, width: u16, error: Op
         )
         .len()
     });
-    compact_resource_picker_rows(picker)
+    compact_resource_picker_rows(picker, width)
         .saturating_add(u16::try_from(error_rows).unwrap_or(u16::MAX))
 }
 
@@ -520,8 +520,8 @@ pub(crate) fn choice_lines(
 }
 
 /// Row measurement uses the production viewport logic, preserving the five-choice cap.
-pub(crate) fn compact_resource_picker_rows(picker: &ResourcePicker) -> u16 {
-    let view = entry_view(picker, usize::MAX, u16::MAX, Theme::new(), true);
+pub(crate) fn compact_resource_picker_rows(picker: &ResourcePicker, width: u16) -> u16 {
+    let view = entry_view(picker, usize::MAX, width, Theme::new(), true);
     u16::try_from(view.lines.len() + 1).unwrap_or(u16::MAX)
 }
 
@@ -663,6 +663,15 @@ fn entry_view_capped(
                     theme,
                 )]
             };
+            if let Some(account) = &entry.chatgpt_account {
+                lines.extend(indented_words(
+                    account.for_terminal(),
+                    width,
+                    2,
+                    tone,
+                    theme,
+                ));
+            }
             if chosen {
                 let detail = if picker.numbered {
                     let extra = entry.selected_detail();

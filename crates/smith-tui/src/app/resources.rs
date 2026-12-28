@@ -74,7 +74,14 @@ impl App {
     /// clock — a snapshot arrives, a window resets — and rebuilding every
     /// model, session, and file index to redraw one usage meter would be
     /// wasteful and would stamp on pickers the user has open.
-    pub fn set_accounts(&mut self, accounts: Vec<ResourceEntry>) {
+    pub fn set_accounts(&mut self, mut accounts: Vec<ResourceEntry>) {
+        // A meter or active-member update is not a new binding. Keep the local
+        // display hints without touching credential storage on every frame.
+        for (old, new) in self.resources.accounts.iter_mut().zip(&mut accounts) {
+            if old.id == new.id && old.label == new.label {
+                new.chatgpt_account = old.chatgpt_account.take();
+            }
+        }
         self.resources.accounts = accounts;
     }
 

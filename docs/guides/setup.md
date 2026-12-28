@@ -12,6 +12,7 @@ prompts, so tell the user to run it.
 | Want | The user runs |
 | --- | --- |
 | ChatGPT subscription | `/connect chatgpt` |
+| Check ChatGPT logins | `/account` or `smith setup account` from a shell |
 | xAI browser login | `/connect xai` |
 | OpenRouter, Google AI Studio, Claude API | `/connect openrouter`, `/connect google`, `/connect anthropic` |
 | An Anthropic-compatible gateway | `smith setup`, then **Anthropic-compatible endpoint** |
@@ -21,6 +22,17 @@ prompts, so tell the user to run it.
 
 `/connect` and `/disconnect` work only while Smith is idle. They keep the
 session going.
+
+A successful ChatGPT login names the account you just connected. Use `/status`
+for the active login or `/account` to compare pooled logins. `smith setup account`
+lists them from a shell without opening the TUI, contacting OpenAI, refreshing
+tokens or changing credentials. It works with existing Smith logins.
+
+These local displays show `name@example.com · Pro` when available, or the email
+alone if the plan is unknown. With no usable email, Smith shows `Signed in ·
+email not available`, the credential reference and any known plan. Treat the
+output as private when sharing a terminal or screenshot. The label is a hint
+from the stored token, not proof of identity or subscription access.
 
 You may also write the provider table yourself, as long as you use a
 credential *reference* and not a secret:

@@ -11,7 +11,7 @@ const FORMATS: [OutputFormat; 3] = [
     OutputFormat::StreamJson,
 ];
 
-fn fixture_request(project: &std::path::Path, home: &std::path::Path) -> ResolveRequest {
+pub(super) fn fixture_request(project: &std::path::Path, home: &std::path::Path) -> ResolveRequest {
     ResolveRequest::new(project)
         .with_known_modules(crate::modules::known_modules())
         .with_home_dir(home)
@@ -167,7 +167,7 @@ async fn fixtures_headless_restored_question() {
     }
 }
 
-const CONFIG: &str = r#"
+pub(super) const CONFIG: &str = r#"
 default_profile = "dev"
 
 [profiles.dev]

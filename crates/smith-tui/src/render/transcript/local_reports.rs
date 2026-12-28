@@ -37,6 +37,9 @@ pub(in crate::render) fn render_status_card(
         ("project", report.project.clone()),
         ("Git", report.git.clone()),
     ];
+    if let Some(account) = &report.chatgpt_account {
+        fields.insert(3, ("account", account.for_terminal().to_owned()));
+    }
     match &report.goal {
         StatusGoal::None => fields.push(("goal", "none".to_owned())),
         StatusGoal::Unavailable(error) => {

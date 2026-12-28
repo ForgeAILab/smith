@@ -320,6 +320,12 @@ fn unconfigured_headless_and_non_tty_setup_refuse_without_writing_user_state() {
         "headless refusal mutated user state"
     );
 
+    let accounts = fixture.run(&["setup", "account"]);
+    assert!(accounts.status.success());
+    assert!(accounts.stderr.is_empty());
+    assert!(accounts.stdout.starts_with(b"No ChatGPT login configured"));
+    assert!(!fixture.home.path().join(".smith").exists());
+
     let setup = fixture.run(&["setup"]);
     assert!(!setup.status.success());
     assert!(setup.stdout.is_empty());

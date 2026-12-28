@@ -20,6 +20,9 @@ mode and does not promise exact replay across incompatible executable definition
 ## Normal output
 
 `/status` shows session, provider, usage, saved-checkpoint time, and workspace state.
+For ChatGPT, it also shows the active login's email and plan when available.
+Use `/account` to compare pooled accounts or `smith setup account` to inspect
+saved logins without starting a session. Omit personal details from bug reports.
 `/diagnostics` (also `/status --verbose`) retains the detailed cache, scheduler,
 resume-capsule, and runtime metadata. The normal exit summary does not dump inactive
 maintenance or capsule internals. Synthetic attempts with actual activity remain

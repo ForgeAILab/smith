@@ -139,6 +139,65 @@ fn token_bundle_round_trips_only_through_a_secret() {
 }
 
 #[test]
+fn local_account_labels_are_independent_bounded_and_not_bundle_metadata() {
+    let reference = CredentialRef::parse("authfile:chatgpt-2").expect("reference");
+    let label = |claims| {
+        let bundle = ChatGptTokenBundle {
+            access_token: jwt(claims),
+            refresh_token: "fixture-refresh".into(),
+            expires_at_ms: 1,
+            account_id: "opaque".into(),
+        };
+        let stored = bundle.to_secret().expect("stored");
+        let legacy = ChatGptTokenBundle::from_secret(&stored).expect("legacy");
+        let display = legacy.local_account_label(&reference);
+        assert_eq!(format!("{display:?}"), "ChatGptAccountLabel([redacted])");
+        assert_eq!(legacy.account_id(), "opaque");
+        assert!(legacy.to_secret().expect("unchanged").expose() == stored.expose());
+        display.for_terminal().to_owned()
+    };
+    let fallback = "Signed in · email not available · authfile:chatgpt-2";
+    assert_eq!(
+        label(
+            json!({"https://api.openai.com/profile": {"email":"a+work@example.com"},
+        "https://api.openai.com/auth":{"chatgpt_plan_type":"pro"}})
+        ),
+        "a+work@example.com · Pro"
+    );
+    assert_eq!(
+        label(
+            json!({"email":"a@example.com", "https://api.openai.com/profile":{"email":"b@example.com"}})
+        ),
+        "a@example.com"
+    );
+    for plan in ["", "\u{1b}[2J", "pro\n", &"x".repeat(200)] {
+        assert_eq!(
+            label(
+                json!({"email":"a@example.com", "https://api.openai.com/auth":{"chatgpt_plan_type":plan}})
+            ),
+            "a@example.com"
+        );
+    }
+    for email in [
+        "",
+        "no-address",
+        "a@b@c",
+        "a\n@example.com",
+        "a\u{1b}[2J@example.com",
+        "a\u{202e}@example.com",
+        &format!("{}@example.org", "x".repeat(300)),
+    ] {
+        assert_eq!(
+            label(
+                json!({"email":email, "https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}})
+            ),
+            format!("{fallback} · Plus")
+        );
+    }
+    assert_eq!(label(json!({"sub":"not-a-label", "plan":"pro"})), fallback);
+}
+
+#[test]
 fn codex_rate_limit_headers_parse_both_reset_shapes() {
     let headers = vec![
         ("x-codex-primary-used-percent".to_owned(), "12.5".to_owned()),
@@ -703,9 +762,19 @@ async fn direct_adapter_maps_tools_usage_headers_and_terminal_without_codex() {
     .concat()
     .replace("smith_tool_0", &wire);
     let target = ProviderCredentialTarget::new("chatgpt").expect("target");
-    let source = Arc::new(StaticProviderCredentialSource::new(Secret::new(
-        "access-token-canary",
-    ))) as Arc<dyn ProviderCredentialSource>;
+    let bundle = ChatGptTokenBundle {
+        access_token: jwt(json!({"email": "private-wire@example.org"})),
+        refresh_token: "fixture-refresh".into(),
+        account_id: "acct_test".into(),
+        expires_at_ms: 4_102_444_800_000,
+    };
+    let reference = CredentialRef::parse("authfile:chatgpt").expect("reference");
+    assert_eq!(
+        bundle.local_account_label(&reference).for_terminal(),
+        "private-wire@example.org"
+    );
+    let source = Arc::new(StaticProviderCredentialSource::new(bundle.access_secret()))
+        as Arc<dyn ProviderCredentialSource>;
     let provider = ChatGptProvider::new(
         ReplayTransport::single(sse),
         ChatGptProviderConfig::new(
@@ -768,18 +837,23 @@ async fn direct_adapter_maps_tools_usage_headers_and_terminal_without_codex() {
     let sent = provider.transport().requests();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].url, CHATGPT_RESPONSES_ENDPOINT);
-    assert!(
-        sent[0].headers.iter().any(|(name, value)| {
-            name == "authorization" && value == "Bearer access-token-canary"
-        })
-    );
+    assert!(sent[0].headers.iter().any(|(name, value)| {
+        name == "authorization" && value == &format!("Bearer {}", bundle.access_token)
+    }));
     assert!(
         sent[0]
             .headers
             .iter()
             .any(|(name, value)| { name == "chatgpt-account-id" && value == "acct_test" })
     );
-    assert!(!format!("{:?}", sent[0]).contains("access-token-canary"));
+    assert!(!format!("{:?}", sent[0]).contains(&bundle.access_token));
+    assert!(!String::from_utf8_lossy(&sent[0].body).contains("private-wire@example.org"));
+    assert!(
+        sent[0]
+            .headers
+            .iter()
+            .all(|(_, value)| !value.contains("private-wire@example.org"))
+    );
     let body: Value = serde_json::from_slice(&sent[0].body).expect("body");
     assert_eq!(body.get("store"), Some(&Value::Bool(false)));
     assert_eq!(body.get("max_output_tokens"), None);

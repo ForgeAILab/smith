@@ -73,8 +73,11 @@ shows status. Only persisted root sessions have goals.
 
 ## Status and history
 
-- `/status` shows the session, usage, and workspace. `/status --verbose`
-  adds detail.
+- `/status` shows the session, usage, workspace, and active ChatGPT email
+  and plan when available. `/status --verbose` opens diagnostics instead.
+- `/account` shows your ChatGPT login, or all logins in a pool with usage,
+  cooldowns, and the current selection. Pick a row or type `/account 2` to
+  use the second account. From a shell, use `smith setup account`.
 - `/timeline` shows turn, child, and recovery history.
 - `/context` shows how much of the context window is used.
 

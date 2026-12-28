@@ -12,6 +12,8 @@ pub struct StatusReport {
     pub profile: String,
     /// Active provider name.
     pub provider: String,
+    /// Local terminal only. Kept out of plain transcript captures and diagnostics.
+    pub chatgpt_account: Option<smith_runtime::chatgpt::ChatGptAccountLabel>,
     /// Active model name.
     pub model: String,
     /// Approval mode's display value.

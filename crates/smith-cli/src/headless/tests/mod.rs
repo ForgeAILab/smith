@@ -94,6 +94,8 @@ fn terminal_stream_result(lines: &[serde_json::Value]) -> &serde_json::Value {
     result
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod account;
 mod background;
 mod exit_deadline;
 mod fallback;
