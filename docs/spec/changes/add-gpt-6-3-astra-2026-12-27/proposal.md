@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-28T04:30:48Z
-updated_at: 2026-12-28T04:30:48Z
+updated_at: 2026-12-28T05:26:30Z
 ---
 
 # Proposal: Add GPT-6.3 Astra and the current GPT-6 models
@@ -38,6 +38,9 @@ the same way.
   rejects it for every model tested, old and new. This predates the change and
   needs its own fix against `provider-runtime`.
 - The 500k default window that Codex lists for the Sol and Terra models.
+- Video input. GPT-6.3 Astra reads video through the `video_read` tool, which
+  the ChatGPT endpoint rejects: `Unsupported tool type: video_read` (probed
+  2026-12-28 with client and server execution).
 
 ## Authorization
 
