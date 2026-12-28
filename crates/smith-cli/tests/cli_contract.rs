@@ -1305,9 +1305,14 @@ fn module_hashed_install_alias_is_readable_in_listing_and_config_explain() {
     assert!(output.status.success(), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains(id), "{text}");
+    let state = if cfg!(feature = "wasm-modules") {
+        "off"
+    } else {
+        "not supported in this build"
+    };
     assert!(
         text.lines()
-            .any(|line| line.starts_with(&format!("{id} · off"))),
+            .any(|line| line.starts_with(&format!("{id} · {state}"))),
         "{text}"
     );
     std::fs::write(

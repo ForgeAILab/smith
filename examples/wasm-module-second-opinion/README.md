@@ -17,4 +17,5 @@ tokens and includes up to 8 KiB of recent text. Installed agents control
 their own generation limits. User restrictions can lower the request limit;
 a refusal is returned as an ordinary tool error.
 
+It needs a Smith built with `--features wasm-modules`.
 See [WASM module authoring and limits](../../docs/wasm-modules.md).

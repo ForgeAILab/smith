@@ -1,7 +1,9 @@
 //! Smith owns remote calls, secrets, trust and module authority.
+#[cfg(feature = "wasm-modules")]
+use super::bridge::history_parts;
 use super::bridge::{
-    BridgeFixture, call_response, events, history_parts, log_lines, no_tool_event, ordinary_calls,
-    response_text, response_value, result, successful,
+    BridgeFixture, call_response, events, log_lines, no_tool_event, ordinary_calls, response_text,
+    response_value, result, successful,
 };
 use super::support::run_scripted_smith;
 use serde_json::json;

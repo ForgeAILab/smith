@@ -2,9 +2,16 @@
 
 WASM modules are executable components installed inside a [plugin bundle](plugins.md).
 They mount through the same [module contract](modules.md) as compiled Rust modules,
-and appear as **sandboxed**, with plugin provenance. Default builds enable the
-`wasm-modules` feature. Feature-free builds list installed components as **not
-supported in this build** and never instantiate them.
+and appear as **sandboxed**, with plugin provenance.
+
+**Released builds do not include the WASM engine**, which keeps Smith small. They
+list installed components as **not supported in this build** and never
+instantiate them; the plugin's skills, commands, and MCP servers still work. To
+load WASM modules, build Smith from source with the engine:
+
+```sh
+cargo build --release -p smith-cli --features wasm-modules
+```
 
 Smith loads both interface 0.1 and 0.2 components. Interface 0.2 adds the
 `complete` host function and a watcher contribution with `poll`. Version 0.1

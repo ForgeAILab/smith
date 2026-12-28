@@ -144,11 +144,20 @@ jobs:
             minimal_build_starts_a_session_with_core_tools_and_no_optional_modules
           bash scripts/smoke-minimal.sh
 
-      - name: Test the CLI without the WASM feature
+      - name: Test the CLI without optional modules
         if: matrix.dependency_policy
         working-directory: tui
         shell: bash
         run: cargo test --locked -p smith-cli --no-default-features --bin smith
+
+      # Released builds leave the engine out, so the gate above skips these.
+      - name: Test the CLI with the WASM engine
+        if: matrix.dependency_policy
+        working-directory: tui
+        shell: bash
+        run: |
+          cargo clippy --locked -p smith-cli --features wasm-modules --all-targets
+          cargo test --locked -p smith-cli --features wasm-modules --bin smith --test cli_contract
 
       - name: Install cargo-deny
         if: matrix.dependency_policy

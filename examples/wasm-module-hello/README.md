@@ -24,4 +24,5 @@ when copying elsewhere. `build.sh` uses Smith's fixture componentiser; point tha
 path at your Smith checkout as well. Both dependencies use exact versions in
 Cargo.lock. Build for `wasm32-unknown-unknown`, not a WASI target.
 
+It needs a Smith built with `--features wasm-modules`.
 See [WASM module authoring and limits](../../docs/wasm-modules.md).

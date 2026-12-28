@@ -252,6 +252,13 @@ fn wasm_engine_is_confined_to_host_and_optional_cli_feature() {
         cli["features"]["wasm-modules"].as_array().unwrap(),
         &[Value::String("dep:smith-wasm-host".into())]
     );
+    assert!(
+        !cli["features"]["default"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::String("wasm-modules".into())),
+        "default builds must not carry the WASM engine"
+    );
 }
 fn remove_dev_dependencies(table: &mut Table) {
     table.remove("dev-dependencies");

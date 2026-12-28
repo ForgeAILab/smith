@@ -87,9 +87,10 @@ of every plugin file before installation and trust; `/plugins` lists admission
 states and previews user-config enablement changes. Hooks are listed and do not
 run. Local directories, git sources, and marketplaces are supported. See
 [`docs/plugins.md`](docs/plugins.md) for installation and authoring.
-WASM modules have no ambient authority and use confirmed capability grants;
-see [`docs/wasm-modules.md`](docs/wasm-modules.md) and the SDK example.
-The default `wasm-modules` feature can be omitted without removing content plugins.
+WASM modules need a build with `--features wasm-modules`; released builds leave
+the engine out to stay small. They have no ambient authority and use confirmed
+capability grants; see [`docs/wasm-modules.md`](docs/wasm-modules.md) and the SDK
+example.
 
 When ordinary session persistence and protected checkpoints are both
 available, delegated children are durable addressable sessions. `@child-1

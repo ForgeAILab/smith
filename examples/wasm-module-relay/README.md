@@ -25,4 +25,5 @@ live root session when new mail arrives. The model reads the messages with
 `inbox`; notices do not consume them. The plugin requests `session_notify`
 along with plugin-data reads and writes. It cannot wake a stopped process.
 
+It needs a Smith built with `--features wasm-modules`.
 See [WASM module authoring and limits](../../docs/wasm-modules.md).

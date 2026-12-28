@@ -16,12 +16,13 @@ name = "smith"
 path = "src/main.rs"
 
 [features]
-default = ["module-harness-feedback", "module-web", "module-vision", "module-image-generation", "module-budget-notice", "wasm-modules"]
+default = ["module-harness-feedback", "module-web", "module-vision", "module-image-generation", "module-budget-notice"]
 module-harness-feedback = ["dep:smith-module-harness-feedback"]
 module-web = ["dep:smith-module-web"]
 module-vision = ["dep:smith-module-vision"]
 module-image-generation = ["dep:smith-module-image-generation"]
 module-budget-notice = ["dep:smith-module-budget-notice"]
+# Off by default: the engine is a seventh of the program and nothing needs it yet.
 wasm-modules = ["dep:smith-wasm-host"]
 
 [dependencies]
