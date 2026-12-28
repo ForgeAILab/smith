@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-28T10:43:45Z
-updated_at: 2026-12-28T10:43:45Z
+updated_at: 2026-12-28T12:17:04Z
 ---
 
 # Proposal: Message a child while it works

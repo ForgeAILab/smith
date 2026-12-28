@@ -1,6 +1,7 @@
 ---
 created_at: 2026-12-28T10:43:45Z
-updated_at: 2026-12-28T11:20:37Z
+updated_at: 2026-12-28T12:17:04Z
+completed_at: 2026-12-28T12:17:04Z
 ---
 
 # Tasks: Message a child while it works
@@ -10,6 +11,6 @@ updated_at: 2026-12-28T11:20:37Z
       just finished, and cover refusals.
 - [x] Update the delegation guidance and the `agent` tool description.
 - [x] Update docs, fixtures, and prompt budgets.
-- [ ] Verify formatting, Clippy, and workspace tests.
-- [ ] Verify live: redirect a running child, and resume the session that failed
+- [x] Verify formatting, Clippy, and workspace tests.
+- [x] Verify live: redirect a running child, and resume the session that failed
       with `invalid_pairing`.
