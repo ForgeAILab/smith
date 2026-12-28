@@ -4,7 +4,14 @@ use super::*;
 async fn chatgpt_catalog_modalities_leave_trusted_limits_and_capabilities_unchanged() {
     let snapshot: smith_config::catalog::CatalogSnapshot =
         serde_json::from_str(crate::model_catalog::EMBEDDED_MODELS_DEV_SEED).unwrap();
-    for model in ["gpt-5.6-luna", "gpt-6.1-sol"] {
+    for model in [
+        "gpt-5.6-luna",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+    ] {
         let mut config = resolved_config();
         config.provider = provider(
             KIND_CHATGPT_RESPONSES,

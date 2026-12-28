@@ -13,7 +13,7 @@ use crate::model::{
 };
 
 /// Revision of the trusted model data shipped with this Smith build.
-pub const TRUSTED_MODEL_CATALOG_REVISION: u32 = 6;
+pub const TRUSTED_MODEL_CATALOG_REVISION: u32 = 7;
 
 /// Stable name recorded for Smith's built-in setup model data.
 pub const TRUSTED_MODEL_CATALOG_NAME: &str = "smith-trusted-models";
@@ -365,6 +365,70 @@ pub const CHATGPT_LUNA: TrustedModelRecord = TrustedModelRecord {
     default_context_window: Some("272k"),
 };
 
+/// Trusted metadata for the ChatGPT GPT-6.3 Astra binding.
+pub const CHATGPT_GPT_6_3_ASTRA: TrustedModelRecord = TrustedModelRecord {
+    provider: CHATGPT_PROVIDER,
+    model: "gpt-6.3-astra",
+    label: "GPT-6.3 Astra (experimental ChatGPT)",
+    catalog: TRUSTED_MODEL_CATALOG_NAME,
+    revision: TRUSTED_MODEL_CATALOG_REVISION,
+    context_tokens: 272_000,
+    max_input_tokens: 255_616,
+    max_output_tokens: 16_384,
+    request_output_tokens: 16_384,
+    output_reserve: 16_384,
+    context_windows: Some(CHATGPT_CONTEXT_WINDOWS),
+    default_context_window: Some("272k"),
+};
+
+/// Trusted metadata for the ChatGPT GPT-6.2 Astra binding.
+pub const CHATGPT_GPT_6_2_ASTRA: TrustedModelRecord = TrustedModelRecord {
+    provider: CHATGPT_PROVIDER,
+    model: "gpt-6.2-astra",
+    label: "GPT-6.2 Astra (experimental ChatGPT)",
+    catalog: TRUSTED_MODEL_CATALOG_NAME,
+    revision: TRUSTED_MODEL_CATALOG_REVISION,
+    context_tokens: 272_000,
+    max_input_tokens: 255_616,
+    max_output_tokens: 16_384,
+    request_output_tokens: 16_384,
+    output_reserve: 16_384,
+    context_windows: Some(CHATGPT_CONTEXT_WINDOWS),
+    default_context_window: Some("272k"),
+};
+
+/// Trusted metadata for the ChatGPT GPT-6.2 Sol binding.
+pub const CHATGPT_GPT_6_2_SOL: TrustedModelRecord = TrustedModelRecord {
+    provider: CHATGPT_PROVIDER,
+    model: "gpt-6.2-sol",
+    label: "GPT-6.2 Sol (experimental ChatGPT)",
+    catalog: TRUSTED_MODEL_CATALOG_NAME,
+    revision: TRUSTED_MODEL_CATALOG_REVISION,
+    context_tokens: 272_000,
+    max_input_tokens: 255_616,
+    max_output_tokens: 16_384,
+    request_output_tokens: 16_384,
+    output_reserve: 16_384,
+    context_windows: Some(CHATGPT_CONTEXT_WINDOWS),
+    default_context_window: Some("272k"),
+};
+
+/// Trusted metadata for the ChatGPT GPT-6.1 Terra binding.
+pub const CHATGPT_GPT_6_1_TERRA: TrustedModelRecord = TrustedModelRecord {
+    provider: CHATGPT_PROVIDER,
+    model: "gpt-6.1-terra",
+    label: "GPT-6.1 Terra (experimental ChatGPT)",
+    catalog: TRUSTED_MODEL_CATALOG_NAME,
+    revision: TRUSTED_MODEL_CATALOG_REVISION,
+    context_tokens: 272_000,
+    max_input_tokens: 255_616,
+    max_output_tokens: 16_384,
+    request_output_tokens: 16_384,
+    output_reserve: 16_384,
+    context_windows: Some(CHATGPT_CONTEXT_WINDOWS),
+    default_context_window: Some("272k"),
+};
+
 /// Trusted metadata for the ChatGPT GPT-6 Astra binding.
 pub const CHATGPT_ASTRA: TrustedModelRecord = TrustedModelRecord {
     provider: CHATGPT_PROVIDER,
@@ -431,8 +495,12 @@ pub const CHATGPT_GPT_6_LUNA: TrustedModelRecord = TrustedModelRecord {
 
 const GLM_MODELS: &[TrustedModelRecord] = &[GLM_5_3, GLM_5_2, GLM_4_7];
 const CHATGPT_MODELS: &[TrustedModelRecord] = &[
+    CHATGPT_GPT_6_3_ASTRA,
+    CHATGPT_GPT_6_2_ASTRA,
+    CHATGPT_GPT_6_2_SOL,
     CHATGPT_ASTRA,
     CHATGPT_GPT_6_1_SOL,
+    CHATGPT_GPT_6_1_TERRA,
     CHATGPT_GPT_6_SOL,
     CHATGPT_GPT_6_LUNA,
     CHATGPT_SOL,
@@ -847,7 +915,7 @@ mod tests {
             ),
             (200_000, 196_000, 131_072, 8_192, 8_192)
         );
-        assert_eq!(TRUSTED_MODEL_CATALOG_REVISION, 6);
+        assert_eq!(TRUSTED_MODEL_CATALOG_REVISION, 7);
         assert_eq!(GLM_5_3.model, "glm-5.3");
         assert_eq!(GLM_5_3.label, "GLM-5.3");
         assert_eq!(
@@ -902,8 +970,12 @@ mod tests {
         assert_eq!(
             descriptor.models,
             &[
+                CHATGPT_GPT_6_3_ASTRA,
+                CHATGPT_GPT_6_2_ASTRA,
+                CHATGPT_GPT_6_2_SOL,
                 CHATGPT_ASTRA,
                 CHATGPT_GPT_6_1_SOL,
+                CHATGPT_GPT_6_1_TERRA,
                 CHATGPT_GPT_6_SOL,
                 CHATGPT_GPT_6_LUNA,
                 CHATGPT_SOL,
@@ -1012,6 +1084,9 @@ mod tests {
             trusted_model(CHATGPT_PROVIDER, CHATGPT_GPT_6_LUNA.model),
             Some(&CHATGPT_GPT_6_LUNA)
         );
+        for record in CHATGPT_MODELS {
+            assert_eq!(trusted_model(CHATGPT_PROVIDER, record.model), Some(record));
+        }
         assert_eq!(trusted_model("other", "glm-4.7"), None);
     }
 }

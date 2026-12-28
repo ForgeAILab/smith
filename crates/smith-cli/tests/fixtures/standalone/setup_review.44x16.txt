@@ -5,7 +5,7 @@
   API key      env:ZAI_API_KEY
   Model        glm-5.3 · 1M context · 1M
                input · 131k output · trusted
-               catalog v6
+               catalog v7
   Requests     32.7k output · 32.7k reserved
   GLM replies  an answer sent only as
                reasoning is shown as the

@@ -47,8 +47,12 @@ pub const CLI_AGENTS: &[CliAgentCatalogEntry] = &[
         kind: "codex",
         program: "codex",
         models: &[
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
             "gpt-6-astra",
             "gpt-6.1-sol",
+            "gpt-6.1-terra",
             "gpt-6-sol",
             "gpt-6-luna",
             "gpt-5.6-sol",
@@ -144,6 +148,10 @@ mod tests {
                 entry.kind
             );
         }
+        assert!(cli_model_ids().contains(&"cli/codex/gpt-6.3-astra".to_owned()));
+        assert!(cli_model_ids().contains(&"cli/codex/gpt-6.2-astra".to_owned()));
+        assert!(cli_model_ids().contains(&"cli/codex/gpt-6.2-sol".to_owned()));
+        assert!(cli_model_ids().contains(&"cli/codex/gpt-6.1-terra".to_owned()));
         assert!(cli_model_ids().contains(&"cli/codex/gpt-6-astra".to_owned()));
         assert!(cli_model_ids().contains(&"cli/codex/gpt-6.1-sol".to_owned()));
         assert!(cli_model_ids().contains(&"cli/codex/gpt-6-sol".to_owned()));

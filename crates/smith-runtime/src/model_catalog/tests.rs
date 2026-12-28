@@ -213,7 +213,16 @@ fn embedded_seed_is_strictly_valid_and_contains_all_supported_catalogs() {
     }
 
     let openai = snapshot.provider("openai").expect("OpenAI catalog");
-    for model in ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"] {
+    for model in [
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+    ] {
         assert!(
             openai.models.contains_key(model),
             "embedded OpenAI catalog should contain {model}"
