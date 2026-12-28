@@ -198,6 +198,7 @@ impl HostSessionRequest {
 /// A running Smith session and the host resources that must shut down with it.
 #[derive(Debug)]
 pub struct HostSession {
+    project_root: PathBuf,
     runtime: SmithRuntime,
     model_image_input: smith_config::resolve::ImageInput,
     session: SessionHandle,
@@ -268,6 +269,11 @@ impl RestoredInteraction {
 }
 
 impl HostSession {
+    /// The workspace selected at startup, even when persistence is disabled.
+    pub fn project_root(&self) -> &Path {
+        &self.project_root
+    }
+
     /// The shared Agent Runtime session handle.
     pub fn session(&self) -> &SessionHandle {
         &self.session

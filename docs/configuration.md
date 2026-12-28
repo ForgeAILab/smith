@@ -11,9 +11,24 @@ For ordered models and a first-response deadline within one profile, see
 
 ## Discovery and precedence
 
-Starting at `--project` or the current directory, Smith walks upward to the
-nearest `.smith/` directory. Values are layered in this order, from lowest to
-highest precedence:
+`--project PATH` selects that directory as the project root. Smith resolves
+symlinks and rejects a missing path or a non-directory before contacting a
+provider. It never searches above an explicit root, even for `--project .`.
+
+Without `--project`, Smith looks for the nearest `.smith/` directory, starting
+in the current folder and checking the nearest Git root **before** stopping.
+A `.git` directory or file marks the boundary, including a worktree or
+submodule. Outside Git, the search continues to the filesystem root. If no
+project `.smith/` is found, the current folder remains the workspace, not the
+Git root. `~/.smith` only supplies user state.
+
+`smith config explain workspace [--project PATH]` prints the canonical root
+and the rule that selected it, even without a configured provider. The TUI
+shows that root at startup. Sessions, trust decisions and `.smith/commands/`
+are scoped to it. Earlier runs that selected a parent still belong to that
+parent; use its path to list or resume them. Smith does not migrate data.
+
+Values are layered in this order, from lowest to highest precedence:
 
 1. built-in policy defaults;
 2. `~/.smith/config.toml`;

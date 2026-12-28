@@ -285,7 +285,9 @@ impl CommandCatalog {
                     state: CommandState::Runnable,
                 }));
         }
-        if let Some(project) = project {
+        if let Some(project) = project
+            && user_root != Some(project.join(".smith").as_path())
+        {
             let found = discover_layer(&project.join(".smith"), CommandLayer::Project);
             catalog.problems.extend(found.problems);
             for command in found.commands {

@@ -3,6 +3,8 @@
 Start with evidence, not guesses. These commands are read-only and safe for
 you to run:
 
+- `smith config explain workspace` shows the canonical folder and why Smith
+  chose it, without a model. Add `--project PATH` to check an exact root.
 - `smith config explain <key>` prints the winning value and its source
   file and key, or says no layer set it. Add `--profile <name>` to check a
   profile that is not active. Useful keys: `profile`, `model`, `vision`,

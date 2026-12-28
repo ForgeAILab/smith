@@ -1,7 +1,7 @@
 use super::{
     ApplyOutcome, ConfigFile, ConfigReadiness, CredentialEnroller, CredentialEnrollmentError,
     CredentialRef, EffectCancellation, EnrollmentReceipt, FactoryError, HostSurface, Path,
-    ResolveRequest, Result, SetupContext, SetupSubmission, canonical_start, factory, inspect,
+    ResolveRequest, Result, SetupContext, SetupSubmission, factory, inspect,
     prepare_user_config_edit, setup_keychain_reference, setup_plan,
 };
 
@@ -279,10 +279,8 @@ fn append_cleanup(mut message: String, cleanup: Option<impl std::fmt::Display>) 
 }
 
 async fn preflight(context: &SetupContext) -> Result<(), (String, bool)> {
-    let start = canonical_start(context.selection.project.as_deref())
-        .map_err(|error| (error.to_string(), false))?;
     let request = crate::plugins::with_known_plugins(
-        ResolveRequest::new(&start)
+        ResolveRequest::for_project(&context.project)
             .with_catalog(context.catalog.clone())
             .with_known_modules(crate::modules::known_modules())
             .with_env(std::env::vars())

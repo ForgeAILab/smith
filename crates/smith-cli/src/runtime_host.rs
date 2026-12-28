@@ -124,7 +124,7 @@ fn preflight_with_modules(
     };
     // Preflight may receive a resolution with an injected environment. Do not
     // introduce the process environment when resolving its secondary binding.
-    let mut vision_request = smith_config::resolve::ResolveRequest::new(project)
+    let mut vision_request = smith_config::resolve::ResolveRequest::for_project(project)
         .with_known_modules(crate::modules::known_modules());
     if let Some(home) = resolution.layout.user_dir.parent() {
         vision_request = vision_request.with_home_dir(home);
@@ -334,7 +334,7 @@ async fn start_host_with_modules(
         // all.
         child_selection.effort = None;
         child_selection.context_window_flag = None;
-        let (_, child_request) =
+        let child_request =
             resolution_request_with_catalog(&child_selection, Some(catalog.clone()))?;
         let child_resolution = resolve(&child_request.clone().with_profile_use(ProfileUse::Child))
             .map_err(|error| anyhow::anyhow!("{error}"))
@@ -395,7 +395,7 @@ async fn start_host_with_modules(
         advisor_selection.effort = None;
         advisor_selection.context_window_flag = None;
         advisor_selection.advisor = None;
-        let (_, advisor_request) =
+        let advisor_request =
             resolution_request_with_catalog(&advisor_selection, Some(catalog.clone()))?;
         let advisor_resolution = resolve(&advisor_request.with_advisor_route(advisor.clone()))
             .map_err(|error| anyhow::anyhow!("{error}"))

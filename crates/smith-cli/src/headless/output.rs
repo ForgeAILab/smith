@@ -58,6 +58,9 @@ pub(super) struct ResultEnvelope {
     #[serde(rename = "type")]
     pub(super) kind: &'static str,
     pub(super) status: ResultStatus,
+    // Only the archived schema-v2 compatibility projections lack a workspace.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(super) workspace: String,
     pub(super) session_id: String,
     pub(super) turn_id: String,
     pub(super) provider: String,

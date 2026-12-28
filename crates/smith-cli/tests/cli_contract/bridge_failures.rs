@@ -162,6 +162,10 @@ fn cli_exit_during_execution_fails_cleans_endpoint_and_does_not_replay_call() {
         ]), None);
         assert!(!run.output.status.success());
         assert_eq!(result(&run)["status"], "failed");
+        assert_eq!(
+            result(&run)["workspace"],
+            json!(fixture.smith.project.path().canonicalize().unwrap())
+        );
         assert!(
             result(&run)["error"]
                 .as_str()
@@ -437,6 +441,10 @@ fn headless_interrupt_cancels_call_and_stops_harness_process_group() {
         let run = recorded_run(process.finish(Some(&record)), &record);
         assert_eq!(run.output.status.code(), Some(1), "{:?}", run.output);
         assert_eq!(result(&run)["status"], "cancelled", "{:?}", run.output);
+        assert_eq!(
+            result(&run)["workspace"],
+            json!(fixture.smith.project.path().canonicalize().unwrap())
+        );
         cleaned(&endpoint);
         assert!(log_lines(&log).is_empty());
         assert_eq!(log_lines(&log.with_extension("started.jsonl")).len(), 1);

@@ -16,7 +16,7 @@ pub(super) struct Prepared {
 }
 
 pub(super) fn inspect_selection(selection: &Selection) -> Result<ConfigReadiness> {
-    let (_, request) = resolution_request(selection)?;
+    let request = resolution_request_with_catalog(selection, None)?;
     Ok(inspect(&request))
 }
 
@@ -28,7 +28,7 @@ pub(super) fn prepare_with_catalog(
     selection: &Selection,
     catalog: Option<std::sync::Arc<smith_config::catalog::CatalogSnapshot>>,
 ) -> Result<Prepared> {
-    let (start, request) = resolution_request_with_catalog(selection, catalog)?;
+    let request = resolution_request_with_catalog(selection, catalog)?;
     let catalog = request
         .catalog
         .clone()
@@ -36,7 +36,7 @@ pub(super) fn prepare_with_catalog(
     let resolution = resolve(&request)
         .map_err(|error| anyhow::anyhow!("{error}"))
         .context("resolving Smith configuration")?;
-    let project = resolution.layout.project_root.clone().unwrap_or(start);
+    let project = resolution.layout.workspace().to_path_buf();
     Ok(Prepared {
         resolution,
         project,
@@ -44,32 +44,27 @@ pub(super) fn prepare_with_catalog(
     })
 }
 
-pub(super) fn resolution_request(selection: &Selection) -> Result<(PathBuf, ResolveRequest)> {
-    resolution_request_with_catalog(selection, None)
+/// Preserve the difference between `--project .` and an omitted option.
+pub(super) fn project_request(project: Option<&std::path::Path>) -> Result<ResolveRequest> {
+    match project {
+        Some(root) => Ok(ResolveRequest::for_project(root)),
+        None => Ok(ResolveRequest::new(
+            std::env::current_dir().context("reading the current directory")?,
+        )),
+    }
 }
 
 pub(super) fn resolution_request_with_catalog(
     selection: &Selection,
     catalog: Option<std::sync::Arc<smith_config::catalog::CatalogSnapshot>>,
-) -> Result<(PathBuf, ResolveRequest)> {
-    let start = match &selection.project {
-        Some(project) => project.clone(),
-        None => std::env::current_dir().context("reading the current directory")?,
-    };
-    let start = start
-        .canonicalize()
-        .with_context(|| format!("resolving project path `{}`", start.display()))?;
-    if !start.is_dir() {
-        anyhow::bail!("project path `{}` is not a directory", start.display());
-    }
-
+) -> Result<ResolveRequest> {
     let authority = if selection.allow_synthetic_cache_spend {
         SyntheticCacheSpendAuthority::Allow
     } else {
         SyntheticCacheSpendAuthority::Deny
     };
     let frozen_catalog = catalog.is_some();
-    let mut request = ResolveRequest::new(&start)
+    let mut request = project_request(selection.project.as_deref())?
         .with_known_modules(crate::modules::known_modules())
         .with_env(std::env::vars())
         .with_cli(selection.overrides())
@@ -88,7 +83,7 @@ pub(super) fn resolution_request_with_catalog(
         Some(choice) => request.with_advisor_override(choice.clone()),
         None => request,
     };
-    Ok((start, request))
+    Ok(request)
 }
 
 /// Prepare endpoint snapshots only after ordinary configuration validation.
@@ -126,6 +121,20 @@ pub(super) fn authorize_catalog(mut request: ResolveRequest) -> Result<ResolveRe
 }
 
 pub(super) fn explain_config(key: &str, selection: &Selection) -> Result<()> {
+    if key == "workspace" {
+        let request = project_request(selection.project.as_deref())?;
+        let layout = smith_config::resolve::discover(&request)?;
+        let source = if selection.project.is_some() {
+            "--project named this directory (no ancestor search)"
+        } else if layout.project_root.is_some() {
+            "nearest .smith directory within the git boundary"
+        } else {
+            "current directory (no project .smith found up to the nearest git root or filesystem root)"
+        };
+        println!("workspace = {}", layout.workspace().display());
+        println!("source: {source}");
+        return Ok(());
+    }
     let prepared = prepare(selection)?;
     let provenance = &prepared.resolution.provenance;
     let canonical_key = prepared.resolution.config.modules.keys().find_map(|id| {

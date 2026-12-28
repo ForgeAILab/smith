@@ -111,7 +111,8 @@ visible prompt and remaining queue count.
 
 An empty, idle transcript shows a compact getting-started guide: type a task,
 choose a model with `/model`, add a connection with `/connect`, and discover
-commands with `/help`. It uses existing text and accent tokens, disappears
+commands with `/help`. Its heading names the project folder, clipped from the
+front when it does not fit. It uses existing text and accent tokens, disappears
 when transcript content or active work exists, and never enters session
 history. The composer and identity footer retain their ordinary placement.
 

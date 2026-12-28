@@ -35,11 +35,9 @@ pub(crate) fn run_with(
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> Result<()> {
-    let user_root = match &request.home_dir {
-        Some(home) => home.join(".smith"),
-        None => smith_config::credential::user_state_root()?,
-    };
-    let project = request.start_dir.canonicalize()?;
+    let layout = smith_config::resolve::discover(&request)?;
+    let project = layout.workspace().to_path_buf();
+    let user_root = layout.user_dir;
     let store = open_store(&user_root);
     match action {
         PluginAction::Add { source, yes } => {

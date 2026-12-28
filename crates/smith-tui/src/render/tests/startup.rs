@@ -27,6 +27,21 @@ fn startup_guide_is_readable_without_becoming_transcript_history() {
 }
 
 #[test]
+fn startup_guide_names_the_folder_even_when_the_footer_drops_it() {
+    let theme = Theme::new().without_color();
+    let app = App::new("example-model", "~/work/clients/example/services/api:main");
+    let wide = render(&app, 100, 24, theme);
+    assert!(
+        wide.contains("Get started in ~/work/clients/example/services/api:main"),
+        "{wide}"
+    );
+    let narrow = render(&app, 40, 10, theme);
+    assert!(narrow.contains("Get started in …"), "{narrow}");
+    assert!(narrow.contains("/services/api:main"), "{narrow}");
+    assert!(narrow.contains("/help"), "{narrow}");
+}
+
+#[test]
 fn startup_guide_uses_command_registry_names_and_descriptions() {
     let app = App::new("example-model", "~/project");
     for theme in [Theme::new(), Theme::new().without_color()] {

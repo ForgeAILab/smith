@@ -163,6 +163,14 @@ async fn run_command(mut args: RunArgs) -> Result<u8> {
     let mut model_sync = None;
     let configured_background_exit = match inspect_selection(&args.selection)? {
         ConfigReadiness::Ready(resolution) => {
+            // Freeze this decision for prompt expansion, resume, and every host
+            // rebuild. A changing symlink or a newly created marker must not
+            // redirect a run after we have announced its workspace.
+            let workspace = resolution.layout.workspace();
+            if args.prompt.is_some() {
+                eprintln!("smith: workspace: {}", workspace.display());
+            }
+            args.selection.project = Some(workspace.to_owned());
             model_sync = Some(model_sync::BackgroundSync::start(
                 resolution.layout.user_dir.clone(),
             ));
@@ -171,7 +179,8 @@ async fn run_command(mut args: RunArgs) -> Result<u8> {
         ConfigReadiness::Invalid(error) => {
             return Err(anyhow::anyhow!("{error}")).context("resolving Smith configuration");
         }
-        ConfigReadiness::Unconfigured(_) => {
+        ConfigReadiness::Unconfigured(context) => {
+            args.selection.project = Some(context.layout.workspace().to_owned());
             let interactive = args.prompt.is_none() && is_interactive_terminal();
             if !interactive {
                 anyhow::bail!(

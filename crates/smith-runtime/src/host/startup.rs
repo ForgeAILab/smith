@@ -625,6 +625,7 @@ pub async fn start_with_modules(
         persistence_redactor.clone(),
     );
     Ok(HostSession {
+        project_root: request.project_root,
         runtime,
         model_image_input: config.model_image_input.value,
         session,

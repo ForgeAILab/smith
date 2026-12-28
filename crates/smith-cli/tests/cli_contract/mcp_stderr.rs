@@ -2,7 +2,7 @@
 //!
 //! Inherited, `npx` notices were painted over the TUI's composer. These run
 //! the real binary, its real watchdog, and a real server process: Smith's own
-//! stderr is the terminal, so it must stay exactly empty.
+//! stderr is the terminal, so only the workspace line belongs there.
 
 use std::time::Duration;
 
@@ -102,11 +102,7 @@ fn a_chatty_server_never_writes_to_smith_stderr_and_its_lines_reach_the_log() {
     declare(&fixture, "chatty", CHATTY);
     let (output, result) = headless(&fixture);
 
-    assert!(
-        output.stderr.is_empty(),
-        "server stderr leaked to the terminal: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    fixture.assert_workspace_stderr(&output);
     assert_eq!(result["status"], "ok");
     // An empty list is omitted from the envelope.
     assert!(
@@ -133,11 +129,7 @@ fn a_failing_server_reports_its_stderr_in_diagnostics_never_on_the_terminal() {
     declare(&fixture, "broken", BROKEN);
     let (output, result) = headless(&fixture);
 
-    assert!(
-        output.stderr.is_empty(),
-        "server stderr leaked to the terminal: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    fixture.assert_workspace_stderr(&output);
     let diagnostics = result["diagnostics"].as_array().expect("diagnostics");
     let failure = diagnostics
         .iter()

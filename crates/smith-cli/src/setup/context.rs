@@ -1,15 +1,14 @@
 use super::{
-    AVAILABLE_ADAPTER_KINDS, ConfigReadiness, Context, Path, PathBuf, ResolveRequest, Result,
-    Selection, SetupContext, SetupMode, inspect,
+    AVAILABLE_ADAPTER_KINDS, ConfigReadiness, Context, Result, Selection, SetupContext, SetupMode,
+    inspect,
 };
 
 pub(super) async fn setup_context(
     mut selection: Selection,
     mode: &SetupMode,
 ) -> Result<SetupContext> {
-    let start = canonical_start(selection.project.as_deref())?;
     let request = crate::config_command::request_catalog(crate::plugins::with_known_plugins(
-        ResolveRequest::new(&start)
+        crate::config_command::project_request(selection.project.as_deref())?
             .with_known_modules(crate::modules::known_modules())
             .with_env(std::env::vars())
             .with_cli(selection.overrides()),
@@ -67,7 +66,9 @@ pub(super) async fn setup_context(
         selection.provider = Some(provider.clone());
         selection.model = Some(model.model.clone());
     }
-    let project = layout.project_root.clone().unwrap_or(start);
+    let project = layout.workspace().to_path_buf();
+    // Catalog refresh and post-commit preflight must use the same workspace.
+    selection.project = Some(project.clone());
     Ok(SetupContext {
         selection,
         user_dir: layout.user_dir,
@@ -77,18 +78,4 @@ pub(super) async fn setup_context(
         discovery_attempted: Default::default(),
         unconfigured: resolution.is_none(),
     })
-}
-
-pub(super) fn canonical_start(project: Option<&Path>) -> Result<PathBuf> {
-    let start = match project {
-        Some(project) => project.to_path_buf(),
-        None => std::env::current_dir().context("reading the current directory")?,
-    };
-    let start = start
-        .canonicalize()
-        .with_context(|| format!("resolving project path `{}`", start.display()))?;
-    if !start.is_dir() {
-        anyhow::bail!("project path `{}` is not a directory", start.display());
-    }
-    Ok(start)
 }

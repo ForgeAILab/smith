@@ -73,6 +73,14 @@ impl Fixture {
         command
     }
 
+    fn assert_workspace_stderr(&self, output: &Output) {
+        let project = self.project.path().canonicalize().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("smith: workspace: {}\n", project.display())
+        );
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         support::run_command(
             self.command().args(args),
@@ -88,6 +96,96 @@ fn json(output: &Output) -> serde_json::Value {
             String::from_utf8_lossy(&output.stdout)
         )
     })
+}
+
+#[test]
+fn workspace_explanation_needs_no_model_and_distinguishes_dot_from_discovery() {
+    let fixture = Fixture::unconfigured();
+    let repo = fixture.project.path().canonicalize().unwrap();
+    let nested = repo.join("src");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::create_dir(repo.join(".smith")).unwrap();
+    std::fs::create_dir(repo.join(".git")).unwrap();
+    for (args, root, rule) in [
+        (vec![], &repo, ".smith"),
+        (vec!["--project", "."], &nested, "--project"),
+    ] {
+        let output = support::run_command(
+            fixture
+                .command()
+                .current_dir(&nested)
+                .args(["config", "explain", "workspace"])
+                .args(args),
+            support::Deadline::after(Duration::from_secs(10)),
+        );
+        assert!(output.status.success(), "{output:?}");
+        let explanation = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            explanation
+                .lines()
+                .any(|line| line == format!("workspace = {}", root.display()))
+        );
+        assert!(explanation.contains(rule), "{explanation}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_symlink_ignores_parent_config_and_keeps_resume_in_the_named_project() {
+    let fixture = Fixture::with_private_user_config(CONFIG);
+    let outer = fixture.project.path();
+    let copy = outer.join("copy");
+    std::fs::create_dir(&copy).unwrap();
+    std::os::unix::fs::symlink(&copy, outer.join("link")).unwrap();
+    std::fs::create_dir(outer.join(".smith")).unwrap();
+    std::fs::write(outer.join(".smith/config.toml"), "invalid parent config").unwrap();
+    let explained = fixture.run(&["config", "explain", "workspace", "--project", "link"]);
+    assert!(explained.status.success(), "{explained:?}");
+    let explanation = String::from_utf8(explained.stdout).unwrap();
+    let root = copy.canonicalize().unwrap();
+    assert!(explanation.contains(root.to_str().unwrap()) && explanation.contains("--project"));
+    let first = fixture.run(&[
+        "--project",
+        "link",
+        "-p",
+        "hello",
+        "--output-format",
+        "json",
+    ]);
+    assert!(first.status.success(), "{first:?}");
+    let result = json(&first);
+    assert_eq!(result["workspace"], serde_json::json!(root));
+    let session = result["session_id"].as_str().unwrap();
+    let resume = fixture.run(&[
+        "--project",
+        "copy",
+        "--resume",
+        session,
+        "-p",
+        "again",
+        "--output-format",
+        "json",
+    ]);
+    assert!(resume.status.success(), "{resume:?}");
+    assert_eq!(json(&resume)["session_id"], session);
+    assert_eq!(json(&resume)["workspace"], result["workspace"]);
+}
+
+#[test]
+fn invalid_project_fails_before_a_provider_or_session_can_start() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.project.path().join("file"), "not a directory").unwrap();
+    for path in ["missing", "file"] {
+        let output = fixture.run(&["-p", "hello", "--project", path, "--output-format", "json"]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostic.contains("--project") && diagnostic.contains(path),
+            "{diagnostic}"
+        );
+        assert!(!fixture.home.path().join(".smith/sessions").exists());
+    }
 }
 
 fn serve_one_openai_request(listener: TcpListener) -> Vec<u8> {
@@ -165,7 +263,7 @@ fn json_mode_runs_through_config_and_returns_a_resumable_identity() {
         "stderr: {}",
         String::from_utf8_lossy(&first.stderr)
     );
-    assert!(first.stderr.is_empty(), "{:?}", first.stderr);
+    fixture.assert_workspace_stderr(&first);
     let result = json(&first);
     assert_eq!(result["schema_version"], 3);
     assert_eq!(result["type"], "result");
@@ -281,6 +379,20 @@ max_output_tokens = 4096
     std::fs::write(&config_path, config).expect("a command-provider user config");
     std::fs::set_permissions(&config_path, std::fs::Permissions::from_mode(0o600))
         .expect("an owner-only user config");
+
+    let invalid = fixture.run(&[
+        "-p",
+        "hello",
+        "--project",
+        "missing",
+        "--output-format",
+        "json",
+    ]);
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
+    assert!(
+        !process_log.exists(),
+        "invalid project triggered a provider probe"
+    );
 
     let output = fixture.run(&["-p", "hello", "--output-format", "json"]);
     assert!(
@@ -571,7 +683,7 @@ fn stdin_prompt_keeps_machine_stdout_clean() {
     child.close_stdin();
     let output = child.finish(None);
     assert!(output.status.success());
-    assert!(output.stderr.is_empty());
+    fixture.assert_workspace_stderr(&output);
     assert_eq!(json(&output)["status"], "ok");
     assert!(!output.stdout.contains(&0x1b), "stdout contained ANSI");
 }

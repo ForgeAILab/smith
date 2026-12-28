@@ -127,6 +127,30 @@ executable = {executable}
     /// The same installed binary and workspace, with a deterministic native
     /// provider instead of an external turn. Records the real provider view.
     pub(crate) fn native(&self, tool: &str, arguments: Value, approval: &str) -> StandInRun {
+        let requests = self.configure_native(tool, arguments);
+        let output = self.cli(&[
+            "--profile",
+            "native",
+            "-p",
+            "delegate the native contract task",
+            "--output-format",
+            "stream-json",
+            "--approval",
+            approval,
+        ]);
+        let lines = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("native headless JSON"))
+            .collect();
+        let record = json!({"requests":log_lines(&requests)});
+        StandInRun {
+            output,
+            lines,
+            record,
+        }
+    }
+
+    fn configure_native(&self, tool: &str, arguments: Value) -> PathBuf {
         let call = self.smith.project.path().join("native-call.json");
         let requests = self.smith.project.path().join("native-requests.jsonl");
         std::fs::write(
@@ -157,26 +181,7 @@ max_output_tokens = 2048
             json!(stand_in_path()),
             json!(["--native-contract-provider", call, requests])
         ));
-        let output = self.cli(&[
-            "--profile",
-            "native",
-            "-p",
-            "delegate the native contract task",
-            "--output-format",
-            "stream-json",
-            "--approval",
-            approval,
-        ]);
-        let lines = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("native headless JSON"))
-            .collect();
-        let record = json!({"requests":log_lines(&requests)});
-        StandInRun {
-            output,
-            lines,
-            record,
-        }
+        requests
     }
 
     pub(crate) fn counting(&self, trusted: bool, credential: bool) -> PathBuf {
@@ -666,6 +671,54 @@ fn first_and_resumed_turn(codex: bool) {
             .count(),
         1
     );
+}
+
+#[test]
+fn named_copy_is_the_workspace_shell_cwd_and_session_partition() {
+    let fixture = BridgeFixture::new(false, false);
+    let outer = fixture.smith.project.path().join("a");
+    let copy = outer.join("b/c");
+    std::fs::create_dir_all(copy.join(".git")).unwrap();
+    std::fs::create_dir_all(outer.join(".smith/commands")).unwrap();
+    std::fs::write(outer.join(".smith/config.toml"), "invalid parent config").unwrap();
+    // A parent-only command would be refused as untrusted instead of being
+    // sent literally to the stand-in. No project file should be read there.
+    std::fs::write(outer.join(".smith/commands/outeronly.md"), "do not run").unwrap();
+    let root = copy.canonicalize().unwrap();
+    fixture.configure_native("shell", json!({"command":"pwd -P > shell-cwd"}));
+    let output = fixture.cli(&[
+        "--profile",
+        "native",
+        "--project",
+        "a/b/c",
+        "--approval",
+        "allow-all",
+        "-p",
+        "/outeronly",
+        "--output-format",
+        "json",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let reply = super::json(&output);
+    assert_eq!(reply["workspace"], json!(root));
+    assert_eq!(reply["status"], "ok");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("smith: workspace: {}\n", root.display())
+    );
+    let cwd = std::fs::read_to_string(copy.join("shell-cwd")).expect("shell ran inside the copy");
+    assert_eq!(Path::new(cwd.trim_end()), root);
+    assert!(!outer.join("shell-cwd").exists());
+    let session = reply["session_id"].as_str().unwrap();
+    let snapshot = session_file(fixture.smith.home.path(), session, ".snapshot.json");
+    let project = smith_runtime::host::project_id(&root).unwrap();
+    assert_eq!(
+        snapshot.parent().unwrap().file_name().unwrap(),
+        project.as_str()
+    );
+    let listed = fixture.cli(&["sessions", "list", "--project", "a/b/c"]);
+    assert!(listed.status.success(), "{listed:?}");
+    assert!(String::from_utf8_lossy(&listed.stdout).contains(session));
 }
 
 #[test]

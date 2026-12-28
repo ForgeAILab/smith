@@ -111,6 +111,14 @@ pub(super) async fn seed_app(
             ),
         );
     }
+    // An empty session names its folder in the startup guide, which any
+    // transcript content replaces.
+    if !app.transcript.is_empty() {
+        app.transcript.push_notice(
+            NoticeKind::Local,
+            format!("Workspace: {}", project.display()),
+        );
+    }
     // The shared seed replayed status; only a new app presents its cache notice.
     app.restore_cache_events(std::iter::empty());
     app

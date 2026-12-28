@@ -47,9 +47,15 @@ on stderr, empty stdout, and exit 1 in every output format.
 
 | Format | stdout | stderr |
 | --- | --- | --- |
-| `text` | Final committed assistant text only | Bounded lifecycle/authority diagnostics |
-| `json` | Exactly one schema-v3 result plus newline | Empty after successful protocol startup |
-| `stream-json` | Schema-v3 Smith-client event lines, then one terminal result line | Empty after successful protocol startup |
+| `text` | Final committed assistant text only | Workspace and bounded lifecycle/authority diagnostics |
+| `json` | Exactly one schema-v3 result plus newline | Workspace and any startup diagnostics |
+| `stream-json` | Schema-v3 Smith-client event lines, then one terminal result line | Workspace and any startup diagnostics |
+
+Before the first provider request Smith prints `smith: workspace: <canonical path>`
+once on stderr. `--project PATH` fixes the root without searching parents. When
+omitted, [discovery](configuration.md#discovery-and-precedence) stops at the
+nearest `.git` file or directory. Check `smith config explain workspace` with
+the same project option before authorizing an unattended write.
 
 Machine stdout has no ANSI sequences, setup UI, prompt text, progress prose, or
 unversioned diagnostics. CLI parsing errors exit 2; startup/protocol failures
@@ -63,13 +69,17 @@ of that setting.
 
 ## Result schema v3
 
-Schema 3 retains existing field meanings and adds optional goal fields:
+`workspace` is the canonical project root. Every schema-v3 result includes it,
+even when the turn fails or is cancelled. It also appears in the terminal
+`stream-json` result, not in the preceding events. Other fields, including the
+optional goal fields, retain their meanings:
 
 ```json
 {
   "schema_version": 3,
   "type": "result",
   "status": "ok",
+  "workspace": "/canonical/project",
   "session_id": "session-...",
   "turn_id": "turn-...",
   "provider": "configured-name",

@@ -25,6 +25,7 @@ use crate::transcript::{Block, ToolStatus};
 #[cfg(test)]
 use crate::transcript::LocalResult;
 
+use super::helpers::clip_path;
 use super::lists::clip_words;
 use super::markdown::render_assistant_lines;
 use super::wrap::wrap_lines;
@@ -192,7 +193,7 @@ pub(super) fn transcript_rows(app: &App, theme: Theme, width: u16) -> Transcript
         return TranscriptRows {
             cache: None,
             block_count: 0,
-            tail: wrap_lines(&getting_started_lines(theme, width), width),
+            tail: wrap_lines(&getting_started_lines(app, theme, width), width),
         };
     }
     app.transcript_cache.borrow_mut().sync(app, theme, width);
@@ -307,7 +308,7 @@ pub(super) fn transcript_lines(app: &App, theme: Theme, width: u16) -> Vec<Line<
         return child_lines(app, child, theme, width);
     }
     if show_getting_started(app) {
-        return getting_started_lines(theme, width);
+        return getting_started_lines(app, theme, width);
     }
     let mut lines = conversation_lines(
         app.transcript.blocks(),
@@ -322,9 +323,18 @@ pub(super) fn transcript_lines(app: &App, theme: Theme, width: u16) -> Vec<Line<
     lines
 }
 
-fn getting_started_lines(theme: Theme, width: u16) -> Vec<Line<'static>> {
+fn getting_started_lines(app: &App, theme: Theme, width: u16) -> Vec<Line<'static>> {
+    // The footer drops the folder on narrow terminals, so name it here too.
+    const HEADING: &str = "  Get started in ";
+    let project = clip_path(
+        &app.status.project,
+        usize::from(width).saturating_sub(HEADING.len()),
+    );
     let mut lines = vec![
-        Line::from(Span::styled("  Get started", theme.style(Tone::Heading))),
+        Line::from(vec![
+            Span::styled(HEADING, theme.style(Tone::Heading)),
+            Span::styled(project, theme.style(Tone::StatusPath)),
+        ]),
         Line::from(Span::styled(
             "  Type a task below and press Enter.",
             theme.style(Tone::Default),

@@ -1,15 +1,13 @@
 use super::{
     CheckpointKeyProvider, CheckpointSetupContext, ConfigFile, ConfigReadiness, ConfigSecret,
     ConfiguredCheckpointKeyProvider, Context, ExistingCheckpointSource, Generate, Path, PathBuf,
-    PersistenceSection, ResolveRequest, Result, SetupOutcome, Write, Zeroizing, canonical_start,
-    inspect, io, prepare_checkpoint_key_source_removal, prepare_user_config_edit,
-    setup_environment_reference,
+    PersistenceSection, Result, SetupOutcome, Write, Zeroizing, inspect, io,
+    prepare_checkpoint_key_source_removal, prepare_user_config_edit, setup_environment_reference,
 };
 
 pub(super) async fn run_checkpoint_key_setup(project: Option<PathBuf>) -> Result<SetupOutcome> {
-    let start = canonical_start(project.as_deref())?;
     let request = crate::plugins::with_known_plugins(
-        ResolveRequest::new(&start)
+        crate::config_command::project_request(project.as_deref())?
             .with_known_modules(crate::modules::known_modules())
             .with_env(std::env::vars()),
     )?;

@@ -189,10 +189,16 @@ pub fn discover_into(
         sources = sources.with_user(found.skill);
     }
 
-    let workspace = merge_locations(
-        discover(&project.join(".smith")),
-        discover(&project.join(".agents")),
-    );
+    // Opening the home directory does not turn the user's skills into
+    // project skills subject to a second trust decision.
+    let workspace = if user_root.parent() == Some(project) {
+        DiscoveredSkills::default()
+    } else {
+        merge_locations(
+            discover(&project.join(".smith")),
+            discover(&project.join(".agents")),
+        )
+    };
     problems.extend(workspace.problems);
     for found in workspace.skills {
         match workspace_trust(project, trust, &found) {
@@ -882,6 +888,23 @@ mod tests {
             );
             (sources.resolve().expect("the catalog resolves"), problems)
         }
+    }
+
+    #[test]
+    fn opening_home_does_not_rediscover_user_skills_as_project_skills() {
+        let workspace = Workspace::new();
+        write_skill(&workspace.user_root(), "review", REVIEW);
+        let (sources, problems, paths) = discover_into(
+            SmithSkillSources::new(),
+            &workspace.user_root(),
+            workspace.home.path(),
+            &workspace.store(),
+        );
+        assert!(problems.is_empty() && paths.is_empty());
+        let resolved = sources.resolve().unwrap();
+        assert!(resolved.index().iter().any(|entry| {
+            entry.name() == "review" && entry.layer == SmithSkillLayer::User && entry.activatable
+        }));
     }
 
     #[test]

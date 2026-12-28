@@ -215,8 +215,22 @@ max_output_tokens = 4096
 
 #[test]
 fn cancelling_setup_restores_the_terminal_and_writes_nothing() {
-    for args in ["--no-color --no-motion", "setup --no-color --no-motion"] {
+    for args in [
+        "--no-color --no-motion",
+        "setup --no-color --no-motion",
+        "--project copy --no-color --no-motion",
+        "setup --project copy --no-color --no-motion",
+    ] {
         let fixture = Fixture::new();
+        if args.contains("--project") {
+            std::fs::create_dir(fixture.project.path().join("copy")).unwrap();
+            fixture.configure_fake(); // Parent settings would suppress first-run setup.
+            std::fs::write(
+                fixture.project.path().join(".smith/config.local.toml"),
+                "invalid parent",
+            )
+            .unwrap();
+        }
         let interaction = r#"
 expect {
     -exact "Smith setup" {}
@@ -844,6 +858,10 @@ expect {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(screen.contains("local/example-model"), "{screen}");
+    // A long temporary path is clipped from the front, so match its last folder.
+    assert!(screen.contains("Get started in "), "{screen}");
+    let folder = fixture.project.path().file_name().unwrap();
+    assert!(screen.contains(folder.to_str().unwrap()), "{screen}");
     assert!(screen.contains("TERMINAL_RESTORED"), "{screen}");
     // This terminal answers only device attributes, as one without the
     // keyboard protocol does, so it gets neither a push nor a pop.

@@ -369,13 +369,9 @@ pub(super) fn setup_intent(request: &ResolveRequest) -> Result<(Layout, bool), C
     Ok((layout, intent))
 }
 
-/// Finds the project's `.smith` directory and the user's.
-///
-/// The project root is the nearest ancestor of the start directory that
-/// contains a `.smith` directory. The user root is excluded from that walk: a
-/// project opened inside the home directory must not adopt `~/.smith` as its
-/// project layer, or user state would silently become project configuration.
-pub(super) fn discover(request: &ResolveRequest) -> Result<Layout, ConfigError> {
+/// Selects the workspace and configuration files without loading any settings.
+/// An explicit project never participates in ancestor discovery.
+pub fn discover(request: &ResolveRequest) -> Result<Layout, ConfigError> {
     let home = match &request.home_dir {
         Some(home) => home.clone(),
         None => dirs::home_dir().ok_or(ConfigError::NoHomeDirectory)?,
@@ -383,12 +379,44 @@ pub(super) fn discover(request: &ResolveRequest) -> Result<Layout, ConfigError> 
     let home = canonical_or_given(&home);
     let user_dir = home.join(SMITH_DIR);
 
-    let start = canonical_or_given(&request.start_dir);
-    let project_root = start
-        .ancestors()
-        .find(|dir| **dir != *home.as_path() && dir.join(SMITH_DIR).is_dir())
-        .map(Path::to_path_buf);
-    let project_dir = project_root.as_ref().map(|root| root.join(SMITH_DIR));
+    let (start_dir, project_root) = match request.project_mode {
+        ProjectMode::Exact => {
+            let invalid = |message| ConfigError::InvalidProject {
+                path: request.start_dir.clone(),
+                message,
+            };
+            let root = request
+                .start_dir
+                .canonicalize()
+                .map_err(|err| invalid(err.to_string()))?;
+            if !root.is_dir() {
+                return Err(invalid("not a directory".to_owned()));
+            }
+            (root.clone(), Some(root))
+        }
+        ProjectMode::Discover => {
+            let start = canonical_or_given(&request.start_dir);
+            let mut found = None;
+            for dir in start.ancestors() {
+                if dir != home && dir.join(SMITH_DIR).is_dir() {
+                    found = Some(dir.to_path_buf());
+                    break;
+                }
+                // Check the repository itself first. Worktrees and submodules
+                // use a file instead of a directory for the git marker.
+                let git = dir.join(".git");
+                if git.is_dir() || git.is_file() {
+                    break;
+                }
+            }
+            (start, found)
+        }
+    };
+    // Even an explicit home workspace must not load user state a second time.
+    let project_dir = project_root
+        .as_ref()
+        .map(|root| root.join(SMITH_DIR))
+        .filter(|dir| *dir != user_dir && dir.is_dir());
 
     let mut files = Vec::new();
     let user_config = user_dir.join(CONFIG_FILE);
@@ -416,6 +444,7 @@ pub(super) fn discover(request: &ResolveRequest) -> Result<Layout, ConfigError> 
     }
 
     Ok(Layout {
+        start_dir,
         project_root,
         project_dir,
         user_dir,

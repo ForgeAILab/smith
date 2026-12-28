@@ -201,8 +201,23 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-Smith discovers the nearest `.smith/config.toml`, then layers user,
-project-local, profile, `SMITH_*`, and CLI settings.
+`smith --project PATH` works in exactly that directory, even if a parent has
+`.smith`. Without the flag, Smith looks for the nearest `.smith` directory
+from the current folder up to and including the nearest Git root (`.git` file
+or directory). Outside Git it searches to the filesystem root. If there is no
+match, Smith uses the current folder. `~/.smith` is user state, not a project.
+
+Check the canonical path and the selection rule without contacting a model:
+
+```sh
+smith config explain workspace
+smith config explain workspace --project ./copy
+```
+
+Interactive startup shows the workspace. `smith -p` prints it on stderr before
+the first request and includes `workspace` in the JSON result. If you relied
+on `--project .` finding a parent, name that parent explicitly to use its
+sessions, trust decisions, and project commands. Nothing is moved or deleted.
 
 ### First run and ongoing setup
 

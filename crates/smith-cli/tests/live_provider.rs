@@ -153,7 +153,11 @@ tool_output_limit_bytes = 16384
         "live Smith exited {:?}: {stderr}",
         output.status.code()
     );
-    assert!(stderr.is_empty(), "live Smith wrote diagnostics: {stderr}");
+    let workspace = project.path().canonicalize().expect("live project root");
+    assert_eq!(
+        stderr,
+        format!("smith: workspace: {}\n", workspace.display())
+    );
 
     let lines: Vec<Value> = stdout
         .lines()
@@ -161,6 +165,7 @@ tool_output_limit_bytes = 16384
         .collect();
     let (result, events) = lines.split_last().expect("a terminal result");
     assert_eq!(result["type"], "result");
+    assert_eq!(result["workspace"], serde_json::json!(workspace));
     assert_eq!(result["status"], "ok");
     assert_eq!(result["provider"], "live");
     assert_eq!(result["model"], live.model.as_str());

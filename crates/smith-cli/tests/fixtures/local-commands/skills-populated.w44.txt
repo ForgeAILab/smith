@@ -31,8 +31,9 @@ section "Conversation compaction". Persisted
 matically.
   smith.configuration.discovery-and-preceden
 ce · active · Smith configuration reference,
- section "Discovery and precedence". nearest
- .smith/ directory.
+ section "Discovery and precedence". `--proj
+ect PATH` selects that directory as the proj
+ect root.
   smith.configuration.image-generation · act
 ive · Smith configuration reference, section
  "Image generation". `https://api.openai.com
@@ -148,7 +149,8 @@ e · Smith headless protocol reference, secti
 on "Non-success results". included.
   smith.headless.result-schema-v3 · active ·
  Smith headless protocol reference, section
-"Result schema v3". exists.
+"Result schema v3". workspace is the canon
+ical project root.
   smith.headless.smith-client-protocol-and-s
 tream-envelopes · active · Smith headless pr
 otocol reference, section "Smith client prot

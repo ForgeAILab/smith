@@ -387,7 +387,7 @@ pub(crate) async fn run_surface(
                 // or account headers after the user-owned listing was fetched.
                 // Reuse normal effective-request authorization before its
                 // metadata becomes a setup choice.
-                let (_, prepared) = crate::config_command::resolution_request_with_catalog(
+                let prepared = crate::config_command::resolution_request_with_catalog(
                     &context.selection,
                     Some(context.catalog.clone()),
                 )?;
@@ -510,7 +510,7 @@ use checkpoint::run_checkpoint_key_setup;
 #[cfg(test)]
 use checkpoint::{protected_checkpoint_exists, refuse_unsafe_checkpoint_rotation};
 use choices::{catalog_model_entries, model_entries, provider_entries, provider_model_entries};
-use context::{canonical_start, setup_context};
+use context::setup_context;
 #[cfg(test)]
 use model_limits::configured_probe_target;
 use model_limits::resolve_model_limits;

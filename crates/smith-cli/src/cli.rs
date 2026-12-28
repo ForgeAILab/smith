@@ -104,7 +104,7 @@ pub(crate) enum SetupAction {
 pub(crate) struct SetupArgs {
     /// Requested setup path.
     pub action: SetupAction,
-    /// Project used only for post-commit preflight.
+    /// Exact project root for setup and post-commit preflight.
     pub project: Option<PathBuf>,
     /// Disable terminal color.
     pub no_color: bool,
@@ -115,7 +115,7 @@ pub(crate) struct SetupArgs {
 /// Provider and policy inputs shared by all commands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Selection {
-    /// Where project discovery starts.
+    /// Explicit or already selected root; only `None` searches from cwd.
     pub project: Option<PathBuf>,
     /// Deprecated root-mode compatibility override; prefer `profile`.
     pub agent: Option<String>,
@@ -860,7 +860,7 @@ USAGE:
 RUN OPTIONS:
   -p, --prompt <PROMPT|->       Run once; `-` reads the prompt from stdin
       --image <PATH>            Attach an image to `-p` (repeatable; paths relative to cwd)
-      --project <PATH>          Start project discovery at PATH
+      --project <PATH>          Use exactly PATH as the project root; never search above it
       --resume [SESSION_ID]     Resume by ID, or choose from project sessions
       --session [SESSION_ID]    Alias for --resume
       --profile <NAME>          Select a main-enabled agent profile
@@ -880,6 +880,12 @@ RUN OPTIONS:
   -h, --help                    Print help
   -V, --version                 Print version
 
+PROJECT ROOT:
+  Without --project, use the nearest .smith directory from the current folder
+  up to and including the nearest .git directory or file. If none is found,
+  use the current folder. ~/.smith is user state, not a project marker.
+  smith config explain workspace [--project PATH] shows the root and why.
+
 SELECTION OPTIONS:
   config explain, config modules and sessions list accept --project, --profile, --agent,
   --provider, --model, --effort, --context-window, --approval, --yolo,
@@ -894,7 +900,7 @@ PLUGIN OPTIONS:
   -h, --help                    Print help at any plugin command level
 
 SETUP OPTIONS:
-      --project <PATH>          Project used for post-setup preflight
+      --project <PATH>          Exact project root for setup and preflight
       --provider <NAME>         Provider for add-model or credential
       --no-color                Disable terminal colors
       --no-motion               Disable terminal animation

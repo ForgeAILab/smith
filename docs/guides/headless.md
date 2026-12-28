@@ -11,6 +11,12 @@ smith -p "continue" --resume <session-id>
 smith -p "inspect" --profile code-plan --effort high
 ```
 
+Use `--project PATH` to work in exactly that folder; Smith does not search its
+parents. Check `smith config explain workspace --project PATH` before a write.
+Without the flag Smith searches for `.smith` from the current folder through
+the nearest Git root, falling back to the current folder. Smith prints the
+canonical workspace once on stderr before the first provider request.
+
 ## Output
 
 | `--output-format` | stdout |
@@ -19,7 +25,7 @@ smith -p "inspect" --profile code-plan --effort high
 | `json` | One schema-v3 result object |
 | `stream-json` | Event lines, then one result line |
 
-Read `status`, `output`, `session_id`, and `usage` from the JSON result.
+Read `workspace`, `status`, `output`, `session_id`, and `usage` from the JSON result.
 See `smith.headless` for the full schema.
 
 ## Exit codes

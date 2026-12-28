@@ -383,6 +383,7 @@ async fn run_inner(
     let result = ResultEnvelope {
         schema_version: OUTPUT_SCHEMA_VERSION,
         kind: "result",
+        workspace: host.project_root().display().to_string(),
         status,
         session_id: session.id().as_str().to_owned(),
         turn_id: turn_id.as_str().to_owned(),
@@ -546,6 +547,7 @@ pub(super) async fn write_restored_interaction_required(
     let result = ResultEnvelope {
         schema_version: OUTPUT_SCHEMA_VERSION,
         kind: "result",
+        workspace: host.project_root().display().to_string(),
         status: ResultStatus::InteractionRequired,
         session_id,
         turn_id,
@@ -631,6 +633,7 @@ pub(super) async fn write_submission_failure(
     let result = ResultEnvelope {
         schema_version: OUTPUT_SCHEMA_VERSION,
         kind: "result",
+        workspace: host.project_root().display().to_string(),
         status: ResultStatus::Failed,
         session_id: session.id().as_str().to_owned(),
         // Submission was rejected before the runtime minted an accepted turn

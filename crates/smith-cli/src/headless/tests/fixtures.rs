@@ -975,6 +975,7 @@ fn machine_result_v2() {
     let result = ResultEnvelope {
         schema_version: 2,
         kind: "result",
+        workspace: String::new(),
         status: ResultStatus::Ok,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),
@@ -1024,6 +1025,7 @@ fn approval_required_v2() {
     let result = ResultEnvelope {
         schema_version: 2,
         kind: "result",
+        workspace: String::new(),
         status: ResultStatus::ApprovalRequired,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),
@@ -1073,6 +1075,7 @@ fn interaction_required_v2() {
     let result = ResultEnvelope {
         schema_version: 2,
         kind: "result",
+        workspace: String::new(),
         status: ResultStatus::InteractionRequired,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),
@@ -1198,6 +1201,7 @@ fn lifecycle_text() {
         account: None,
         schema_version: OUTPUT_SCHEMA_VERSION,
         kind: "result",
+        workspace: "<PROJECT>".into(),
         status: ResultStatus::Ok,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),
@@ -1367,6 +1371,7 @@ fn canonical_cache() {
     let result = ResultEnvelope {
         schema_version: OUTPUT_SCHEMA_VERSION,
         kind: "result",
+        workspace: "<PROJECT>".into(),
         status: ResultStatus::Ok,
         session_id: "session-cache".to_owned(),
         turn_id: "turn-cache".to_owned(),

@@ -797,7 +797,11 @@ async fn resume_other_session_replaces_transcript_and_keeps_history() {
     assert!(
         matches!(&switched.app.transcript.blocks()[1], Block::Assistant { text, .. } if text == "finished answer")
     );
-    assert_eq!(switched.app.transcript.len(), 2);
+    assert_eq!(switched.app.transcript.len(), 3);
+    assert!(
+        matches!(switched.app.transcript.blocks().last(), Some(Block::Notice { text, .. })
+        if text == &format!("Workspace: {}", fixture.project.path().display()))
+    );
     assert!(switched.app.composer.is_empty());
     assert!(switched.app.composer.recall_previous());
     assert_eq!(switched.app.composer.text(), "recall across sessions");
@@ -828,7 +832,10 @@ async fn new_session_clears_transcript_and_keeps_recallable_pastes() {
     Box::pin(host.shutdown()).await.expect("shutdown");
     let (host, resources) = Box::pin(fixture.start(None, Overrides::default())).await;
     let mut fresh = Box::pin(fixture.app(&host, &resources, Some(previous), None)).await;
-    assert!(fresh.app.transcript.is_empty());
+    assert!(
+        fresh.app.transcript.is_empty(),
+        "a new session keeps its startup guide"
+    );
     assert!(fresh.app.composer.recall_previous());
     assert_eq!(fresh.app.composer.text(), recalled);
     let Some(Action::Submit { submission, .. }) = fresh
@@ -859,7 +866,7 @@ async fn unchanged_rebind_suppresses_setup_notices_and_reports_cleared_override(
     .await;
     let mut previous = Box::pin(fixture.app(&host, &resources, None, None)).await;
     let count = previous.app.transcript.len();
-    assert_eq!(count, 1, "one initial override notice");
+    assert_eq!(count, 2, "one initial override notice and the workspace");
     previous
         .app
         .composer

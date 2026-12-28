@@ -246,12 +246,15 @@ pub(super) fn configured_model_section(
 }
 
 /// Files in runtime precedence order, with field-level overlay at each layer.
-fn config_layer_paths(context: &SetupContext) -> [std::path::PathBuf; 3] {
-    [
-        context.user_dir.join("config.toml"),
-        context.project.join(".smith/config.toml"),
-        context.project.join(".smith/config.local.toml"),
-    ]
+fn config_layer_paths(context: &SetupContext) -> impl Iterator<Item = std::path::PathBuf> {
+    let project_dir = context.project.join(".smith");
+    let project_files = (project_dir != context.user_dir).then(|| {
+        [
+            project_dir.join("config.toml"),
+            project_dir.join("config.local.toml"),
+        ]
+    });
+    std::iter::once(context.user_dir.join("config.toml")).chain(project_files.into_iter().flatten())
 }
 
 /// Reads a bearer from a chosen environment variable, when it is exported.

@@ -4,6 +4,7 @@ pub(super) fn fixture_result() -> ResultEnvelope {
     ResultEnvelope {
         schema_version: OUTPUT_SCHEMA_VERSION,
         kind: "result",
+        workspace: "<PROJECT>".into(),
         status: ResultStatus::Ok,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),

@@ -15,7 +15,7 @@ xample". Policy tables may be top-level or profile-scoped as shown.
   smith.configuration.conversation-compaction · active · Smith configuration reference, section "Con
 versation compaction". Persisted sessions enable semantic summarization automatically.
   smith.configuration.discovery-and-precedence · active · Smith configuration reference, section "Di
-scovery and precedence". nearest .smith/ directory.
+scovery and precedence". --project PATH selects that directory as the project root.
   smith.configuration.image-generation · active · Smith configuration reference, section "Image gene
 ration". https://api.openai.com/v1.
   smith.configuration.model-discovery-and-daily-synchronization · active · Smith configuration refer
@@ -72,7 +72,7 @@ ames.
   smith.headless.non-success-results · active · Smith headless protocol reference, section "Non-succ
 ess results". included.
   smith.headless.result-schema-v3 · active · Smith headless protocol reference, section "Result sche
-ma v3". exists.
+ma v3". workspace is the canonical project root.
   smith.headless.smith-client-protocol-and-stream-envelopes · active · Smith headless protocol refer
 ence, section "Smith client protocol and stream envelopes". revision is also v1.
   smith.persistence · active · Outline of the Smith persistence and recovery reference: session snap

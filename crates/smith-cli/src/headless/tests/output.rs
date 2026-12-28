@@ -342,6 +342,7 @@ fn machine_result_v2_compatibility_fixture_is_stable() {
     let result = ResultEnvelope {
         schema_version: 2,
         kind: "result",
+        workspace: String::new(),
         status: ResultStatus::Ok,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),
@@ -397,6 +398,7 @@ fn approval_required_v2_compatibility_fixture_is_stable_and_redacted() {
     let result = ResultEnvelope {
         schema_version: 2,
         kind: "result",
+        workspace: String::new(),
         status: ResultStatus::ApprovalRequired,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),
@@ -460,6 +462,7 @@ fn interaction_required_v2_fixture_is_stable_and_content_free() {
     let result = ResultEnvelope {
         schema_version: 2,
         kind: "result",
+        workspace: String::new(),
         status: ResultStatus::InteractionRequired,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),
@@ -546,6 +549,7 @@ fn text_projection_reports_lifecycle_without_exposing_todo_or_argument_content()
         account: None,
         schema_version: OUTPUT_SCHEMA_VERSION,
         kind: "result",
+        workspace: "<PROJECT>".into(),
         status: ResultStatus::Ok,
         session_id: "session-fixture".into(),
         turn_id: "turn-fixture".into(),
@@ -721,6 +725,7 @@ fn canonical_cache_fixture_matches_tui_final_stream_and_text_surfaces() {
     let result = ResultEnvelope {
         schema_version: OUTPUT_SCHEMA_VERSION,
         kind: "result",
+        workspace: "<PROJECT>".into(),
         status: ResultStatus::Ok,
         session_id: "session-cache".to_owned(),
         turn_id: "turn-cache".to_owned(),

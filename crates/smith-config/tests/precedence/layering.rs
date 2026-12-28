@@ -322,6 +322,66 @@ fn the_project_is_found_by_walking_up_from_a_nested_directory() {
 }
 
 #[test]
+fn discovery_checks_the_git_root_but_never_its_parent() {
+    let fixture = Fixture::new();
+    fixture.write_user(BASE_PROJECT_CONFIG);
+    fixture.write_project("invalid parent configuration");
+    for worktree in [false, true] {
+        let repo = fixture
+            .project_root()
+            .join(if worktree { "linked" } else { "repo" });
+        let src = repo.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        if worktree {
+            std::fs::write(repo.join(".git"), "gitdir: ../git/worktrees/linked\n").unwrap();
+        } else {
+            std::fs::create_dir(repo.join(".git")).unwrap();
+        }
+        let request = ResolveRequest::new(&src).with_home_dir(fixture.home.path());
+        let bare = resolve(&request).expect("no configuration outside the repository");
+        assert_eq!(bare.layout.project_root, None);
+        assert_eq!(bare.layout.workspace(), src);
+        std::fs::create_dir(repo.join(".smith")).unwrap();
+        let configured = resolve(&request).unwrap();
+        assert_eq!(configured.layout.project_root.as_ref(), Some(&repo));
+        std::fs::create_dir(src.join(".smith")).unwrap();
+        assert_eq!(resolve(&request).unwrap().layout.project_root, Some(src));
+    }
+}
+
+#[test]
+fn named_projects_do_not_search_even_without_git_and_must_be_directories() {
+    let fixture = Fixture::new();
+    fixture.write_user(BASE_PROJECT_CONFIG);
+    fixture.write_project("invalid parent configuration");
+    let root = fixture.project_root().join("copy");
+    let request = ResolveRequest::for_project(&root).with_home_dir(fixture.home.path());
+    assert!(matches!(
+        resolve(&request),
+        Err(ConfigError::InvalidProject { .. })
+    ));
+    std::fs::write(&root, "file, not a directory").unwrap();
+    assert!(matches!(
+        resolve(&request),
+        Err(ConfigError::InvalidProject { .. })
+    ));
+    std::fs::remove_file(&root).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    let layout = resolve(&request).unwrap().layout;
+    assert_eq!(layout.workspace(), root);
+    assert!(layout.project_dir.is_none());
+    assert_eq!(layout.files.len(), 1);
+    assert_eq!(layout.files[0].layer, Layer::UserFile);
+
+    let home = fixture.home.path();
+    let layout = resolve(&ResolveRequest::for_project(home).with_home_dir(home))
+        .unwrap()
+        .layout;
+    assert!(layout.project_dir.is_none());
+    assert_eq!(layout.files.len(), 1);
+}
+
+#[test]
 fn the_user_root_is_never_adopted_as_a_project() {
     let fixture = Fixture::new();
     fixture.write_user(BASE_PROJECT_CONFIG);

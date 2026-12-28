@@ -24,6 +24,24 @@ pub(super) fn clip_line(text: String, budget: usize) -> String {
     kept
 }
 
+/// Clips a path from the front: its last folders are what tell it apart.
+pub(super) fn clip_path(path: &str, budget: usize) -> String {
+    if path.width() <= budget {
+        return path.to_owned();
+    }
+    let mut start = path.len();
+    let mut used = 0;
+    for (index, ch) in path.char_indices().rev() {
+        let width = ch.width().unwrap_or(0);
+        if used + width > budget.saturating_sub(1) {
+            break;
+        }
+        used += width;
+        start = index;
+    }
+    format!("{}{}", glyph::ELIDED, &path[start..])
+}
+
 pub(super) fn push_segment(spans: &mut Vec<Span<'static>>, theme: Theme, segment: Span<'static>) {
     spans.push(Span::styled(
         format!(" {} ", glyph::SEPARATOR),

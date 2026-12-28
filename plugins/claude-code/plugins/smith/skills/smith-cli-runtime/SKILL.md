@@ -23,7 +23,12 @@ smith -p "<task>" --output-format json --approval deny
 | `--resume <SESSION_ID>` | Continue a previous Smith session with its history intact. |
 | `--profile <NAME>` | Select a configured agent profile. A profile with a read-only posture never registers `edit` or `shell` at all, which is stronger than denying them. |
 | `--model` / `--provider` | Override the configured selection. Leave unset unless asked. |
-| `--project <PATH>` | Start project discovery somewhere other than the working directory. |
+| `--project <PATH>` | Use exactly this directory as the workspace. Never search its parents. |
+
+Without `--project`, Smith looks for the nearest `.smith` from the working
+directory up to and including the closest `.git` file or directory. If none
+is found, it stays in the working directory. Check `smith config explain
+workspace --project <PATH>` before a write dispatch.
 
 Pass long or quote-heavy tasks through stdin rather than fighting shell quoting:
 
@@ -33,14 +38,15 @@ printf '%s' "$TASK" | smith -p - --output-format json --approval deny
 
 ## Reading the result
 
-Stdout is one schema-v3 object. Stderr carries diagnostics and is not part of
-the contract.
+Stdout is one schema-v3 object. Stderr names the workspace before the first
+provider request. Check `workspace` in the result for the canonical path.
 
 ```json
 {
   "schema_version": 3,
   "type": "result",
   "status": "ok",
+  "workspace": "/canonical/project",
   "session_id": "session-...",
   "model": "...",
   "output": "the committed assistant answer",

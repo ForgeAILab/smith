@@ -1,4 +1,4 @@
-  Get started
+  Get started in <PROJECT>
   Type a task below and press Enter.
 
   /model    Switch model

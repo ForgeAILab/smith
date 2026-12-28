@@ -7,7 +7,7 @@ built-in
   smith.configuration.command-line-selection · active · Smith configuration reference, section "Command-line selection". An omitted `--resume` ID opens a local picker only in an interactive terminal.
   smith.configuration.complete-example · active · Smith configuration reference, section "Complete example". Policy tables may be top-level or profile-scoped as shown.
   smith.configuration.conversation-compaction · active · Smith configuration reference, section "Conversation compaction". Persisted sessions enable semantic summarization automatically.
-  smith.configuration.discovery-and-precedence · active · Smith configuration reference, section "Discovery and precedence". nearest `.smith/` directory.
+  smith.configuration.discovery-and-precedence · active · Smith configuration reference, section "Discovery and precedence". `--project PATH` selects that directory as the project root.
   smith.configuration.image-generation · active · Smith configuration reference, section "Image generation". `https://api.openai.com/v1`.
   smith.configuration.model-discovery-and-daily-synchronization · active · Smith configuration reference, section "Model discovery and daily synchronization". authenticated `/models` listing.
   smith.configuration.model-limits-and-reasoning-controls · active · Smith configuration reference, section "Model limits and reasoning controls". embedded metadata, or a validated endpoint-bound catalog.
@@ -32,7 +32,7 @@ built-in
   smith.headless.compatibility · active · Smith headless protocol reference, section "Compatibility". variants as unsupported rather than guessing.
   smith.headless.input-and-output-modes · active · Smith headless protocol reference, section "Input and output modes". Prompt stdin is read once, as bounded UTF-8, before the turn.
   smith.headless.non-success-results · active · Smith headless protocol reference, section "Non-success results". included.
-  smith.headless.result-schema-v3 · active · Smith headless protocol reference, section "Result schema v3". exists.
+  smith.headless.result-schema-v3 · active · Smith headless protocol reference, section "Result schema v3". `workspace` is the canonical project root.
   smith.headless.smith-client-protocol-and-stream-envelopes · active · Smith headless protocol reference, section "Smith client protocol and stream envelopes". revision is also v1.
   smith.persistence · active · Outline of the Smith persistence and recovery reference: session snapshots, redacted JSONL journals, protected checkpoints, resume flow, and crash recovery behavior. Activate before diagnosing saved sessions, journals, checkpoints, or resume questions, then activate the section it names.
   smith.persistence.artifacts-and-semantic-summaries · active · Smith persistence and recovery reference, section "Artifacts and semantic summaries". Oversized tool output is persisted before model-facing truncation.

@@ -53,6 +53,17 @@ fn empty_argument_hint_is_absent_and_quotes_match_skill_frontmatter() {
 }
 
 #[test]
+fn home_commands_are_only_user_commands_when_working_at_home() {
+    let home = tempfile::tempdir().unwrap();
+    let user = home.path().join(".smith");
+    write_command(&user, "audit", "User body.");
+    let trust = TrustStore::open(&user).unwrap();
+    let catalog = CommandCatalog::discover(Some(&user), Some(home.path()), &trust);
+    assert_eq!(catalog.entries().len(), 1);
+    assert_eq!(catalog.entries()[0].command.layer, CommandLayer::User);
+}
+
+#[test]
 fn only_trusted_project_commands_shadow_user_commands() {
     let user = root_with(&[("audit", "User body.")]);
     let project = tempfile::tempdir().unwrap();

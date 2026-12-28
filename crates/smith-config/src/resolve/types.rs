@@ -38,7 +38,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_runtime_core::store::Secret;
 
@@ -83,8 +83,10 @@ pub struct ResolveRequest {
     pub known_modules: Vec<KnownModule>,
     /// Installed plugins whose switches can affect this run.
     pub known_plugins: Vec<KnownPlugin>,
-    /// Where the project walk starts, usually the working directory.
+    /// The working directory for discovery, or the exact root when pinned.
     pub start_dir: PathBuf,
+    /// Whether the caller already selected the root (including `--project .`).
+    pub project_mode: ProjectMode,
     /// The user root that holds `.smith`. Injected so tests never read or
     /// write a real home directory; `None` asks the operating system.
     pub home_dir: Option<PathBuf>,
@@ -109,7 +111,25 @@ pub struct ResolveRequest {
     pub synthetic_cache_spend: SyntheticCacheSpendAuthority,
 }
 
+/// How to interpret the start directory of a configuration request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProjectMode {
+    /// Search from the working directory through the nearest git root.
+    #[default]
+    Discover,
+    /// Use only the given directory, even without a project configuration.
+    Exact,
+}
+
 impl ResolveRequest {
+    /// Uses a named or already resolved project without searching its parents.
+    pub fn for_project(root: impl Into<PathBuf>) -> Self {
+        Self {
+            project_mode: ProjectMode::Exact,
+            ..Self::new(root)
+        }
+    }
+
     /// Supplies a frozen catalog for image-input resolution and vision validation.
     pub fn with_catalog(
         mut self,
@@ -235,14 +255,23 @@ pub struct LoadedFile {
 /// What discovery found on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    /// The nearest ancestor of the start directory that contains `.smith`.
+    /// Starting folder, canonicalized when it exists.
+    pub start_dir: PathBuf,
+    /// Named root or discovered `.smith` ancestor; absent on cwd fallback.
     pub project_root: Option<PathBuf>,
-    /// `<project_root>/.smith`.
+    /// Existing `<project_root>/.smith`, never the user's state directory.
     pub project_dir: Option<PathBuf>,
     /// `<home>/.smith`, where user state lives.
     pub user_dir: PathBuf,
     /// The configuration files that existed, lowest layer first.
     pub files: Vec<LoadedFile>,
+}
+
+impl Layout {
+    /// Root shared by tools, sessions, trust decisions, and project files.
+    pub fn workspace(&self) -> &Path {
+        self.project_root.as_deref().unwrap_or(&self.start_dir)
+    }
 }
 
 /// A fully resolved run configuration: one typed value per setting, each
@@ -1223,6 +1252,13 @@ impl ReferenceKind {
 pub enum ConfigError {
     /// No user root could be determined and none was supplied.
     NoHomeDirectory,
+    /// The named project cannot be used as a workspace.
+    InvalidProject {
+        /// Argument supplied to `--project`.
+        path: PathBuf,
+        /// Why the folder cannot be used.
+        message: String,
+    },
     /// A file exists but could not be read.
     Unreadable {
         /// The file.
@@ -1323,6 +1359,9 @@ impl fmt::Display for ConfigError {
                 f,
                 "no home directory is available; pass an explicit user root"
             ),
+            Self::InvalidProject { path, message } => {
+                write!(f, "invalid --project path `{}`: {message}", path.display())
+            }
             Self::Unreadable { path, message } => {
                 write!(f, "`{}` could not be read: {message}", path.display())
             }

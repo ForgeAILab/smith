@@ -5,6 +5,10 @@ Smith saves each session per project under `~/.smith/sessions`, unless
 
 ## Resume and start over
 
+`smith config explain workspace` shows the root. `--project .` now stays here.
+If older sessions used a parent, pass `--project /path/to/parent` to both
+`smith sessions list` and `smith --resume`. Nothing moved.
+
 - `smith sessions list` prints this project's session IDs. You may run it.
 - The user resumes with `smith --resume <id>`, or `smith --resume` for a
   picker. Inside the TUI, `/resume` opens the picker and `/resume <id>`

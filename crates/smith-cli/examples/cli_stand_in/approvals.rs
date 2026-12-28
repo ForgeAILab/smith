@@ -90,7 +90,7 @@ pub(crate) fn serve(args: &[String]) -> Result<()> {
 
 async fn run(project: &str, home: &str) -> Result<()> {
     let resolution = smith_config::resolve::resolve(
-        &smith_config::resolve::ResolveRequest::new(project).with_home_dir(home),
+        &smith_config::resolve::ResolveRequest::for_project(project).with_home_dir(home),
     )?;
     let trust = smith_config::trust::TrustStore::open(std::path::Path::new(home).join(".smith"))?;
     let mcp = McpSupervisor::plan(&resolution.config.mcp, &trust, McpOptions::new(project))?;
