@@ -2,13 +2,6 @@
 
 use super::*;
 
-/// How long a request keeps trying to reach an endpoint that is unreachable:
-/// long enough for a router restart, a commute, or a closed laptop lid.
-const OFFLINE_WAIT_MS: u64 = 30 * 60 * 1_000;
-
-/// The same for Persistent, which the user expects to find still working.
-pub(super) const PERSISTENT_OFFLINE_WAIT_MS: u64 = 24 * 60 * 60 * 1_000;
-
 #[derive(Debug, Clone)]
 pub(super) struct ContextWindowSelection {
     pub(super) active: Option<ContextWindowChoice>,
@@ -456,7 +449,7 @@ pub(super) fn loop_config(
         // their lower bound without overriding the sampled delay at the cap.
         initial_backoff_ms: crate::provider_backoff::INITIAL_BACKOFF_MS / 2,
         max_backoff_ms: crate::provider_backoff::MAX_BACKOFF_MS / 2,
-        offline_wait_ms: OFFLINE_WAIT_MS,
+        offline_wait_ms: config.limits.offline_wait_ms.value,
     };
     // A configured value of 0 removes the wall-clock ceiling: the limit is
     // optional on the shared loop, and `None` leaves a turn unbounded by time.

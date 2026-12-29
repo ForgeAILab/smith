@@ -274,6 +274,7 @@ pub(in crate::resolve) fn resolve_limits(
 ) -> Result<ResolvedLimits, ConfigError> {
     Ok(ResolvedLimits {
         max_retries: required_u32(provenance, "limits.max_retries")?,
+        offline_wait_ms: required_u64(provenance, "limits.offline_wait_ms")?,
         max_tool_steps: required_u32(provenance, "limits.max_tool_steps")?,
         turn_time_limit_ms: required_u64(provenance, "limits.turn_time_limit_ms")?,
         tool_output_limit_bytes: required_u64(provenance, "limits.tool_output_limit_bytes")?,

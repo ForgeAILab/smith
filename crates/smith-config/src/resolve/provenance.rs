@@ -126,6 +126,7 @@ pub(super) const SETTINGS: &[(&str, ValueKind)] = &[
     ("context.inline_images", ValueKind::Integer),
     ("limits.max_retries", ValueKind::Integer),
     ("limits.max_tool_steps", ValueKind::Integer),
+    ("limits.offline_wait_ms", ValueKind::Integer),
     ("limits.tool_output_limit_bytes", ValueKind::Integer),
     ("limits.turn_time_limit_ms", ValueKind::Integer),
     ("max_output_tokens", ValueKind::Integer),
@@ -577,6 +578,8 @@ pub struct Overrides {
     pub wait_max_timeout_ms: Option<u64>,
     /// Retries per provider attempt.
     pub max_retries: Option<u32>,
+    /// How long to keep trying an unreachable endpoint, in milliseconds.
+    pub offline_wait_ms: Option<u64>,
     /// Tool calls allowed in one turn.
     pub max_tool_steps: Option<u32>,
     /// Wall-clock ceiling for one turn, in milliseconds.
@@ -783,6 +786,12 @@ impl Overrides {
         }
         if let Some(value) = self.max_retries {
             push("limits.max_retries", SettingValue::Integer(value.into()));
+        }
+        if let Some(value) = self.offline_wait_ms {
+            push(
+                "limits.offline_wait_ms",
+                SettingValue::Integer(clamp_to_i64(value)),
+            );
         }
         if let Some(value) = self.max_tool_steps {
             push("limits.max_tool_steps", SettingValue::Integer(value.into()));

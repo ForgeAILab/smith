@@ -7,6 +7,6 @@ completed_at:
 # Tasks: Wait for the connection to come back
 
 - [x] Record in Smith's transport that a connection was never made.
-- [x] Set the wait, longer in Persistent, and show it without an attempt total.
+- [x] Add the setting, and show the wait without an attempt total.
 - [x] Check it live against an endpoint that comes back late.
 - [ ] Verify formatting, Clippy and all tests.

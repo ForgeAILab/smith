@@ -971,6 +971,11 @@ pub struct LimitsSection {
     /// Retries allowed per provider attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_retries: Option<u32>,
+    /// How long a request keeps trying to reach an endpoint that is
+    /// unreachable, in milliseconds. A value of `0` stops after
+    /// `max_retries`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_wait_ms: Option<u64>,
     /// Tool calls one turn may make before the loop stops. A value of `0`
     /// removes the ceiling, leaving the tool loop bounded only by the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]

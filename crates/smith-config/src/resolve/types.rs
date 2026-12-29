@@ -820,6 +820,8 @@ pub type ResolvedChildAgentPolicy = ResolvedChildAgents;
 pub struct ResolvedLimits {
     /// Retries per provider attempt.
     pub max_retries: Sourced<u32>,
+    /// How long to keep trying an unreachable endpoint, in milliseconds.
+    pub offline_wait_ms: Sourced<u64>,
     /// Tool calls allowed in one turn.
     pub max_tool_steps: Sourced<u32>,
     /// Wall-clock ceiling for one turn, in milliseconds.

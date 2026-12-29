@@ -244,9 +244,6 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         .as_ref()
         .and_then(|reasoning| reasoning.effort.as_deref())
         .and_then(|effort| ChatGptMode::for_effort(&provider_kind, effort));
-    if chatgpt_mode == Some(ChatGptMode::Persistent) {
-        loop_config.retry.offline_wait_ms = context_policy::PERSISTENT_OFFLINE_WAIT_MS;
-    }
     let prompt = prepare_prompt_stage(&request, &mut loop_config, chatgpt_mode)?;
     let config = &request.config;
     let cache_endpoint_identity = provider::cache_endpoint_identity(

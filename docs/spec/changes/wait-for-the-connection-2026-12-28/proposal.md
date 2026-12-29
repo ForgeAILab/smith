@@ -14,12 +14,13 @@ ended the turn. That stopped a 20-minute unattended run on 2026-12-28.
 
 ## What Changes
 
-- A request that cannot reach its endpoint is tried again every 15 seconds for up
-  to 30 minutes, and for 24 hours in Persistent. Esc still stops it at once.
+- A request that cannot reach its endpoint is tried again for up to 30 minutes,
+  with a gap that grows from 15 seconds to one minute. `limits.offline_wait_ms`
+  changes the time, and `0` turns the wait off. Esc still stops it at once.
 - The live row says that Smith is waiting for the connection. One notice covers
   the whole wait.
 
 ## Impact
 
-- Needs Agent Runtime's `offline_wait_ms`. No setting is added.
+- Needs Agent Runtime's `offline_wait_ms`. Adds one setting.
 - Errors the endpoint returns are retried as before.

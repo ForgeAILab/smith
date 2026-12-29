@@ -1347,6 +1347,7 @@ fn differently_resolved_harnesses_keep_modules_and_grants_isolated() {
 fn limits() -> smith_config::resolve::ResolvedLimits {
     smith_config::resolve::ResolvedLimits {
         max_retries: sourced(2),
+        offline_wait_ms: sourced(0),
         max_tool_steps: sourced(0),
         turn_time_limit_ms: sourced(0),
         tool_output_limit_bytes: sourced(65_536),

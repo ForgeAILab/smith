@@ -51,6 +51,16 @@ fn total_wait(delays: &[Option<u64>]) -> Duration {
     Duration::from_millis(delays.iter().flatten().sum())
 }
 
+/// Follows Tokio's paused time, so a limit in minutes passes at once.
+#[derive(Debug)]
+struct PausedClock(tokio::time::Instant);
+
+impl agent_runtime_core::clock::Clock for PausedClock {
+    fn now(&self) -> agent_runtime_core::clock::Timestamp {
+        agent_runtime_core::clock::Timestamp(self.0.elapsed().as_millis() as u64)
+    }
+}
+
 async fn setup(
     config: &str,
     scripts: Vec<ScriptedStream>,
@@ -69,6 +79,7 @@ async fn setup(
     let smith = factory::build_request(RuntimeRequest {
         provider: Some(provider.clone()),
         observers: vec![recorder.clone()],
+        clock: Some(Arc::new(PausedClock(tokio::time::Instant::now()))),
         ..request(&fixture, HostSurface::Terminal)
     })
     .await
@@ -155,6 +166,47 @@ async fn provider_retries_with_a_larger_budget_cap_the_jitter_window() {
     assert_eq!(started.elapsed(), total_wait(&delays));
     assert_eq!(provider.requests().len(), 8);
     session.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_connection_is_waited_out_for_as_long_as_the_setting_allows() {
+    let unreachable = || {
+        failure(
+            ProviderError::new(ProviderErrorKind::Network, "no route")
+                .retryable()
+                .with_endpoint_reached(false),
+        )
+    };
+    // `None` is the default of 30 minutes.
+    for (setting, minutes) in [(None, 30), (Some(120_000), 2), (Some(0), 0)] {
+        let setting = setting.map_or(String::new(), |ms: u64| format!("offline_wait_ms = {ms}\n"));
+        let config = format!("{FAKE_CONFIG}\n[limits]\nmax_retries = 1\n{setting}");
+        let scripts = (0..60).map(|_| unreachable()).collect();
+        let (smith, provider, recorder) = setup(&config, scripts).await;
+        let session = smith
+            .runtime()
+            .start_session(StartSession::new())
+            .await
+            .unwrap();
+        let started = tokio::time::Instant::now();
+        session.run(UserInput::text("hello")).await.unwrap();
+        let elapsed = started.elapsed();
+        if minutes == 0 {
+            assert_eq!(provider.requests().len(), 2, "only the ordinary retry");
+            assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+        } else {
+            let limit = Duration::from_secs(minutes * 60);
+            assert!(
+                elapsed.abs_diff(limit) < Duration::from_secs(2),
+                "{elapsed:?}"
+            );
+            let waits = retry_delays(&recorder);
+            assert_eq!(waits[1], Some(15_000), "{waits:?}");
+            assert_eq!(waits[2], Some(30_000), "{waits:?}");
+            assert!(waits[3..].iter().flatten().all(|wait| *wait == 60_000));
+        }
+        session.shutdown().await.unwrap();
+    }
 }
 
 #[derive(Debug)]
