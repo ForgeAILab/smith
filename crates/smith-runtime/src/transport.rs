@@ -33,6 +33,7 @@ mod module_http;
 
 use std::fmt;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_runtime::provider::ratelimit;
@@ -128,6 +129,10 @@ impl Default for TransportConfig {
 pub struct ReqwestTransport {
     client: Client,
     config: TransportConfig,
+    /// Whether an endpoint has answered through this transport. Only then is a
+    /// failed connection a lost one: an address that never worked is more
+    /// likely mistyped, or a local server that is not running.
+    has_answered: AtomicBool,
 }
 
 // Hand-written rather than derived: `reqwest::Client`'s own `Debug` renders the
@@ -167,7 +172,11 @@ impl ReqwestTransport {
                     "the HTTP client could not be built from the transport configuration",
                 )
             })?;
-        Ok(Self { client, config })
+        Ok(Self {
+            client,
+            config,
+            has_answered: AtomicBool::new(false),
+        })
     }
 
     /// The configuration this transport was built with.
@@ -221,7 +230,15 @@ impl ReqwestTransport {
 
         let mut response = match tokio::time::timeout_at(respond_by, send).await {
             Ok(Ok(response)) => response,
-            Ok(Err(err)) => return Err(send_error(&err, &endpoint)),
+            Ok(Err(err)) => {
+                let lost = err.is_connect() && self.has_answered.load(Ordering::Relaxed);
+                let error = send_error(&err, &endpoint);
+                return Err(if lost {
+                    error.with_endpoint_reached(false)
+                } else {
+                    error
+                });
+            }
             Err(_) => {
                 return Err(fail(
                     ProviderErrorKind::Timeout,
@@ -232,6 +249,7 @@ impl ReqwestTransport {
             }
         };
 
+        self.has_answered.store(true, Ordering::Relaxed);
         let status = response.status();
         // Only the rate-limit families are carried forward. Copying every
         // header would hand the adapter `set-cookie` and whatever else a
@@ -516,9 +534,6 @@ fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
 }
 
 /// Classifies a failure to obtain response headers.
-///
-/// Only a connection that was never made says the endpoint was not reached, and
-/// only that lets the shared loop wait for the network to come back.
 fn send_error(err: &reqwest::Error, endpoint: &str) -> ProviderError {
     if err.is_connect() {
         let (kind, message) = if err.is_timeout() {
@@ -532,9 +547,7 @@ fn send_error(err: &reqwest::Error, endpoint: &str) -> ProviderError {
                 "the provider endpoint could not be reached",
             )
         };
-        fail(kind, message, endpoint)
-            .retryable()
-            .with_endpoint_reached(false)
+        fail(kind, message, endpoint).retryable()
     } else if err.is_timeout() {
         fail(
             ProviderErrorKind::Timeout,

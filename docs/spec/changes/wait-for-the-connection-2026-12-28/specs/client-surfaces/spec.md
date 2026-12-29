@@ -2,7 +2,8 @@
 
 ### Requirement: Smith waits for a lost connection
 
-When an endpoint cannot be reached, Smith SHALL keep trying after the ordinary
+Smith SHALL keep trying to reach an endpoint that has answered in this session and
+can no longer be reached, after the ordinary
 retries are used up, with a growing gap of at most one minute, for as long as
 `limits.offline_wait_ms` allows. The default SHALL be 30 minutes, and `0` SHALL
 turn the wait off. While it waits, the live row SHALL say that Smith is waiting for the
@@ -18,6 +19,12 @@ the whole wait. Interrupting SHALL end the wait at once.
 
 - **WHEN** the endpoint is unreachable for the whole wait
 - **THEN** the turn fails with one error saying the connection did not come back
+
+#### Scenario: The address never worked
+
+- **GIVEN** a mistyped address, or a local model server that is not running
+- **WHEN** Smith sends its first request
+- **THEN** the turn fails once the ordinary retries are used up
 
 #### Scenario: The wait is turned off
 

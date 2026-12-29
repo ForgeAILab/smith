@@ -14,7 +14,8 @@ ended the turn. That stopped a 20-minute unattended run on 2026-12-28.
 
 ## What Changes
 
-- A request that cannot reach its endpoint is tried again for up to 30 minutes,
+- When an endpoint that has already answered in the session can no longer be
+  reached, the request is tried again for up to 30 minutes,
   with a gap that grows from 15 seconds to one minute. `limits.offline_wait_ms`
   changes the time, and `0` turns the wait off. Esc still stops it at once.
 - The live row says that Smith is waiting for the connection. One notice covers

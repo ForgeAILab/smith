@@ -1273,7 +1273,7 @@ reserve, or estimated-count slack.
 | `child_agents.wait_default_timeout_ms` | `300000` | Default single-use `agent.wait` wake timer; zero only checks status |
 | `child_agents.wait_max_timeout_ms` | `300000` | Maximum wake timer duration; larger tool requests are clamped |
 | `limits.max_retries` | `5` | Retries after the first provider attempt (six attempts total). Exponential backoff with equal jitter: 0.5–1s, 1–2s, 2–4s, 4–8s, 8–16s; later waits cap at 15–30s. Longer provider retry hints take precedence; rate limits without a hint wait at least 2s. |
-| `limits.offline_wait_ms` | `1800000` | How long a request keeps trying an endpoint it cannot reach once `max_retries` is used up (30 minutes). The gap grows from 15 seconds to one minute. `0` turns the wait off. |
+| `limits.offline_wait_ms` | `1800000` | How long a request keeps trying to get a lost connection back once `max_retries` is used up (30 minutes). An endpoint that never answered in this session fails without the wait. The gap grows from 15 seconds to one minute. `0` turns the wait off. |
 | `limits.max_tool_steps` | `0` | Tool-loop ceiling per turn; `0` removes it |
 | `limits.turn_time_limit_ms` | `0` | Whole-turn deadline; `0` removes it |
 | `limits.tool_output_limit_bytes` | `65536` | Per-call output ceiling in bytes |

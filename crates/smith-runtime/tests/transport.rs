@@ -500,31 +500,38 @@ async fn a_response_that_keeps_arriving_outlives_the_wait_for_its_start() {
 }
 
 #[tokio::test]
-async fn only_a_connection_that_was_never_made_says_the_endpoint_was_not_reached() {
+async fn only_a_connection_that_worked_before_counts_as_lost() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let closed = listener.local_addr().unwrap();
-    drop(listener);
-    let transport = transport(TransportConfig {
-        response_timeout: Duration::from_millis(250),
-        ..TransportConfig::default()
+    let addr = listener.local_addr().unwrap();
+    let transport = transport(TransportConfig::default());
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 4096];
+        let _ = socket.read(&mut request).await;
+        respond(&mut socket, "200 OK", &[("connection", "close")], "ok").await;
+        // The listener closes here: from now on nothing answers.
     });
-    let refused = within("the refusal", transport.post_stream(request_to(closed)))
+    let unused = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let never = unused.local_addr().unwrap();
+    drop(unused);
+    let mistyped = within("the refusal", transport.post_stream(request_to(never)))
         .await
         .err()
         .expect("nothing listens there");
-    assert_eq!(refused.endpoint_reached, Some(false));
-    assert!(refused.retryable);
+    assert_ne!(mistyped.endpoint_reached, Some(false), "it never worked");
+    assert!(mistyped.retryable);
 
-    let stub = stub(|_request, socket| async move {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        drop(socket);
-    })
-    .await;
-    let silent = within("the request", transport.post_stream(request_to(stub.addr)))
+    let mut answer = within("the answer", transport.post_stream(request_to(addr)))
+        .await
+        .expect("the endpoint answers");
+    while next_chunk(&mut answer).await.is_some() {}
+    server.await.unwrap();
+    let lost = within("the refusal", transport.post_stream(request_to(addr)))
         .await
         .err()
-        .expect("no response began");
-    assert_ne!(silent.endpoint_reached, Some(false));
+        .expect("the endpoint is gone");
+    assert_eq!(lost.endpoint_reached, Some(false));
+    assert!(lost.retryable);
 }
 
 #[tokio::test]
