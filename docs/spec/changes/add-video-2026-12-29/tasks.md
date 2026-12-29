@@ -12,6 +12,8 @@ completed_at:
 - [x] 1.4 The tool row, docs, and tests
 - [x] 1.5 List sudden visual changes from a bounded, all-frame color scan; guide
   follow-up ranges, test the detector and measure a three-minute 1080p overview
+- [x] 1.6 Pack smaller frames up to 48 per sheet and 192 per call, preserve
+  timestamps and limits, and remind the model to take notes before continuing
 
 ## 2. Sound
 

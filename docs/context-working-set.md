@@ -36,11 +36,12 @@ the artifact reference and the `artifact.read` offset where the text continues.
 In a text `read` result, each line number ends with a tab. For an `edit`, copy
 only the text after that first tab, including any spaces or tabs that follow it.
 
-`video_view` packs up to 12 timestamped frames into one image. Each sheet
-counts as **one** image in `context.inline_images`, so a default overview
-uses one slot and even a 48-frame result uses at most four. Higher `size`
-values can cost more image tokens and fit fewer frames per sheet. The sudden
-change scan adds up to 40 timestamps as text, not additional images.
+Each `video_view` sheet counts as **one** image in `context.inline_images`.
+The default overview uses one slot for 12 frames. At `size: 160`, one sheet
+can hold 48 frames, so even 192 frames use just four slots. Only the newest
+pictures stay visible. For multiple sheets or a partial range, the result
+reminds the agent to take notes before moving on. The sudden change scan
+adds up to 40 timestamps as text, not additional images.
 
 Automatic child deliveries and `agent wait` use a 4 KiB report cut-off,
 bounded by `context.tool_output_inline_bytes` or

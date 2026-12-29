@@ -25,7 +25,10 @@ const MAX_RAW: usize = 108 * 1024 * 1024; // four 3072² RGB sheets
 // Even four sheets fit within a 20 MB base64 request with room for text.
 const MAX_JPEG: usize = 3_500_000;
 const MAX_SHEETS: usize = 4;
-const PER_SHEET: usize = 12;
+pub(crate) const DEFAULT_SIZE: u32 = 320;
+const DEFAULT_PER_SHEET: usize = 12;
+const MAX_PER_SHEET: usize = 48;
+const COMPACT_EDGE: u32 = 1536;
 const SECOND: u64 = 1_000_000;
 const US: f64 = SECOND as f64;
 const BROKEN: &str = "Cannot decode video. Check the file or export it as a self-contained MP4.";
@@ -198,13 +201,16 @@ impl Samples {
         }
         // Leave room for the last real frame. Never stretch a short clip by
         // duplicating frames, or redistribute an oversized request to fit.
-        let tail = clip
-            .frame_period
-            .max(span * 0.02)
-            .min(span / PER_SHEET as f64);
-        let step = request
-            .fps
-            .map_or((span - tail) / (PER_SHEET - 1) as f64, |fps| 1.0 / fps);
+        let step = match request.fps {
+            Some(fps) => 1.0 / fps,
+            None => {
+                let tail = clip
+                    .frame_period
+                    .max(span * 0.02)
+                    .min(span / capacity as f64);
+                (span - tail) / (capacity - 1) as f64
+            }
+        };
         let next = start + capacity as f64 * step;
         let resume = (next + 0.5 / US < end).then_some(next);
         Ok(Self {
@@ -411,12 +417,21 @@ struct Layout {
 fn layout(w: u32, h: u32, count: usize, limits: &ImageLimits) -> Result<Layout> {
     // Prefer full rows, then the most nearly square sheet. One black pixel
     // separates adjacent cells; no labels cover the source pixels.
-    for n in (1..=count.min(PER_SHEET) as u32).rev() {
+    let compact = w.max(h) < DEFAULT_SIZE;
+    let max_count = if compact {
+        MAX_PER_SHEET
+    } else {
+        DEFAULT_PER_SHEET
+    };
+    for n in (1..=count.min(max_count) as u32).rev() {
         let best = (1..=n)
             .filter_map(|columns| {
                 let rows = n.div_ceil(columns);
                 let width = columns * (w + 1) - 1;
                 let height = rows * (h + 1) - 1;
+                if compact && width.max(height) > COMPACT_EDGE {
+                    return None;
+                }
                 (fitted_dimensions(width, height, limits).ok()? == (width, height)).then_some(
                     Layout {
                         count: n as usize,
@@ -448,7 +463,7 @@ fn sheets(
     }
     let mut sheets = Vec::new();
     let mut offset = 0;
-    let mut per_sheet = PER_SHEET;
+    let mut per_sheet = MAX_PER_SHEET;
     while offset < times.len() && sheets.len() < MAX_SHEETS {
         let grid = layout(w, h, per_sheet.min(times.len() - offset), limits)?;
         let mut sheet = RgbImage::new(grid.width, grid.height);
@@ -553,12 +568,13 @@ pub(crate) async fn cut(
     let scale = f64::from(request.size) / f64::from(clip.width.max(clip.height));
     let scaled = |n| (f64::from(n) * scale).round().max(1.0) as u32;
     let (w, h) = (scaled(clip.width), scaled(clip.height));
-    let capacity = layout(w, h, PER_SHEET, &limits)?.count * MAX_SHEETS;
-    let capacity = if request.fps.is_none() {
-        capacity.min(PER_SHEET)
-    } else {
-        capacity
-    };
+    let per_sheet = layout(w, h, MAX_PER_SHEET, &limits)?.count;
+    let mut capacity = per_sheet * MAX_SHEETS;
+    if request.fps.is_none() {
+        // Fill one sheet for an overview. Large cells may need several sheets
+        // for the usual 12 samples, but never exceed the four-sheet limit.
+        capacity = capacity.min(per_sheet.max(DEFAULT_PER_SHEET));
+    }
     let samples = Samples::new(&clip, &request, capacity)?;
     let end = request.end.unwrap_or(clip.duration).min(clip.duration);
     let frames = async {
@@ -662,18 +678,18 @@ mod tests {
             fps: None,
             size: 320,
         };
-        let full = Samples::new(&clip, &req, 48).unwrap();
+        let full = Samples::new(&clip, &req, 12).unwrap();
         assert!(full.resume.is_none());
         assert!((175.0..180.).contains(&(11.0 * full.step)));
         req.start = 32.0;
         req.end = Some(34.0);
-        let range = Samples::new(&clip, &req, 48).unwrap();
+        let range = Samples::new(&clip, &req, 12).unwrap();
         assert!((33.9..34.0).contains(&(req.start + 11.0 * range.step)));
         req.fps = Some(10.0);
         let close = Samples::new(&clip, &req, 48).unwrap();
         assert_eq!((close.step, close.until, close.resume), (0.1, 34.0, None));
         req.end = None;
-        for capacity in [4, 16, 48] {
+        for capacity in [4, 16, 48, 192] {
             let first = Samples::new(&clip, &req, capacity).unwrap();
             assert_eq!(first.resume, Some(32.0 + capacity as f64 / 10.));
         }
@@ -708,15 +724,38 @@ mod tests {
     }
 
     #[test]
+    fn smaller_cells_fill_the_sheet_without_exceeding_its_edge_or_provider_limits() {
+        let mut limits = ImageLimits::for_provider(ImageProvider::OpenAi);
+        for (w, h, expected) in [
+            (160, 90, 48),
+            (90, 160, 48),
+            (256, 144, 48),
+            (256, 256, 25),
+            (319, 319, 16),
+            (320, 320, 12),
+            (400, 200, 12),
+        ] {
+            let g = layout(w, h, 192, &limits).unwrap();
+            assert_eq!(g.count, expected, "{w}×{h}");
+            assert!(g.width.max(g.height) <= 1536, "{g:?}");
+        }
+        limits.max_long_edge = 480;
+        assert_eq!(layout(160, 90, 48, &limits).unwrap().count, 10);
+        limits.tile_budget = Some(30);
+        assert_eq!(layout(160, 90, 48, &limits).unwrap().count, 2);
+    }
+
+    #[test]
     fn four_sheets_retain_order_and_report_the_first_omitted_time() {
         let limits = ImageLimits::for_provider(ImageProvider::Other);
-        let times: Vec<_> = (0..50).map(|n| n as f64 / 5.).collect();
-        let (sheets, next) = sheets(vec![0; 50 * 8 * 4 * 3], times.clone(), 8, 4, &limits).unwrap();
+        let times: Vec<_> = (0..193).map(|n| n as f64 / 5.).collect();
+        let (sheets, next) =
+            sheets(vec![0; 193 * 8 * 4 * 3], times.clone(), 8, 4, &limits).unwrap();
         assert_eq!(sheets.len(), 4);
         for (i, s) in sheets.iter().enumerate() {
-            assert_eq!(s.times, times[i * 12..i * 12 + 12]);
+            assert_eq!(s.times, times[i * 48..i * 48 + 48]);
         }
-        assert_eq!(next, Some(9.6));
+        assert_eq!(next, Some(38.4));
     }
 
     #[test]

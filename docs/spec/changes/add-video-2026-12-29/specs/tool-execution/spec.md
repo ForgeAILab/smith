@@ -10,11 +10,16 @@ follow the workspace confinement and approval rules of `read`.
 
 The tool SHALL be part of the read-only tool set: `plan` posture, read-only profiles
 and read-only subagents SHALL have it, and it MUST NOT write a file to the workspace.
-Frames SHALL be returned as sheets of at most 12 frames, so that the bounded image
-window does not drop part of a result, and the text of the result SHALL give the time
-of every frame in sheet order.
+At the default frame size of 320 pixels or larger, a sheet SHALL hold at most
+12 frames. For smaller frames Smith SHALL fill sheets up to a 1536-pixel long
+edge and at most 48 frames, subject to the provider's image limits. The text
+SHALL give every frame's timestamp in reading order, left to right then down.
+Only for multiple sheets or a partial clip, the result SHALL briefly remind
+the agent that only the newest pictures stay visible and to note what it sees
+before continuing.
 
-One call SHALL stay within fixed limits for pictures, bytes and seconds of sound.
+One call SHALL return at most four sheets and 192 frames and stay within the
+existing limits for bytes and seconds of sound.
 When the requested range exceeds them, the result SHALL say which part it covers and
 how to ask for the rest.
 
@@ -37,6 +42,15 @@ listed changes or events the user asked about.
   over the whole clip on one sheet, each with its time
 - **AND** a second call for two seconds at 10 frames per second returns 20 frames on
   two sheets
+
+#### Scenario: Survey a clip without losing earlier pictures
+
+- **GIVEN** a three-minute 16:9 clip and an agent requesting 160-pixel frames at 1 fps
+- **WHEN** the agent asks for one minute and then for the entire clip
+- **THEN** the minute fits on two sheets and the whole clip on four, with all
+  respective timestamps and no continuation needed
+- **AND** both results remind the agent to take notes, as does a short one-sheet
+  range, but a one-sheet view of the whole clip does not
 
 #### Scenario: Find a brief event between samples
 

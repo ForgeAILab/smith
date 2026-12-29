@@ -41,9 +41,12 @@ so it can inspect short ranges instead of stepping through the whole video.
   Claude, Gemini, and others get.
 - **It is a read.** Plan mode, read-only profiles and read-only subagents have it,
   with the approval rules of `read`. The owner asked for this on 2026-12-29.
-- **Frames come as sheets.** Smith keeps only the 10 newest pictures of a
-  conversation in a request, so 40 single frames would lose 30. A sheet of up to 12
-  frames is one picture, and the text beside it gives the time of each frame.
+- **Frames come as sheets.** With change times available, GPT-6.3 without a
+  shell still timed out after 104 calls, revisiting ranges as older sheets left
+  the default 10-picture window. Keep 12 frames per sheet at the default size,
+  but pack up to 48 smaller frames together. Each sheet counts as one picture.
+  Give each frame's time and remind the model to take notes before moving on
+  when it gets multiple sheets or views only part of the clip.
 - **Notice short events.** Scan the requested range locally for sudden changes in
   small blocks of color. Return up to 40 timestamps, not more images. The scan
   has its own 15-second deadline and reports how far it got if cut short.

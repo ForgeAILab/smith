@@ -56,7 +56,7 @@ fn request(args: &Value) -> Result<Request, RuntimeError> {
         return Err(invalid("`fps` must be positive"));
     }
     let size = match args.get("size") {
-        None => 320,
+        None => video::DEFAULT_SIZE,
         Some(n) => n
             .as_u64()
             .filter(|s| (1..=2048).contains(s))
@@ -100,7 +100,7 @@ fn append_changes(text: &mut String, changes: &video::Changes) {
     }
 }
 
-fn outcome(path: String, overview: Overview, start: f64) -> ToolOutcome {
+fn outcome(path: String, overview: Overview, start: f64, end: Option<f64>) -> ToolOutcome {
     let clip = overview.clip;
     let sound = if clip.sound {
         "yes (not sent; this model cannot hear it)"
@@ -114,6 +114,15 @@ fn outcome(path: String, overview: Overview, start: f64) -> ToolOutcome {
         clip.height
     );
     append_changes(&mut text, &overview.changes);
+    if overview.sheets.len() > 1
+        || start > 0.0
+        || end.is_some_and(|t| t < clip.duration)
+        || overview.resume.is_some()
+    {
+        text.push_str(
+            "\nOnly the newest pictures stay visible; note what you see before continuing.",
+        );
+    }
     text.push_str("\nFrame times (s), left to right then down:");
     let mut parts = Vec::new();
     for (i, sheet) in overview.sheets.into_iter().enumerate() {
@@ -151,8 +160,8 @@ impl Tool for VideoViewTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             NAME,
-            "Video: overview first, then short ranges around listed changes or requested events. \
-             start/end: seconds; size: long edge px.",
+            "Video: overview, then short ranges (s) at listed changes or requested events. \
+             Smaller size (long edge px) fits more frames.",
             json!({
                 "type": "object",
                 "properties": {
@@ -160,7 +169,7 @@ impl Tool for VideoViewTool {
                     "start": {"type": "number", "minimum": 0},
                     "end": {"type": "number", "minimum": 0},
                     "fps": {"type": "number", "exclusiveMinimum": 0},
-                    "size": {"type": "integer", "minimum": 1, "maximum": 2048, "default": 320}
+                    "size": {"type": "integer", "minimum": 1, "maximum": 2048, "default": video::DEFAULT_SIZE}
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -196,7 +205,7 @@ impl Tool for VideoViewTool {
         let arguments = prepared.into_arguments();
         let path = resolve(ctx, require_str(&arguments, "path")?)?;
         let options = request(&arguments)?;
-        let start = options.start;
+        let (start, end) = (options.start, options.end);
         let display = display_path(ctx, &path);
         let workspace = project_workspace(ctx)?.clone();
         let work = async {
@@ -232,7 +241,7 @@ impl Tool for VideoViewTool {
             result = tokio::time::timeout(Duration::from_millis(ms), work) => {
                 check_stop(ctx)?;
                 match result {
-                    Ok(Ok(view)) => Ok(outcome(display, view, start)),
+                    Ok(Ok(view)) => Ok(outcome(display, view, start, end)),
                     Ok(Err(message)) => Ok(ToolOutcome::error(message)),
                     Err(_) => Ok(ToolOutcome::error("Video read timed out. Try a shorter range.")),
                 }
@@ -324,15 +333,24 @@ mod tests {
                 .success()
         );
         let tools = crate::read_only();
-        for (args, sheets, frames) in [
-            (json!({"path":"-clip.mp4"}), 1, 12),
-            (json!({"path":"-clip.mp4","start":1,"end":3}), 1, 12),
+        for (args, sheets, frames, reminder) in [
+            (json!({"path":"-clip.mp4"}), 1, 12, false),
+            (
+                json!({"path":"-clip.mp4","start":0,"end":7,"size":160}),
+                1,
+                48,
+                false,
+            ),
+            (json!({"path":"-clip.mp4","start":1}), 1, 12, true),
+            (json!({"path":"-clip.mp4","end":3}), 1, 12, true),
             (
                 json!({"path":"-clip.mp4","start":1,"end":3,"fps":10}),
                 2,
                 20,
+                true,
             ),
-            (json!({"path":"-clip.mp4","fps":10,"size":48}), 4, 48),
+            (json!({"path":"-clip.mp4","fps":10}), 4, 48, true),
+            (json!({"path":"-clip.mp4","fps":10,"size":48}), 2, 60, true),
         ] {
             let view = call(&tools, NAME, args, &ctx).await.unwrap();
             let text = text_of(&view);
@@ -351,9 +369,13 @@ mod tests {
                 frames,
                 "{text}"
             );
-            if frames == 48 {
-                assert!(text.contains("start=4.8"), "{text}");
-            }
+            assert_eq!(
+                text.matches("Only the newest pictures stay visible")
+                    .count(),
+                usize::from(reminder),
+                "{text}"
+            );
+            assert_eq!(text.contains("start=4.8"), sheets == 4, "{text}");
             if frames == 20 {
                 assert!(text.contains("1, 1.1, 1.2"), "{text}");
             }
@@ -397,6 +419,63 @@ mod tests {
                 .unwrap();
             let text = text_of(&view);
             assert!(text.contains(expected), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lavfi_small_frames_cover_three_minutes_in_four_pictures() {
+        if !installed() {
+            return;
+        }
+        let (dir, ctx) = project();
+        let path = dir.path().join("survey.mkv");
+        assert!(
+            Command::new("ffmpeg")
+                .args([
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=160x90:rate=1:duration=193",
+                    "-c:v",
+                    "ffv1"
+                ])
+                .arg(path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for (end, counts) in [
+            (60, vec![48, 12]),
+            (180, vec![48, 48, 48, 36]),
+            (193, vec![48; 4]),
+        ] {
+            let view = call(
+                &crate::read_only(),
+                NAME,
+                json!({"path":"survey.mkv", "size":160, "fps":1, "end":end}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+            let text = text_of(&view);
+            assert!(!view.is_error, "{text}");
+            assert_eq!(view.content.as_inline().unwrap().len(), counts.len() + 1);
+            let mut time = 0;
+            let mut lines = text.lines().filter(|line| line.starts_with("Sheet "));
+            for count in counts {
+                let expected = (time..time + count)
+                    .map(|t| t.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                assert_eq!(lines.next().unwrap().split_once(": ").unwrap().1, expected);
+                time += count;
+            }
+            assert!(lines.next().is_none());
+            assert_eq!(text.contains("Limit reached"), end > 192, "{text}");
+            assert_eq!(text.contains("start=192"), end > 192, "{text}");
         }
     }
 
