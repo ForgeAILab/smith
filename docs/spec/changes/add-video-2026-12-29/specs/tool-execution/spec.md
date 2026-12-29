@@ -34,10 +34,10 @@ how to ask for the rest.
 
 ### Requirement: Native video reading
 
-Where the active connection offers a video tool of its own that the application can
-answer, Smith SHALL offer that tool instead of `video_view` and answer its requests
-with the same cutter, limits and approval rules. The video file SHALL stay on the
-machine.
+Smith SHALL offer the connection's own video tool instead of `video_view` where the
+active connection has one that the application can answer. It SHALL answer that
+tool's requests with the same cutter, limits and approval rules, and the video file
+SHALL stay on the machine.
 
 #### Scenario: OpenAI API key
 
