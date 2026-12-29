@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-29T03:10:48Z
-updated_at: 2026-12-29T03:10:48Z
+updated_at: 2026-12-29T03:20:23Z
 ---
 
 # Proposal: Let long answers finish
