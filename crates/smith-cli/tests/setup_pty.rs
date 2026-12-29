@@ -12,6 +12,8 @@ use std::time::Duration;
 #[path = "cli_contract/support.rs"]
 mod support;
 
+#[path = "setup_pty/chat_window.rs"]
+mod chat_window;
 #[path = "setup_pty/wait_monitor.rs"]
 mod wait_monitor;
 

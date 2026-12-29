@@ -174,10 +174,11 @@ impl<'a> ScreenSession<'a> {
 
     /// Draws an effect's busy state without accepting input during external work.
     pub(crate) fn draw<S: Screen>(&mut self, screen: &S) -> std::io::Result<()> {
-        self.draw_frame(screen, false)
+        self.draw_frame(screen, false).map(|_| ())
     }
 
-    fn draw_frame<S: Screen>(&mut self, screen: &S, copy: bool) -> std::io::Result<()> {
+    /// Use the pane that was actually drawn to decide whether it can accept input.
+    fn draw_frame<S: Screen>(&mut self, screen: &S, copy: bool) -> std::io::Result<bool> {
         let key = screen.step_key();
         if self.last_drawn_key != Some(key) {
             if let Some(app) = self.surface.app() {
@@ -204,9 +205,11 @@ impl<'a> ScreenSession<'a> {
         }
         let theme = self.theme;
         let mut selected = None;
+        let mut visible = true;
         let mut draw = |frame: &mut ratatui::Frame<'_>, app: Option<&App>| {
             if let Some(app) = app {
-                smith_tui::render::draw_with_screen(frame, app, screen, theme);
+                visible =
+                    !smith_tui::render::draw_with_screen(frame, app, screen, theme).is_empty();
                 if copy {
                     selected = smith_tui::selected_text(frame, app);
                 }
@@ -238,7 +241,7 @@ impl<'a> ScreenSession<'a> {
             }
         }
         self.last_drawn_key = Some(key);
-        Ok(())
+        Ok(visible)
     }
 
     /// Runs an input-only screen without requiring a dummy completion future at call sites.
@@ -311,10 +314,10 @@ impl<'a> ScreenSession<'a> {
         loop {
             let draw = self.draw_frame(screen, copy);
             copy = false;
-            match context.draw {
+            let visible = match context.draw {
                 Some(message) => draw.context(message)?,
                 None => draw?,
-            }
+            };
             let event = tokio::select! {
                 result = &mut completion => return Ok(ScreenResult::Completed(result)),
                 event = self.events.next() => {
@@ -322,7 +325,7 @@ impl<'a> ScreenSession<'a> {
                         return Ok(ScreenResult::InputEnded);
                     };
                     match event.context(context.input)? {
-                        TermEvent::Mouse(mouse) => {
+                        TermEvent::Mouse(mouse) if visible => {
                             // Only borrow chat's left-button selection, not transcript scrolling.
                             use crossterm::event::MouseEventKind::{Down, Drag, Up};
                             if matches!(mouse.kind, Down(_) | Drag(_) | Up(_))
@@ -332,8 +335,9 @@ impl<'a> ScreenSession<'a> {
                             }
                             continue;
                         }
-                        TermEvent::Key(key) => ScreenEvent::Key(key),
-                        TermEvent::Paste(text) => ScreenEvent::Paste(text),
+                        TermEvent::Key(key) if visible || (key.code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)) => ScreenEvent::Key(key),
+                        TermEvent::Paste(text) if visible => ScreenEvent::Paste(text),
                         TermEvent::Resize(width, height) => ScreenEvent::Resize(width, height),
                         _ => continue,
                     }
@@ -490,6 +494,41 @@ mod tests {
             Surface::Testing { repaints, .. } => repaints,
             _ => panic!("test surface"),
         }
+    }
+
+    #[tokio::test]
+    async fn hidden_connection_screen_ignores_typing_and_paste() {
+        let mut app = App::new("model", "project");
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(39, 16)).expect("terminal");
+        let events = [
+            Ok(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::NONE,
+            ))),
+            Ok(Event::Paste("hidden".into())),
+        ];
+        let mut session = ScreenSession::new(
+            Surface::Testing {
+                terminal: &mut terminal,
+                app: Some(&mut app),
+                copied: None,
+                repaints: 0,
+            },
+            Box::new(futures_util::stream::iter(events)),
+            true,
+            true,
+        );
+        let mut screen = ChangingScreen::default();
+        let context = ScreenContext {
+            draw: None,
+            input: "test input",
+        };
+        assert!(matches!(
+            session.run(&mut screen, context).await.unwrap(),
+            ScreenResult::InputEnded
+        ));
+        assert_eq!(screen.updates, 0);
     }
 
     #[tokio::test]

@@ -91,9 +91,10 @@ or `@` reuse that placement and show at most five matching rows; moving the
 selection scrolls the bounded window instead of expanding or covering the
 transcript. Cancelling a picker that a command opened leaves the composer
 empty. Any compact picker temporarily replaces the todo pane, but only a
-resource picker adds a footer control row. Slash completion relies on the
-established keyboard contract and keeps the one-row identity footer. Closing a
-picker restores the unchanged todo projection. Choosers are never modal: every
+resource picker adds a footer control row. Slash completion keeps the one-row
+identity footer. During a turn, completion keys replace the steering and
+queueing hints while the command menu is open. Closing a picker restores
+the unchanged todo projection. Choosers are never modal: every
 one, in a session or before it, is the same inline list (see *Setup before the
 coding surface* and the resource-picker grammar). Smith has no modal
 overlays. Consequential interaction — approval, provider-spend confirmation,
@@ -112,14 +113,15 @@ visible prompt and remaining queue count.
 An empty, idle transcript shows a compact getting-started guide: type a task,
 choose a model with `/model`, add a connection with `/connect`, and discover
 commands with `/help`. Its heading names the project folder, clipped from the
-front when it does not fit. It uses existing text and accent tokens, disappears
-when transcript content or active work exists, and never enters session
-history. The composer and identity footer retain their ordinary placement.
+front when it does not fit. The guide disappears while the command menu is open
+or the session has content or active work. It never enters session history.
+The composer and identity footer retain their ordinary placement.
 
 ### Narrow and short terminals
 
-- Below 60 columns the footer keeps model, profile, approval mode, and the
-  active keys. Path and secondary state yield first; hints are dropped last.
+- Below 60 columns the footer prioritizes active keys, profile, approval
+  mode, and model. Drop the path and secondary state first. Shorten a long
+  model name to make room for the profile and approval mode.
 - Consequential overlays below 60 columns use the full safe width, put the
   title and exact target first, word-wrap the action, place, deadline, and
   warning, and keep decision controls on their own lines. Permissions and raw
@@ -128,6 +130,9 @@ history. The composer and identity footer retain their ordinary placement.
 - Below 10 rows or 40 columns Smith renders only `terminal too small (need
   40×10)` — a half-rendered coding surface is worse than an honest refusal.
   An open prompt remains queued and unanswered while the terminal is too small.
+  Ignore hidden typing, pastes, and pointer input. Keep the draft on resize.
+  Double Ctrl+C still exits. When a prompt becomes visible again, restart
+  its 500 ms quiet window.
 
 ### Setup before the coding surface
 
@@ -319,8 +324,8 @@ The composer is the only persistent focus target. Transcript scrolling is
 global and never requires a focus mode. There is no hidden modal state: an
 inline prompt or resource picker owns input and names its controls in the hint
 row.
-Slash completion is the deliberate quiet exception: its selected-row grammar
-and the keyboard contract below are sufficient, so it adds no control strip.
+Slash completion adds no control strip. Its selected row shows the command
+grammar, and during a turn its keys replace the normal busy hints.
 
 The composer sits between two dim rules, uses a `>` prompt, and shows
 placeholder text when empty. A leading `!` switches the prompt to `!` and
@@ -332,12 +337,14 @@ reports them. A draft taller than the composer's eight rows scrolls to keep the
 cursor row in view.
 
 The hint row is below the lower rule. On the left it reads `? for shortcuts`
-when idle and empty, `ctrl+j for newline` when idle with a draft, and names
+(`? keys` when space is tight) when idle and empty, `ctrl+j for newline`
+when idle with a draft, and names
 the busy keys while a turn runs. On the right
 it shows model, profile, and approval mode. Hints are the last thing dropped
 when the terminal is narrow. `?` on an empty draft opens a shortcuts panel in
-the anchored pane; any key closes it. The panel is not a transcript entry and
-never contacts the provider.
+the anchored pane. Up/Down scroll one row and PageUp/PageDown scroll a page.
+Esc closes the panel. Other keys dismiss it and retain their normal meaning.
+The panel never enters the transcript or contacts the provider.
 
 Feedback that answers the user's own keypress and changes nothing — a
 command refused because a turn is running, an already-current selection, an
@@ -404,7 +411,7 @@ Tab, and Enter.
 | `Left drag` | Select rendered cells; copies to the clipboard on release |
 | `Left click` | Dismiss the current selection |
 | `Ctrl+L` | Jump to newest and re-enable follow |
-| `?` (empty composer) | Open the anchored shortcuts panel; any key closes it |
+| `?` (empty composer) | Open shortcuts. Scroll with Up/Down or PageUp/PageDown, close with Esc |
 | `Up` / `Down` (composer) | Move between draft lines; from the first or last line browse accepted or `Ctrl+C`-stashed history and return to the exact pre-navigation draft |
 | `Down` / `Up` (delegated agents) | Past the newest draft, walk the delegated-work panel: each child's read-only log replaces the transcript region, and `Up` from the first child returns to the root timeline |
 | `y` / `a` / `n` | Approval: allow once / allow for session / deny, after the 500 ms quiet-window guard; `Esc` denies and `Enter` never answers |
@@ -542,6 +549,9 @@ additive prompt guidance, never permission or approval. `Tab` cycles the
 validated main-enabled `profile_order` only when the composer is empty, the
 runtime is idle, and no overlay is open. `/profile` uses the same atomic
 safe-boundary rebuild and clears narrower provider/model overrides.
+Selecting a provider or model keeps the current profile and its posture.
+If session persistence is disabled, Smith explains why it cannot resume
+the session after a switch and leaves the current session open.
 
 Typing `@` at a token boundary opens one bounded picker, with files first and
 agents after them. Rows show the plain file or agent identity without a leading

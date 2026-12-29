@@ -831,6 +831,8 @@ pub struct App {
     pub overlay: Option<Overlay>,
     /// Quiet-window input guard for the visible consequential prompt.
     pub(super) prompt_input_guard: super::prompts::PromptInputGuard,
+    /// The last frame showed only the terminal size warning.
+    pub(super) surface_hidden: bool,
     /// Runtime prompts waiting behind the one visible overlay, in exact
     /// cross-type arrival order.
     pub(super) pending_prompts: VecDeque<PendingPrompt>,
@@ -912,6 +914,10 @@ pub struct App {
     pub(super) live_turn: LiveTurn,
     /// Whether bounded tool output and live work detail are expanded.
     pub work_details: bool,
+    /// The shortcut list scrolls independently of the conversation below it.
+    pub(crate) shortcuts_scroll: usize,
+    pub(crate) shortcuts_limit: usize,
+    pub(crate) shortcuts_page: usize,
     /// Visual-row offset and bound for the approval's reviewable content.
     pub(crate) approval_scroll: u16,
     pub(crate) approval_scroll_limit: u16,

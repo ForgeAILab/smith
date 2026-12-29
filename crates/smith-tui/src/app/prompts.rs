@@ -50,6 +50,19 @@ impl PromptInputGuard {
 }
 
 impl App {
+    /// Keep input suspended until a usable frame has actually been drawn.
+    pub fn surface_hidden(&self) -> bool {
+        self.surface_hidden
+    }
+
+    pub(crate) fn set_surface_hidden(&mut self, hidden: bool) {
+        if self.surface_hidden && !hidden && self.overlay.as_ref().is_some_and(Overlay::is_prompt) {
+            // Time spent behind the size warning does not count as reading time.
+            self.prompt_input_guard.start();
+        }
+        self.surface_hidden = hidden;
+    }
+
     /// Ends the input guard's quiet window so a test can answer at once.
     #[cfg(test)]
     pub(crate) fn settle_prompt_input(&mut self) {
@@ -72,6 +85,9 @@ impl App {
                         "answer the pending prompt before opening another panel",
                     );
                     return false;
+                }
+                if matches!(transient, Overlay::Shortcuts) {
+                    self.shortcuts_scroll = 0;
                 }
                 self.overlay = Some(transient);
                 return true;

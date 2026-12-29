@@ -127,6 +127,24 @@ impl App {
 
         let closing_shortcuts = matches!(self.overlay, Some(Overlay::Shortcuts));
         if closing_shortcuts {
+            if key.modifiers.is_empty()
+                && matches!(
+                    key.code,
+                    KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+                )
+            {
+                self.last_ctrl_c = None;
+                self.selection = None;
+                let offset = self.shortcuts_scroll;
+                self.shortcuts_scroll = match key.code {
+                    KeyCode::Up => offset.saturating_sub(1),
+                    KeyCode::Down => offset.saturating_add(1),
+                    KeyCode::PageUp => offset.saturating_sub(self.shortcuts_page),
+                    _ => offset.saturating_add(self.shortcuts_page),
+                }
+                .min(self.shortcuts_limit);
+                return None;
+            }
             self.overlay = None;
             if key.code == KeyCode::Esc {
                 self.last_ctrl_c = None;
@@ -423,6 +441,22 @@ impl App {
                 prompt.decline();
                 self.transcript.push_notice(NoticeKind::Account, &notice);
             }
+        }
+    }
+
+    /// Honor double Ctrl+C behind a size warning without changing drafts or prompts.
+    pub fn on_hidden_key(&mut self, key: KeyEvent) {
+        if key.kind == KeyEventKind::Release {
+            return;
+        }
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if self.ctrl_c_exit_hint_active() {
+                self.request_exit();
+            } else {
+                self.last_ctrl_c = Some(Instant::now());
+            }
+        } else {
+            self.last_ctrl_c = None;
         }
     }
 

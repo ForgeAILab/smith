@@ -8,4 +8,4 @@
 ────────────────────────────────────────────
 > Ask Smith to do anything
 ────────────────────────────────────────────
-  already using that account   example-model
+  already using that account  examp… · build

@@ -204,11 +204,11 @@ fn shortcuts_are_anchored_and_ephemeral_with_the_same_rows_as_help() {
                 None
             );
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal.draw(|frame| draw(frame, &app, theme)).unwrap();
+            terminal.draw(|frame| draw_synced(frame, &mut app, theme)).unwrap();
             let screen = screen_text(terminal.backend().buffer());
             let panel = screen
                 .lines()
-                .position(|line| line.trim() == "Shortcuts")
+                .position(|line| line.trim_start().starts_with("Shortcuts"))
                 .unwrap();
             let composer = screen
                 .lines()
@@ -218,7 +218,8 @@ fn shortcuts_are_anchored_and_ephemeral_with_the_same_rows_as_help() {
                 .unwrap();
             assert!(panel < composer, "{screen}");
             assert!(screen.contains("Send a task"), "{screen}");
-            assert!(screen.contains("any key closes"), "{screen}");
+            assert!(screen.contains("↑↓ scroll"), "{screen}");
+            assert_eq!(screen.matches("esc close").count(), 1, "{screen}");
             assert_eq!(transcript_lines(&app, theme, width), before);
             assert_eq!(app.transcript.blocks().len(), 1);
             assert!(app.composer.is_empty());
@@ -234,6 +235,62 @@ fn shortcuts_are_anchored_and_ephemeral_with_the_same_rows_as_help() {
             }
             app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
             assert!(!render(&app, width, height, theme).contains("Shortcuts"));
+        }
+    }
+}
+
+#[test]
+fn shortcuts_scroll_to_the_last_wrapped_row_and_reopen_at_the_top() {
+    let theme = Theme::new().without_color();
+    let mut app = App::new("model", "project");
+    app.transcript.push_user("earlier conversation ".repeat(50));
+    app.following = false;
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    app.on_key(key(KeyCode::Char('?')));
+    let first = render_synced(&mut app, 40, 10, theme);
+    assert!(first.contains("Send a task"), "{first}");
+    let before = app.scroll_back;
+    assert_eq!(app.shortcuts_page, 2);
+    app.on_key(key(KeyCode::Down));
+    assert_eq!(app.shortcuts_scroll, 1);
+    app.on_key(key(KeyCode::PageDown));
+    assert_eq!(app.shortcuts_scroll, 3);
+    app.on_key(key(KeyCode::Up));
+    app.on_key(key(KeyCode::PageUp));
+    assert_eq!(app.shortcuts_scroll, 0);
+    for _ in 0..shortcuts_lines(40, theme).len() {
+        app.on_key(key(KeyCode::PageDown));
+    }
+    let last = render_synced(&mut app, 40, 10, theme);
+    let expected = shortcuts_lines(40, theme).pop().unwrap().to_string();
+    assert!(last.contains(expected.trim()), "{last}");
+    assert_eq!(app.scroll_back, before);
+    assert_eq!(app.shortcuts_scroll, app.shortcuts_limit);
+    render_synced(&mut app, 120, 60, theme);
+    assert_eq!(app.shortcuts_scroll, 0);
+    render_synced(&mut app, 40, 10, theme);
+    app.on_key(key(KeyCode::Down));
+    app.on_key(key(KeyCode::Esc));
+    app.on_key(key(KeyCode::Char('?')));
+    assert_eq!(app.shortcuts_scroll, 0);
+}
+
+#[test]
+fn compact_identity_preserves_profile_and_approval_with_a_long_model() {
+    let mut app = App::new("model", "project");
+    app.status.switch_model(Some("local".into()), "vendor/长模型-name-version-2026");
+    app.status.set_agent("review");
+    app.status.approval_mode = Some("ask".into());
+    for width in [40, 44, 60, 120] {
+        let text = render(&app, width, 14, Theme::new().without_color());
+        let footer = text.lines().last().unwrap();
+        assert!(footer.contains("? keys") || footer.contains("? for shortcuts"), "{footer}");
+        assert!(footer.contains(" · review · ask"), "{footer}");
+        assert!(footer.width() <= usize::from(width));
+        if width <= 44 {
+            assert!(footer.contains('…'), "{footer}");
+        } else if width == 120 {
+            assert!(footer.contains("local/vendor/长模型-name-version-2026"), "{footer}");
         }
     }
 }

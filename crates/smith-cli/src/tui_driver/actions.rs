@@ -17,7 +17,21 @@ impl TuiLoop<'_> {
         B: ratatui::backend::Backend,
         B::Error: Send + Sync + 'static,
     {
-        match key.context("reading a terminal event")? {
+        let event = key.context("reading a terminal event")?;
+        // Below the minimum size nothing interactive is drawn, so input must
+        // not act on hidden state. Only quitting and resizing get through.
+        let size = terminal.size()?;
+        if (self.app.surface_hidden()
+            || size.width < smith_tui::render::MIN_WIDTH
+            || size.height < smith_tui::render::MIN_HEIGHT)
+            && !matches!(event, TermEvent::Resize(_, _))
+        {
+            if let TermEvent::Key(key) = event {
+                self.app.on_hidden_key(key);
+            }
+            return Ok(None);
+        }
+        match event {
             // `Ctrl+V` is the explicit "attach from clipboard" chord:
             // terminals deliver ordinary pastes as bracketed text, but
             // an image on the clipboard can only be fetched by asking
@@ -317,6 +331,22 @@ impl TuiLoop<'_> {
                 }
             }
             command => {
+                // Everything but `/new` resumes a stored session, which does
+                // not exist without persistence.
+                if self.host.paths().is_none()
+                    && !matches!(
+                        command,
+                        SessionControl::Reconfigure(
+                            smith_client::commands::SelectionCommand::NewSession
+                        )
+                    )
+                {
+                    self.app.push_notice(
+                        NoticeKind::CommandRefused,
+                        "This change requires persistence",
+                    );
+                    return None;
+                }
                 if let Some(exit) = reconfigure_exit(&mut self.app, command) {
                     return Some(exit);
                 }

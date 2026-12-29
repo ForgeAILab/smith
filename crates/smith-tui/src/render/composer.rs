@@ -256,21 +256,18 @@ pub(super) fn shortcuts_lines(width: u16, theme: Theme) -> Vec<Line<'static>> {
     lines
 }
 
-pub(super) fn draw_shortcuts(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+pub(super) fn draw_shortcuts(frame: &mut Frame<'_>, area: Rect, scroll: usize, theme: Theme) {
     let mut lines = shortcuts_lines(area.width, theme);
-    let available = usize::from(area.height.saturating_sub(1));
-    let hidden = lines.len().saturating_sub(available);
-    lines.truncate(available);
-    let controls = if hidden == 0 {
-        "any key closes · esc just closes".to_owned()
-    } else {
-        format!("+{hidden} rows · /help for all · any key closes")
-    };
-    lines.extend(
-        reports::text(&controls, area.width, theme.style(Tone::Dim))
-            .into_iter()
-            .take(1),
-    );
+    let total = lines.len().saturating_sub(1);
+    let page = usize::from(area.height.saturating_sub(1));
+    if total > page && page > 0 {
+        let start = scroll.min(total - page);
+        lines[0].push_span(Span::styled(
+            format!(" · {}–{} of {total}", start + 1, start + page),
+            theme.style(Tone::Dim),
+        ));
+        lines.drain(1..=start);
+    }
     frame.render_widget(Paragraph::new(lines), area);
 }
 
@@ -622,12 +619,33 @@ pub(super) fn draw_identity_footer_with_hint(
     // resolved provider only supplies model identity and limits -- nothing is
     // called through it. Prefixing it would read as though the turn went to
     // that provider.
-    let model = match &app.status.provider {
+    let mut model = match &app.status.provider {
         Some(provider) if !app.status.model.starts_with(CLI_MODEL_PREFIX) => {
             format!("{provider}/{}", app.status.model)
         }
         _ => app.status.model.clone(),
     };
+    // Reserve room for profile and approval before fitting the model.
+    let separator_width = glyph::SEPARATOR.width() + 2;
+    let reserved = separator_width
+        + app.status.agent.width()
+        + app
+            .status
+            .approval_mode
+            .as_ref()
+            .map_or(0, |mode| separator_width + mode.width());
+    let gap = usize::from(!hint.is_empty()) * 2;
+    let available = usize::from(area.width).saturating_sub(2 + gap);
+    let hint = if hint == "? for shortcuts" && hint.width() + model.width() + reserved > available {
+        "? keys".to_owned()
+    } else {
+        hint
+    };
+    let budget = available.saturating_sub(hint.width());
+    let model_budget = budget.saturating_sub(reserved);
+    if model_budget > 0 && model.width() > model_budget {
+        model = clip_line(app.status.model.clone(), model_budget);
+    }
     let mut identity = vec![Span::styled(model, theme.style(Tone::StatusModel))];
     // Put usage ahead of optional details so it survives normal-width clipping.
     if let Some(usage) = app
@@ -753,9 +771,6 @@ pub(super) fn draw_identity_footer_with_hint(
         // Keep the compact metric when the explanation cannot fit in full.
         identity.push(Span::styled(reason, theme.style(Tone::Dim)));
     }
-    let left_width = hint.width().saturating_add(2);
-    let gap = usize::from(!hint.is_empty()) * 2;
-    let budget = usize::from(area.width).saturating_sub(left_width + gap);
     // Modules only use space beyond the complete built-in identity. If it
     // already needs truncation, no module may take the space it yields.
     let built_in_width: usize = identity.iter().map(|span| span.content.width()).sum();
@@ -806,13 +821,22 @@ fn append_module_status(
 
 fn composer_hint(app: &App, width: u16) -> String {
     if matches!(app.overlay, Some(Overlay::Shortcuts)) {
-        return "any key closes · esc just closes".to_owned();
+        return if app.shortcuts_limit > 0 {
+            "↑↓ scroll · PgUp/PgDn page · esc close"
+        } else {
+            "esc close"
+        }
+        .to_owned();
     }
     if matches!(app.overlay, Some(Overlay::ResourcePicker { .. })) {
         return String::new();
     }
     if app.composer.is_bash_mode() {
         return "bash mode".to_owned();
+    }
+    // The palette takes these keys, so steer/queue would mislead while busy.
+    if app.is_busy() && matches!(app.overlay, Some(Overlay::Palette { .. })) {
+        return "tab complete · enter run · esc close".to_owned();
     }
     if !app.following {
         let paused = "▼ following paused · Ctrl+L bottom";

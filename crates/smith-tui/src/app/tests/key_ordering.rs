@@ -4,6 +4,31 @@ mod key_ordering {
     use super::*;
 
     #[tokio::test]
+    async fn hidden_approval_keeps_its_draft_and_gets_a_new_quiet_window() {
+        let mut app = app();
+        prompt_clock(&mut app);
+        let (prompt, decision) =
+            pending_prompt_with("shell", serde_json::json!({"command": "git status"})).await;
+        app.composer.replace("keep this draft");
+        app.present_approval(prompt);
+        app.set_surface_hidden(true);
+        elapse_prompt_guard(&mut app);
+        app.on_hidden_key(ctrl('c'));
+        assert!(!app.should_quit);
+        assert_eq!(app.composer.text(), "keep this draft");
+        app.on_hidden_key(key(KeyCode::Enter));
+        app.set_surface_hidden(false);
+        app.on_key(key(KeyCode::Enter));
+        assert!(matches!(app.overlay, Some(Overlay::Approval { .. })));
+        assert!(!decision.is_finished());
+        app.set_surface_hidden(true);
+        app.on_hidden_key(ctrl('c'));
+        app.on_hidden_key(ctrl('c'));
+        assert!(app.should_quit);
+        assert_eq!(decision.await.unwrap(), ApprovalDecision::Cancelled);
+    }
+
+    #[tokio::test]
     async fn ctrl_c_twice_quits_through_an_approval_before_and_after_the_quiet_window() {
         for quiet in [true, false] {
             let mut app = app();

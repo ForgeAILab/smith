@@ -396,6 +396,21 @@ fn palette_reconfiguration_preserves_or_replaces_the_intended_session() {
         &mut selection,
         &mut resume,
         "current-session".into(),
+        SelectionCommand::Model {
+            provider: Some("local".into()),
+            model: "next-model".into(),
+        },
+    );
+    assert_eq!(selection.profile.as_deref(), Some("work"));
+    assert_eq!(selection.agent.as_deref(), Some("review"));
+    assert_eq!(selection.provider.as_deref(), Some("local"));
+    assert_eq!(selection.model.as_deref(), Some("next-model"));
+    assert_eq!(resume.as_deref(), Some("current-session"));
+
+    apply_palette_command(
+        &mut selection,
+        &mut resume,
+        "current-session".into(),
         SelectionCommand::NewSession,
     );
     assert_eq!(resume, None);

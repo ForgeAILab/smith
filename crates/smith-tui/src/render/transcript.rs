@@ -275,6 +275,7 @@ pub(super) fn rendered_rows(lines: &[Line<'static>], width: u16) -> usize {
 
 fn show_getting_started(app: &App) -> bool {
     app.transcript.is_empty()
+        && !matches!(app.overlay, Some(crate::app::Overlay::Palette { .. }))
         && app.status.activity == Activity::Idle
         && !app.has_live_work()
         && app.live_child_count() == 0

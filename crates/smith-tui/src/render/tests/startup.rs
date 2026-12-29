@@ -83,6 +83,28 @@ fn startup_guide_yields_to_conversation_and_active_work() {
     assert!(!screen.contains("Get started"));
 }
 
+#[test]
+fn palette_replaces_startup_guide_and_owns_busy_hints() {
+    let theme = Theme::new().without_color();
+    let mut app = App::new("model", "project");
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    app.on_key(key(KeyCode::Char('/')));
+    let menu = render_synced(&mut app, 80, 24, theme);
+    assert!(!menu.contains("Get started"));
+    assert_eq!(menu.matches("/help").count(), 1, "{menu}");
+    app.on_key(key(KeyCode::Esc));
+    assert!(render_synced(&mut app, 80, 24, theme).contains("Get started"));
+    app.composer.clear();
+    app.apply(&event(RuntimeEvent::TurnStarted));
+    app.on_key(key(KeyCode::Char('/')));
+    for width in [40, 80] {
+        let busy = render_synced(&mut app, width, 16, theme);
+        let hint = busy.lines().last().unwrap();
+        assert!(hint.contains("tab complete · enter run · esc close"), "{hint}");
+        assert!(!hint.contains("queue"), "{hint}");
+    }
+}
+
 fn open_startup_help(app: &mut App) {
     for character in "/help".chars() {
         app.on_key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));

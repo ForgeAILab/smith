@@ -1274,12 +1274,12 @@ pub(super) fn apply_palette_command(
             *resume = Some(current_session);
         }
         SelectionCommand::Model { provider, model } => {
-            // A provider-served model narrows the selection to that pair. An
-            // installed CLI agent has none: it runs the turn itself, and the
-            // profile stays selected because its provider is still what
-            // supplies model identity and the limits planned against.
+            // A model switch keeps the active profile and its posture. A
+            // provider-served model narrows the provider and model within it.
+            // An installed CLI agent has no provider here: it runs the turn
+            // itself, and the profile's provider still supplies model identity
+            // and the limits planned against.
             if let Some(provider) = provider {
-                selection.profile = None;
                 selection.provider = Some(provider);
             }
             selection.model = Some(model);

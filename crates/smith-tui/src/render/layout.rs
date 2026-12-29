@@ -46,6 +46,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &App, theme: Theme) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceLayout {
     transcript: Option<TranscriptScroll>,
+    shortcuts: Option<(usize, usize)>,
     approval: Option<(u16, u16)>,
     confirm: Option<(usize, usize)>,
 }
@@ -62,12 +63,18 @@ struct TranscriptScroll {
 impl SurfaceLayout {
     /// Applies the computed bounds before the application is drawn read-only.
     pub fn apply(self, app: &mut App) {
+        app.set_surface_hidden(self.transcript.is_none());
         if let Some(scroll) = self.transcript {
             app.scroll_limit = scroll.limit;
             app.scroll_back = scroll.back;
             app.following = scroll.following;
             app.scroll_to_block = scroll.to_block;
             app.result_scroll_revision = scroll.result_revision;
+        }
+        if let Some((page, limit)) = self.shortcuts {
+            app.shortcuts_page = page;
+            app.shortcuts_limit = limit;
+            app.shortcuts_scroll = app.shortcuts_scroll.min(limit);
         }
         if let Some((scroll, limit)) = self.approval {
             app.approval_scroll = scroll;
@@ -87,6 +94,7 @@ pub fn layout(area: Rect, app: &App, theme: Theme) -> SurfaceLayout {
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         return SurfaceLayout {
             transcript: None,
+            shortcuts: None,
             approval: None,
             confirm: None,
         };
@@ -134,6 +142,14 @@ pub fn layout(area: Rect, app: &App, theme: Theme) -> SurfaceLayout {
         }
     }
     let pane = surface_areas(area, app)[1];
+    let shortcuts = matches!(app.overlay, Some(Overlay::Shortcuts)).then(|| {
+        let height = usize::from(pane.height);
+        // The heading stays put while the wrapped rows below it move.
+        let limit = shortcuts_lines(pane.width, theme)
+            .len()
+            .saturating_sub(height);
+        (height.saturating_sub(1).max(1), limit)
+    });
     let approval = matches!(app.overlay, Some(Overlay::Approval { .. })).then(|| {
         let limit = approval_scroll_limit(pane, app, theme);
         (app.approval_scroll.min(limit), limit)
@@ -147,6 +163,7 @@ pub fn layout(area: Rect, app: &App, theme: Theme) -> SurfaceLayout {
     };
     SurfaceLayout {
         transcript: Some(scroll),
+        shortcuts,
         approval,
         confirm,
     }
@@ -232,7 +249,7 @@ fn draw_surface(frame: &mut Frame<'_>, app: &App, theme: Theme) {
     draw_transcript(frame, transcript, app, theme);
     if !compact.is_empty() {
         match &app.overlay {
-            Some(Overlay::Shortcuts) => draw_shortcuts(frame, compact, theme),
+            Some(Overlay::Shortcuts) => draw_shortcuts(frame, compact, app.shortcuts_scroll, theme),
             Some(Overlay::Palette {
                 selected, error, ..
             }) => draw_palette(frame, compact, app, *selected, error.as_deref(), theme),
@@ -370,8 +387,7 @@ struct AnchoredRows {
 fn desired_compact_rows(app: &App, width: u16) -> u16 {
     match &app.overlay {
         Some(Overlay::Shortcuts) => {
-            u16::try_from(shortcuts_lines(width, Theme::new()).len().saturating_add(1))
-                .unwrap_or(u16::MAX)
+            u16::try_from(shortcuts_lines(width, Theme::new()).len()).unwrap_or(u16::MAX)
         }
         Some(Overlay::Palette {
             selected, error, ..
