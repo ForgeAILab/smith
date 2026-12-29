@@ -215,7 +215,9 @@ async fn installed_advisor_uses_harness_instructions_transcript_and_fresh_read_o
                             .any(|pair| pair == ["--sandbox", "read-only"])
                     );
                     let prompt = args.last().unwrap();
-                    assert!(prompt.starts_with("You are reviewing another agent's work"));
+                    let (note, review) = prompt.split_once('\n').unwrap();
+                    assert!(note.contains("[secret:NAME]"));
+                    assert!(review.starts_with("You are reviewing another agent's work"));
                     assert_eq!(prompt.contains("REVIEW_PROFILE_INSTRUCTION"), profile);
                     prompt
                 };

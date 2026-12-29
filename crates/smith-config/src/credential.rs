@@ -709,9 +709,16 @@ impl Environment for ProcessEnvironment {
     }
 }
 
+/// Session sink for values already resolved in the ordinary course of a run.
+pub trait CredentialSink: Send + Sync {
+    /// Register a successful lookup without causing another read.
+    fn loaded(&self, reference: &CredentialRef, secret: &Secret);
+}
+
 /// Turns credential references into secrets.
 #[derive(Clone)]
 pub struct CredentialResolver {
+    sink: Option<Arc<dyn CredentialSink>>,
     keychain: Arc<dyn Keychain>,
     auth_file: Arc<dyn AuthFileBackend>,
     environment: Arc<dyn Environment>,
@@ -724,6 +731,7 @@ impl CredentialResolver {
     pub fn new(user_state: impl Into<PathBuf>) -> Self {
         let user_state = user_state.into();
         Self {
+            sink: None,
             keychain: Arc::new(OsKeychain),
             auth_file: Arc::new(OwnerOnlyAuthFile::new(&user_state)),
             environment: Arc::new(ProcessEnvironment),
@@ -761,6 +769,11 @@ impl CredentialResolver {
         self
     }
 
+    /// Report successful lookups to the session's redactor.
+    pub fn set_sink(&mut self, sink: Arc<dyn CredentialSink>) {
+        self.sink = Some(sink);
+    }
+
     /// The root the encrypted-file fallback is confined to.
     pub fn user_state(&self) -> &Path {
         &self.user_state
@@ -777,7 +790,7 @@ impl CredentialResolver {
     ///
     /// Returns which reference failed and why, never what it holds.
     pub fn resolve_blocking(&self, reference: &CredentialRef) -> Result<Secret, CredentialError> {
-        match reference {
+        let secret = match reference {
             CredentialRef::Keychain { service, account } => self
                 .keychain
                 .secret(service, account)
@@ -811,7 +824,11 @@ impl CredentialResolver {
                 self.session_json(reference, path, pointer)
             }
             CredentialRef::File { path } => Err(self.encrypted_file(reference, path)),
+        }?;
+        if let Some(sink) = &self.sink {
+            sink.loaded(reference, &secret);
         }
+        Ok(secret)
     }
 
     /// Diagnoses an encrypted-file reference.

@@ -55,6 +55,7 @@ pub(crate) mod renewable;
 pub(crate) mod response;
 pub mod resume_capsule;
 pub mod rotation;
+mod secrets;
 pub mod session;
 pub(crate) mod session_history;
 pub mod skills;

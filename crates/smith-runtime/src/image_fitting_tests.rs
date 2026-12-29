@@ -72,10 +72,14 @@ async fn image_fitting_xai_fits_messages_and_tool_results_preserving_history() {
     )
     .await;
     let requests = inner.requests();
-    let ContentPart::ToolResult(tool) = &requests[0].messages[1].content[0] else {
+    assert_eq!(
+        requests[0].messages[0].joined_text(),
+        crate::secrets::INSTRUCTION
+    );
+    let ContentPart::ToolResult(tool) = &requests[0].messages[2].content[0] else {
         panic!("tool result")
     };
-    for part in [&requests[0].messages[0].content[0], &tool.content[0]] {
+    for part in [&requests[0].messages[1].content[0], &tool.content[0]] {
         let ContentPart::Image { url, detail } = part else {
             panic!("image")
         };
@@ -86,8 +90,8 @@ async fn image_fitting_xai_fits_messages_and_tool_results_preserving_history() {
         let decoded = image::load_from_memory(&bytes).unwrap();
         assert!(decoded.width().max(decoded.height()) <= 2048);
     }
-    assert_eq!(requests[0].messages[0].content[1], image(&small));
-    assert_eq!(requests[0].messages[0].content[2], image(remote));
+    assert_eq!(requests[0].messages[1].content[1], image(&small));
+    assert_eq!(requests[0].messages[1].content[2], image(remote));
     assert_eq!(messages[0].content[0], image(&webp));
     let ContentPart::ToolResult(original) = &messages[1].content[0] else {
         panic!("tool result")
@@ -134,7 +138,7 @@ async fn image_fitting_corrupt_image_is_omitted_and_request_is_sent() {
     }
     let requests = inner.requests();
     assert_eq!(requests.len(), 2);
-    for part in &requests[0].messages[0].content[..2] {
+    for part in &requests[0].messages[1].content[..2] {
         let text = part.as_text().unwrap();
         assert!(
             text.starts_with("[image omitted: unsupported or corrupt image:"),
@@ -143,7 +147,7 @@ async fn image_fitting_corrupt_image_is_omitted_and_request_is_sent() {
         assert!(text.ends_with(']'));
     }
     assert_eq!(
-        requests[0].messages[0].content[2],
+        requests[0].messages[1].content[2],
         ContentPart::text("continue")
     );
     assert_eq!(fitting.cache.lock().unwrap().preparations, 2);
@@ -159,7 +163,7 @@ async fn image_fitting_impossible_limits_are_omitted() {
     );
     send(&fitting, request).await;
     assert_eq!(
-        inner.requests()[0].messages[0].content[0],
+        inner.requests()[0].messages[1].content[0],
         ContentPart::text("[image omitted: image cannot fit the provider's limits]")
     );
 }
@@ -242,7 +246,7 @@ async fn image_fitting_preserves_encoded_history_after_eviction_and_restart() {
         send(&fitting, appended).await;
         assert_eq!(fitting.cache.lock().unwrap().preparations, before + 2);
         assert_eq!(
-            &inner.requests().last().unwrap().messages[..source.len()],
+            &inner.requests().last().unwrap().messages[..expected.len()],
             expected.as_slice(),
             "encoded history changed after eviction for {family:?}"
         );

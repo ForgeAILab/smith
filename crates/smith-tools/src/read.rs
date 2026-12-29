@@ -26,6 +26,7 @@ const DEFAULT_LINE_LIMIT: usize = 2000;
 /// Reads text or prepared images from the project.
 #[derive(Debug, Clone)]
 pub struct ReadTool {
+    secrets: smith_host::secrets::SecretFilter,
     image_limits: crate::ImageLimits,
 }
 
@@ -40,7 +41,15 @@ impl Default for ReadTool {
 impl ReadTool {
     /// Constructs a reader with the serving model provider's image limits.
     pub fn new(image_limits: crate::ImageLimits) -> Self {
-        Self { image_limits }
+        Self {
+            image_limits,
+            secrets: Default::default(),
+        }
+    }
+
+    pub(crate) fn with_secrets(mut self, secrets: smith_host::secrets::SecretFilter) -> Self {
+        self.secrets = secrets;
+        self
     }
 }
 
@@ -140,7 +149,12 @@ impl Tool for ReadTool {
             });
         }
         let contents = read_bounded(ctx, &path, MAX_READ_BYTES).await?;
-        let all: Vec<&str> = contents.text.lines().collect();
+        // Line numbers would break multiline matches, notably PEM blocks.
+        let text = self
+            .secrets
+            .filter(&contents.text, "file read")
+            .unwrap_or(contents.text);
+        let all: Vec<&str> = text.lines().collect();
         let total = all.len();
 
         if offset > total {

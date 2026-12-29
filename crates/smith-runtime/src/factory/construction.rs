@@ -193,6 +193,10 @@ fn prepare_summary_stage(
         max_usage_tokens: config.policy.max_usage_tokens,
         retention: config.policy.retention,
     };
+    let summary_model = Arc::new(crate::summary::FilteredSummary(
+        summary_model,
+        request.secrets(),
+    ));
     let coordinator = Arc::new(
         SemanticSummaryCoordinator::new(store, summary_model, config.policy)
             .map_err(FactoryError::Runtime)?,
@@ -211,12 +215,17 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     let mut harness_modules = resolved.modules;
     let mut harness_report = resolved.report;
     let mut request = resolved.request;
-    request
-        .persistence_redactor
-        .get_or_insert_with(DefaultRedactor::default);
+
     // Host policy first. It costs nothing to check and everything to get wrong,
     // and failing here means a misconfigured run never reaches a keychain.
     let authority = authority::prepare(&request)?;
+    let redactor = request
+        .persistence_redactor
+        .get_or_insert_with(DefaultRedactor::default);
+    let secrets = redactor.configure(&request.config);
+    if let Some(resolver) = &mut request.credentials {
+        resolver.set_sink(Arc::new(redactor.clone()));
+    }
     let workspace = authority.workspace;
     let approval = authority.approval;
     request.workspace = Some(workspace.clone());
@@ -342,7 +351,11 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     }
     let context_budget = ContextBudget::from_limits(&profile.profile.limits, &context_policy);
     let module_model = Arc::new(crate::module_model::ModuleModelService::new(
-        crate::cli_agent::turn_execution(&request.config, request.smith_executable.as_deref()),
+        crate::cli_agent::turn_execution(
+            &request.config,
+            request.smith_executable.as_deref(),
+            secrets.clone(),
+        ),
         provider.clone(),
         model.clone(),
         context_budget.input_budget,
@@ -488,8 +501,11 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     // is still resolved and still supplies model identity and the limits the
     // runtime enforces before any work runs; it is simply never called to
     // produce a turn.
-    let execution =
-        crate::cli_agent::turn_execution(&request.config, request.smith_executable.as_deref());
+    let execution = crate::cli_agent::turn_execution(
+        &request.config,
+        request.smith_executable.as_deref(),
+        secrets.clone(),
+    );
     if let crate::cli_agent::TurnExecution::MissingProgram {
         model,
         kind,
@@ -575,6 +591,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         .approval(approval.clone())
         .workspace(workspace.clone())
         .tools(capabilities.tools.clone())
+        .tool_output_processor(Arc::new(crate::secrets::FilterOutput(secrets.clone())))
         .live_ability_routing()
         .pinned_abilities(crate::capability_limits::pinned_core(
             &capabilities.abilities,
@@ -776,6 +793,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
                         .map(|timeout| timeout.value),
                     fallback_observers,
                 },
+                secrets,
                 profile_routes: child_profile_routes,
                 capability_limits: capability_limits.clone(),
                 approval,

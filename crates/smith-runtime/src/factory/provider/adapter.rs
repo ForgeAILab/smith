@@ -202,7 +202,7 @@ pub(super) async fn prepare_command_provider(
                 })?,
         };
         if let Some(redactor) = &request.persistence_redactor {
-            redactor.register_secret(&secret);
+            redactor.register_named(name, &secret);
         }
         process = process
             .with_env(name.clone(), secret.expose().to_owned())

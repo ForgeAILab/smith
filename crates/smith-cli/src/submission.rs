@@ -289,6 +289,7 @@ pub(super) fn render_byte_size(bytes: usize) -> String {
 }
 
 pub(super) async fn dispatch_prepared_with_materialization(
+    host: &smith_runtime::host::HostSession,
     app: &mut App,
     session: &smith_runtime::SessionHandle,
     project: &std::path::Path,
@@ -297,7 +298,12 @@ pub(super) async fn dispatch_prepared_with_materialization(
     target: SubmissionTarget,
 ) {
     match materialize_prepared_submission(project, &submission, image_limits).await {
-        Ok(input) => dispatch_prepared_submission(app, session, submission, target, input),
+        Ok(mut input) => {
+            let mut submission = submission;
+            submission.filter_text(|text| host.filter_text(text, "user input"));
+            host.filter_input(&mut input);
+            dispatch_prepared_submission(app, session, submission, target, input)
+        }
         Err(error) => app.restore_submission(submission, error),
     }
 }

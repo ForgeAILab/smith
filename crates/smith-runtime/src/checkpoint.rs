@@ -342,9 +342,24 @@ impl SmithCheckpointSetup {
 
     /// Initializes the exact runtime store.
     pub async fn initialize(&self) -> Result<Arc<dyn CheckpointStore>, CheckpointProtectionError> {
+        self.initialize_filtered(None).await
+    }
+
+    pub(crate) async fn initialize_filtered(
+        &self,
+        secrets: Option<smith_host::secrets::SecretFilter>,
+    ) -> Result<Arc<dyn CheckpointStore>, CheckpointProtectionError> {
         SmithCheckpointStore::initialize_with(self.paths.clone(), self.provider.clone())
             .await
             .map(|store| {
+                if let Some(secrets) = secrets {
+                    let encoded = store.key.0.iter().fold(String::new(), |mut out, byte| {
+                        use std::fmt::Write;
+                        write!(out, "{byte:02x}").unwrap();
+                        out
+                    });
+                    secrets.register("checkpoint", &encoded);
+                }
                 with_resume_capsule(
                     Arc::new(store) as Arc<dyn CheckpointStore>,
                     self.resume_capsule.clone(),

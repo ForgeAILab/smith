@@ -490,6 +490,9 @@ where
     tui.restore_child_subscriptions().await;
     let mut inspecting_accounts = false;
     let exit = loop {
+        for notice in tui.host.take_secret_notices() {
+            tui.app.transcript.push_notice(NoticeKind::Local, notice);
+        }
         let open = matches!(
             &tui.app.overlay,
             Some(smith_tui::Overlay::ResourcePicker {

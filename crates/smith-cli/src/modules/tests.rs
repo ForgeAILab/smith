@@ -148,3 +148,16 @@ size = "1024x1024"
         );
     }
 }
+
+#[test]
+fn marker_names_survive_rebuilds_and_new_sessions() {
+    use smith_module::FeedbackRedactor;
+    let session = super::ModuleSessions::default();
+    let token = |ch: &str| format!("ghp_{}", ch.repeat(36));
+    let first = session.redactor.redact_text(&token("X"));
+    let second = session.clone().redactor.redact_text(&token("Y"));
+    assert_ne!(first, second);
+    let fresh = super::ModuleSessions::default();
+    assert_eq!(fresh.redactor.redact_text(&token("Y")), second);
+    assert_eq!(fresh.redactor.redact_text(&token("X")), first);
+}

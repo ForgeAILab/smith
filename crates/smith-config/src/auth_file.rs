@@ -92,8 +92,17 @@ impl OwnerOnlyAuthFile {
     /// Inspect selected entries from one atomic snapshot. Unlike normal credential
     /// resolution this must not create directories or locks or repair permissions.
     /// Writers publish by rename, so an open descriptor sees one complete version.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn inspect(&self, entries: &[String]) -> Result<BTreeMap<String, Secret>, AuthFileError> {
+        let mut all = self.inspect_all()?;
+        Ok(entries
+            .iter()
+            .filter_map(|entry| all.remove(entry).map(|value| (entry.clone(), value)))
+            .collect())
+    }
+
+    /// Inspect all entries for session redaction without looking up any external credential.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn inspect_all(&self) -> Result<BTreeMap<String, Secret>, AuthFileError> {
         use rustix::fs::{Mode, OFlags, open, openat};
 
         let (root, _, _) = self.paths()?;
@@ -110,21 +119,16 @@ impl OwnerOnlyAuthFile {
         if stat.st_mode & 0o077 != 0 || stat.st_uid != rustix::process::geteuid().as_raw() {
             return Err(AuthFileError::UnsafePath);
         }
-        let mut document = decode_document(file)?;
-        Ok(entries
-            .iter()
-            .filter_map(|entry| {
-                document
-                    .credentials
-                    .remove(entry)
-                    .map(|value| (entry.clone(), Secret::new(value)))
-            })
+        Ok(decode_document(file)?
+            .credentials
+            .into_iter()
+            .map(|(entry, value)| (entry, Secret::new(value)))
             .collect())
     }
 
     /// Read-only inspection is unavailable without owner-only storage.
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    pub fn inspect(&self, _entries: &[String]) -> Result<BTreeMap<String, Secret>, AuthFileError> {
+    pub fn inspect_all(&self) -> Result<BTreeMap<String, Secret>, AuthFileError> {
         Err(AuthFileError::UnsupportedPlatform)
     }
 

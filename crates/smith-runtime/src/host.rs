@@ -269,6 +269,27 @@ impl RestoredInteraction {
 }
 
 impl HostSession {
+    /// Filter materialized user input before it enters live history.
+    pub fn filter_input(&self, input: &mut agent_runtime_core::content::UserInput) {
+        for part in &mut input.parts {
+            if let agent_runtime_core::content::ContentPart::Text { text } = part
+                && let Some(clean) = self.filter_text(text, "user input")
+            {
+                *text = clean;
+            }
+        }
+    }
+
+    /// First-use notices for the local user, never appended to the conversation.
+    pub fn take_secret_notices(&self) -> Vec<String> {
+        self.display_redactor.model.take_notices()
+    }
+
+    /// Display text with the same markers as the provider request.
+    pub fn filter_text(&self, text: &str, source: &'static str) -> Option<String> {
+        self.display_redactor.model.filter(text, source)
+    }
+
     /// The workspace selected at startup, even when persistence is disabled.
     pub fn project_root(&self) -> &Path {
         &self.project_root

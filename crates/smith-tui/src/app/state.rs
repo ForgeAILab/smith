@@ -93,6 +93,19 @@ pub struct PreparedSubmission {
 }
 
 impl PreparedSubmission {
+    /// Mask the local echo and saved composer text without changing attachment paths.
+    pub fn filter_text(&mut self, filter: impl Fn(&str) -> Option<String>) {
+        for text in [
+            &mut self.display_text,
+            &mut self.committed_text,
+            &mut self.expanded_text,
+        ] {
+            if let Some(clean) = filter(text) {
+                *text = clean;
+            }
+        }
+    }
+
     /// Builds an ordinary prompt from a host-validated file expansion, with no I/O.
     pub fn from_file_command(display_text: String, prompt: String) -> Self {
         Self {

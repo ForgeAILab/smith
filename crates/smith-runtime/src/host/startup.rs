@@ -81,13 +81,19 @@ pub async fn start_with_modules(
     // The standard factory also registers provider credentials with this
     // shared redactor, even when durable session persistence is disabled.
     request.runtime.persistence_redactor = Some(persistence_redactor.clone());
+    if let Some(resolver) = &mut request.runtime.credentials {
+        resolver.set_sink(Arc::new(persistence_redactor.clone()));
+    }
 
     let mut snapshot_store = None;
     let mut resume_snapshot_exists = false;
     let (paths, journal_slot, checkpoint_barrier, ring) = if persistence {
         let paths = paths(&config, &request.project_root)?;
         if request.runtime.artifact_store.is_none() {
-            let store = Arc::new(SmithArtifactStore::new(paths.clone()));
+            let store = Arc::new(
+                SmithArtifactStore::new(paths.clone())
+                    .with_secrets(persistence_redactor.model.clone()),
+            );
             request.runtime.artifact_catalog = Some(store.clone());
             request.runtime.artifact_store = Some(store);
         }

@@ -91,6 +91,8 @@ use agent_runtime_core::tool::Tool;
 /// Host-supplied options for assembling Smith's built-in tool set.
 #[derive(Clone)]
 pub struct BuiltInToolOptions {
+    /// The owning session's shared marker registry.
+    pub secrets: smith_host::secrets::SecretFilter,
     /// Session-owned background-task host for `shell`, `task_output`, and `task_stop`.
     pub background: Arc<dyn background::BackgroundTaskHost>,
     /// Active provider image ingestion limits for `read` and `video_view`.
@@ -118,7 +120,15 @@ impl BuiltInToolOptions {
             background,
             image_limits,
             scrubbed_env_vars: Arc::from([]),
+            secrets: Default::default(),
         }
+    }
+
+    /// Attach the session filter used by read and edit.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: smith_host::secrets::SecretFilter) -> Self {
+        self.secrets = secrets;
+        self
     }
 
     /// Removes these inherited environment variable names from spawned shell subprocesses.
@@ -136,11 +146,15 @@ impl BuiltInToolOptions {
 pub(crate) fn built_in(options: BuiltInToolOptions) -> Vec<Arc<dyn Tool>> {
     let background = options.background;
     vec![
-        Arc::new(ReadTool::new(options.image_limits.clone())),
+        Arc::new(ReadTool::new(options.image_limits.clone()).with_secrets(options.secrets.clone())),
         Arc::new(VideoViewTool::new(options.image_limits)),
         Arc::new(ListTool),
-        Arc::new(SearchTool),
-        Arc::new(EditTool),
+        Arc::new(SearchTool {
+            secrets: Some(options.secrets.clone()),
+        }),
+        Arc::new(EditTool {
+            secrets: Some(options.secrets),
+        }),
         Arc::new(
             ShellTool::new(background.clone()).with_scrubbed_env_vars(options.scrubbed_env_vars),
         ),
@@ -192,11 +206,21 @@ pub fn read_only() -> Vec<Arc<dyn Tool>> {
 
 /// Read-only tools with the active model provider's image limits.
 pub fn read_only_with_image_limits(image_limits: ImageLimits) -> Vec<Arc<dyn Tool>> {
+    read_only_with_secrets(image_limits, Default::default())
+}
+
+/// Read-only tools sharing the session's credential filter.
+pub fn read_only_with_secrets(
+    image_limits: ImageLimits,
+    secrets: smith_host::secrets::SecretFilter,
+) -> Vec<Arc<dyn Tool>> {
     vec![
-        Arc::new(ReadTool::new(image_limits.clone())),
+        Arc::new(ReadTool::new(image_limits.clone()).with_secrets(secrets.clone())),
         Arc::new(VideoViewTool::new(image_limits)),
         Arc::new(ListTool),
-        Arc::new(SearchTool),
+        Arc::new(SearchTool {
+            secrets: Some(secrets),
+        }),
     ]
 }
 

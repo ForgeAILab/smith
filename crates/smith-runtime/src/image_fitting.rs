@@ -5,12 +5,15 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use agent_runtime_core::content::ContentPart;
+use agent_runtime_core::provider::ProviderStreamEvent;
 use agent_runtime_core::provider::{
     CacheResourceProvider, Capabilities, ModelDescriptor, ModelId, Provider, ProviderCallContext,
     ProviderError, ProviderRequest, ProviderStream,
 };
 use async_trait::async_trait;
+use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
+use smith_host::secrets::SecretFilter;
 use smith_tools::ImageLimits;
 use smith_tools::image_preparation::prepare_image_data_url;
 
@@ -71,6 +74,7 @@ pub(crate) struct ImageFittingProvider {
     limits: ImageLimits,
     limits_key: [u8; 32],
     cache: Mutex<ImageCache>,
+    secrets: SecretFilter,
 }
 
 impl fmt::Debug for ImageFittingProvider {
@@ -91,7 +95,13 @@ impl ImageFittingProvider {
             limits,
             limits_key,
             cache: Mutex::new(ImageCache::default()),
+            secrets: SecretFilter::default(),
         }
+    }
+
+    pub(crate) fn with_secrets(mut self, secrets: SecretFilter) -> Self {
+        self.secrets = secrets;
+        self
     }
 
     fn fit_url(&self, url: &str) -> PreparedUrl {
@@ -139,7 +149,8 @@ impl Provider for ImageFittingProvider {
         request: &ProviderRequest,
         ctx: &ProviderCallContext,
     ) -> Result<(), ProviderError> {
-        self.inner.prepare_request(request, ctx).await
+        let clean = crate::secrets::request(&self.secrets, request.clone())?;
+        self.inner.prepare_request(&clean, ctx).await
     }
     fn pre_output_replay_safe(&self, request: &ProviderRequest) -> bool {
         self.inner.pre_output_replay_safe(request)
@@ -176,7 +187,21 @@ impl Provider for ImageFittingProvider {
         for message in &mut request.messages {
             self.fit_content(&mut message.content);
         }
-        self.inner.stream(request, context).await
+        let request = crate::secrets::request(&self.secrets, request)?;
+        let stream = self.inner.stream(request, context).await?;
+        let secrets = self.secrets.clone();
+        Ok(Box::pin(stream.map(move |mut event| {
+            match &mut event {
+                ProviderStreamEvent::TextDelta { text }
+                | ProviderStreamEvent::ReasoningDelta { text, .. } => {
+                    if let Some(clean) = secrets.filter(text, "model output") {
+                        *text = clean;
+                    }
+                }
+                _ => {}
+            }
+            event
+        })))
     }
 }
 

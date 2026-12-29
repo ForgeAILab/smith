@@ -15,6 +15,7 @@ pub mod approval;
 pub mod changes;
 pub mod interaction;
 pub mod rotation;
+pub mod secrets;
 pub mod workspace;
 
 pub use approval::{

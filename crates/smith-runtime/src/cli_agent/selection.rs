@@ -28,7 +28,9 @@ impl CliAgentPlan {
     ) -> std::sync::Arc<dyn ExternalAgentBackend> {
         let mut settings = self.settings(cwd, allow_own_tools);
         settings.instructions = instructions.map(str::to_owned);
-        std::sync::Arc::new(CliAgentBackend::new(self.kind, settings))
+        let mut backend = CliAgentBackend::new(self.kind, settings);
+        backend.secrets = self.secrets.clone();
+        std::sync::Arc::new(backend)
     }
 
     fn settings(&self, cwd: PathBuf, allow_own_tools: bool) -> CliAgentSettings {
@@ -67,13 +69,18 @@ impl TurnExecution {
 pub(crate) fn turn_execution(
     config: &smith_config::resolve::ResolvedConfig,
     smith_executable: Option<&Path>,
+    secrets: smith_host::secrets::SecretFilter,
 ) -> TurnExecution {
-    config
+    let mut execution = config
         .harness
         .as_ref()
         .map_or(TurnExecution::Provider, |harness| {
             selection(harness, smith_executable)
-        })
+        });
+    if let TurnExecution::InstalledAgent(plan) = &mut execution {
+        plan.secrets = secrets;
+    }
+    execution
 }
 
 /// Resolves one installed-agent selection against this machine.
@@ -103,6 +110,7 @@ fn selection(
         },
     };
     TurnExecution::InstalledAgent(CliAgentPlan {
+        secrets: Default::default(),
         kind,
         executable,
         model: harness.model.value.clone(),

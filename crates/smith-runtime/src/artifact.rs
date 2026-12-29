@@ -36,6 +36,7 @@ const MAX_IDEMPOTENCY_KEY_BYTES: usize = 1_024;
 /// Project-scoped storage whose records remain private to their owning
 /// runtime session.
 pub struct SmithArtifactStore {
+    secrets: smith_host::secrets::SecretFilter,
     paths: SessionPaths,
     write_gate: Mutex<()>,
 }
@@ -49,7 +50,31 @@ impl SmithArtifactStore {
         Self {
             paths,
             write_gate: Mutex::new(()),
+            secrets: Default::default(),
         }
+    }
+
+    pub(crate) fn with_secrets(mut self, secrets: smith_host::secrets::SecretFilter) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
+    fn clean(&self, bytes: &mut Vec<u8>) -> bool {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        if (text.starts_with('{') || text.starts_with('['))
+            && let Ok(mut json) = serde_json::from_str(text)
+        {
+            if self.secrets.scrub(&mut json, "artifact") {
+                *bytes = serde_json::to_vec(&json).expect("JSON value");
+                return true;
+            }
+        } else if let Some(clean) = self.secrets.filter(text, "artifact") {
+            *bytes = clean.into_bytes();
+            return true;
+        }
+        false
     }
 
     /// Project-scoped owner-only artifact directory.
@@ -240,7 +265,8 @@ fn unix_ms(time: std::time::SystemTime) -> u64 {
 
 #[async_trait]
 impl ArtifactStore for SmithArtifactStore {
-    async fn put(&self, write: ArtifactWrite) -> Result<ArtifactRef, ArtifactError> {
+    async fn put(&self, mut write: ArtifactWrite) -> Result<ArtifactRef, ArtifactError> {
+        self.clean(&mut write.bytes);
         let reference = Self::reference(&write)?;
         let (metadata_path, content_path) = self.record_paths(&reference.id);
         let _guard = self.write_gate.lock().await;
@@ -286,7 +312,7 @@ impl ArtifactStore for SmithArtifactStore {
     async fn read(&self, read: ArtifactRead) -> Result<ArtifactChunk, ArtifactError> {
         read.validate()?;
         let (metadata_path, content_path) = self.record_paths(&read.id);
-        let record = self
+        let mut record = self
             .load_record(&metadata_path)
             .await?
             .ok_or(ArtifactError::NotFound)?;
@@ -298,9 +324,15 @@ impl ArtifactStore for SmithArtifactStore {
         if record.reference.provenance.session != read.session {
             return Err(ArtifactError::AccessDenied);
         }
-        let bytes = self
+        let mut bytes = self
             .read_verified_bytes(&content_path, &record.reference)
             .await?;
+        // Verify original bytes before projecting legacy records. Page the
+        // filtered view, so a page boundary can't expose a partial credential.
+        if self.clean(&mut bytes) {
+            record.reference.byte_length = bytes.len() as u64;
+            record.reference.digest = ArtifactDigest::new("sha256", sha256_hex(&bytes))?;
+        }
         let start = usize::try_from(read.offset).map_err(|_| ArtifactError::InvalidRange {
             detail: "artifact offset exceeds this platform's addressable range".into(),
         })?;
@@ -419,6 +451,31 @@ mod tests {
                 .with_call(ToolCallId::new("call-1")),
             idempotency_key: "stable-write".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn filters_json_before_storage_and_legacy_text_before_paging() {
+        let root = tempfile::tempdir().unwrap();
+        let raw = store(root.path());
+        let key = "fixture-line-one\nfixture-line-two";
+        let legacy = raw.put(write("legacy", key.as_bytes())).await.unwrap();
+        let filter = smith_host::secrets::SecretFilter::default();
+        filter.register("example", key);
+        let safe = store(root.path()).with_secrets(filter);
+        let serialized = serde_json::to_vec(&serde_json::json!({"text": key})).unwrap();
+        let new = safe.put(write("new", &serialized)).await.unwrap();
+        let content = std::fs::read_to_string(safe.record_paths(&new.id).1).unwrap();
+        assert_eq!(content, r#"{"text":"[secret:example]"}"#);
+        let page = safe
+            .read(ArtifactRead {
+                session: SessionId::new("legacy"),
+                id: legacy.id,
+                offset: 0,
+                limit: 7,
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.bytes, b"[secret");
     }
 
     #[tokio::test]

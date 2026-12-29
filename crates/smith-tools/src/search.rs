@@ -34,8 +34,14 @@ const MAX_LINE: usize = 300;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Searches project files for a literal substring.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SearchTool;
+#[derive(Debug, Default, Clone)]
+pub struct SearchTool {
+    pub(crate) secrets: Option<smith_host::secrets::SecretFilter>,
+}
+
+/// Standalone search, without session-specific credentials.
+#[allow(non_upper_case_globals)]
+pub const SearchTool: SearchTool = SearchTool { secrets: None };
 
 #[async_trait]
 impl Tool for SearchTool {
@@ -172,7 +178,14 @@ impl Tool for SearchTool {
             };
             files_searched += 1;
 
-            for (index, line) in contents.lines().enumerate() {
+            // Redact before line numbering and shortening, otherwise a
+            // matching long header or multiline key could be split in two.
+            let filtered = self
+                .secrets
+                .as_ref()
+                .and_then(|s| s.filter(&contents, "search results"));
+            let visible = filtered.as_deref().unwrap_or(&contents);
+            for (index, line) in visible.lines().enumerate() {
                 let haystack = if case_sensitive {
                     line.to_owned()
                 } else {
@@ -356,6 +369,23 @@ mod tests {
         assert_eq!(outcome.value["matches"], 5);
         assert_eq!(outcome.value["truncated"], true);
         assert!(text_of(&outcome).contains("[stopped at 5 matches]"));
+    }
+
+    #[tokio::test]
+    async fn a_long_header_is_filtered_before_the_line_limit() {
+        let (dir, ctx) = project();
+        let key = "fixture-value".repeat(MAX_LINE);
+        std::fs::write(dir.path().join("file"), format!("header: {key}")).unwrap();
+        let filter = smith_host::secrets::SecretFilter::default();
+        filter.register("demo", &key);
+        let search = SearchTool {
+            secrets: Some(filter),
+        };
+        let result = search
+            .invoke(json!({"pattern":"header"}), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(text_of(&result), "file:1: header: [secret:demo]");
     }
 
     #[tokio::test]

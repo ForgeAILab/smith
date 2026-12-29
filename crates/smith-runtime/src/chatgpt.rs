@@ -364,8 +364,11 @@ impl RenewableBundle for ChatGptTokenBundle {
     }
 
     fn register_secrets(&self, redactor: &DefaultRedactor) {
-        redactor.register_secret(&ChatGptTokenBundle::access_secret(self));
-        redactor.register_secret(&self.refresh_secret());
+        redactor.register_named(
+            "chatgpt.access_token",
+            &ChatGptTokenBundle::access_secret(self),
+        );
+        redactor.register_named("chatgpt.refresh_token", &self.refresh_secret());
     }
 
     fn revision_prefix() -> &'static str {

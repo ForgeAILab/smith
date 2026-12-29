@@ -921,6 +921,22 @@ pub(super) fn extract(
     let harness = super::harness::resolve_harness(provenance)?;
 
     Ok(ResolvedConfig {
+        inline_keys: provenance
+            .keys()
+            .filter_map(|key| {
+                let name = key.strip_prefix("providers.")?.strip_suffix(".api_key")?;
+                let SettingValue::Secret(value) = &provenance.winner(key)?.value else {
+                    return None;
+                };
+                Some((name.to_owned(), value.clone()))
+            })
+            .collect(),
+        secret_patterns: !matches!(
+            provenance
+                .winner("secrets.patterns")
+                .map(|entry| &entry.value),
+            Some(SettingValue::Flag(false))
+        ),
         user_dir,
         profile,
         agent,

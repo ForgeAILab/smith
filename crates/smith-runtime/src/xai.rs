@@ -601,9 +601,9 @@ impl RenewableBundle for XaiTokenBundle {
     }
 
     fn register_secrets(&self, redactor: &DefaultRedactor) {
-        redactor.register_secret(&XaiTokenBundle::access_secret(self));
+        redactor.register_named("xai.access_token", &XaiTokenBundle::access_secret(self));
         if XaiTokenBundle::can_refresh(self) {
-            redactor.register_secret(&self.refresh_secret());
+            redactor.register_named("xai.refresh_token", &self.refresh_secret());
         }
     }
 

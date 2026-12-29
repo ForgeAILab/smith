@@ -3951,9 +3951,11 @@ version = "0.8.3"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
+ "aho-corasick",
  "async-trait",
  "cap-std",
  "exacl",
+ "regex",
  "rustix",
  "serde",
  "serde_json",

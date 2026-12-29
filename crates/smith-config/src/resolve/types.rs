@@ -278,6 +278,10 @@ impl Layout {
 /// carrying the source that supplied it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedConfig {
+    /// Owner-configured inline keys, including providers outside the active route.
+    pub inline_keys: BTreeMap<String, Secret>,
+    /// Recognize high-confidence unknown token formats in model content.
+    pub secret_patterns: bool,
     /// User-local state directory, `<home>/.smith`.
     pub user_dir: PathBuf,
     /// The selected profile, if any layer selected one.

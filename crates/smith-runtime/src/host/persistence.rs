@@ -210,7 +210,13 @@ impl SessionStore for RedactingSessionStore {
         // has loaded canonical and protected state.  Loading must remain a
         // pure store operation here: mutating the slot would allow this call
         // to overwrite a cold-resumed projection during start_session.
-        self.inner.load(id).await
+        self.inner
+            .load(id)
+            .await?
+            .map(|snapshot| {
+                crate::secrets::filtered(&self.redactor.model, snapshot, "saved session")
+            })
+            .transpose()
     }
 
     async fn save(&self, snapshot: &SessionSnapshot) -> Result<(), RuntimeError> {

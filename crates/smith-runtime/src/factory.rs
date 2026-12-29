@@ -477,6 +477,13 @@ pub struct RuntimeRequest {
 }
 
 impl RuntimeRequest {
+    pub(crate) fn secrets(&self) -> smith_host::secrets::SecretFilter {
+        self.persistence_redactor
+            .as_ref()
+            .map(|r| r.model.clone())
+            .unwrap_or_default()
+    }
+
     /// A request carrying `config`, presented by `surface`, with no host
     /// adapters injected yet.
     pub fn new(config: ResolvedConfig, surface: HostSurface) -> Self {

@@ -24,6 +24,7 @@ const MINIMUM_CREDENTIAL_VALIDITY_MS: u64 = 30_000;
 
 /// Images API adapter sharing the active provider credential lease.
 pub(crate) struct ImagesApiBackend {
+    pub(crate) redactor: Option<std::sync::Arc<dyn smith_module::FeedbackRedactor>>,
     endpoint: String,
     transport: std::sync::Arc<dyn HttpTransport>,
     target: ProviderCredentialTarget,
@@ -52,6 +53,7 @@ impl ImagesApiBackend {
         chatgpt: bool,
     ) -> Self {
         Self {
+            redactor: None,
             endpoint: endpoint.into().trim_end_matches('/').to_owned(),
             transport,
             target,
@@ -86,7 +88,7 @@ impl ImageGenerationBackend for ImagesApiBackend {
         };
         let url = format!("{}/{path}", self.endpoint);
         let mut body = json!({
-            "prompt": request.prompt,
+            "prompt": self.redactor.as_ref().map(|r| r.redact_text(&request.prompt)).unwrap_or(request.prompt),
             "model": request.model,
             "quality": request.quality,
             "size": request.size,
@@ -406,7 +408,14 @@ mod tests {
             leases: Mutex::new(VecDeque::from([lease("platform-key", "v1", None)])),
             invalidations: Mutex::new(0),
         });
-        let backend = ImagesApiBackend::new(
+        #[derive(Debug)]
+        struct FixtureFilter;
+        impl smith_module::FeedbackRedactor for FixtureFilter {
+            fn redact_text(&self, text: &str) -> String {
+                text.replace("fixture-image", "[secret:image]")
+            }
+        }
+        let mut backend = ImagesApiBackend::new(
             "https://api.openai.com/v1/",
             transport.clone(),
             ProviderCredentialTarget::new("openai").expect("target"),
@@ -414,9 +423,12 @@ mod tests {
             false,
         );
 
+        backend.redactor = Some(std::sync::Arc::new(FixtureFilter));
+        let mut request = generation_request(Vec::new());
+        request.prompt.push_str(" fixture-image");
         assert_eq!(
             backend
-                .generate(generation_request(Vec::new()), &context())
+                .generate(request, &context())
                 .await
                 .expect("generation"),
             b"png"
@@ -433,7 +445,7 @@ mod tests {
             Some("Bearer platform-key")
         );
         let body = request_body(&requests[0]);
-        assert_eq!(body["prompt"], "A quiet mountain lake");
+        assert_eq!(body["prompt"], "A quiet mountain lake [secret:image]");
         assert_eq!(body["model"], "gpt-image-2");
         assert_eq!(body["quality"], "auto");
         assert_eq!(body["size"], "auto");

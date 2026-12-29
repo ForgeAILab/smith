@@ -99,6 +99,7 @@ pub(crate) struct BridgeInvocation {
 /// An external agent backend driving one installed CLI.
 #[derive(Debug)]
 pub(crate) struct CliAgentBackend {
+    secrets: smith_host::secrets::SecretFilter,
     kind: CliAgentKind,
     settings: CliAgentSettings,
     reported_omissions: std::sync::Mutex<Vec<crate::cli_bridge::BridgeOmission>>,
@@ -125,6 +126,7 @@ type SpawnOverride = fn(&mut tokio::process::Command) -> std::io::Result<tokio::
 /// working directory or its permission to run the CLI's own tools.
 #[derive(Debug, Clone)]
 pub(crate) struct CliAgentPlan {
+    secrets: smith_host::secrets::SecretFilter,
     kind: CliAgentKind,
     executable: PathBuf,
     model: String,

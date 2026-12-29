@@ -162,6 +162,7 @@ fn tools_with_children(
     let image_limits = super::image_limits_for_provider_kind(&request.config.provider.kind.value);
     let scrubbed_env_vars = super::provider::request_credential_env_vars(request);
     let tool_options = smith_tools::BuiltInToolOptions::new(background, image_limits)
+        .with_secrets(request.secrets())
         .with_scrubbed_env_vars(scrubbed_env_vars);
     let mut tools = if request.built_in_tools {
         match request.change_recorder.as_ref() {

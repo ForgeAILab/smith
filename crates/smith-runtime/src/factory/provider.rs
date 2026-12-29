@@ -114,7 +114,7 @@ pub(super) fn construct_runtime(
     command: Option<Arc<dyn Provider>>,
 ) -> Result<ProviderStage, FactoryError> {
     if let (Some(secret), Some(redactor)) = (&secret, &request.persistence_redactor) {
-        redactor.register_secret(secret);
+        redactor.register_named(&request.config.provider.name.value, secret);
     }
     // Built before the adapter so both halves share one pool: the credential
     // source reads the active member from it, and the rotation decorator
@@ -140,10 +140,13 @@ pub(super) fn construct_runtime(
             Some(&mut chatgpt_usage),
         )?,
     };
-    let provider = Arc::new(crate::image_fitting::ImageFittingProvider::new(
-        provider,
-        crate::factory::image_limits_for_provider_kind(&request.config.provider.kind.value),
-    )) as Arc<dyn Provider>;
+    let provider = Arc::new(
+        crate::image_fitting::ImageFittingProvider::new(
+            provider,
+            crate::factory::image_limits_for_provider_kind(&request.config.provider.kind.value),
+        )
+        .with_secrets(request.secrets()),
+    ) as Arc<dyn Provider>;
     let provider = crate::response::apply_response_policy(
         provider,
         request

@@ -91,7 +91,7 @@ async fn configured_compaction_model_has_its_own_route_and_usage() {
         r#"{CONFIG}
 [context.compaction]
 model = "summaries/small"
-instructions = "Keep exact test evidence"
+instructions = "Keep exact test evidence fixture-summary-input"
 [providers.summaries]
 kind = "fake"
 [models."summaries/small"]
@@ -126,6 +126,8 @@ max_output_tokens = 1024
     .unwrap();
     let mut request = fixture.request(HostSurface::Headless);
     request.runtime.provider = Some(main_provider.clone());
+    request.runtime.persistence_redactor =
+        Some(DefaultRedactor::new().with_secret("fixture-summary-input"));
     request.runtime.compaction_profile = Some(Box::new(VisionProfileRequest {
         config: secondary.config,
         catalog_sources: Vec::new(),
@@ -144,6 +146,8 @@ max_output_tokens = 1024
     );
     assert_eq!(main_provider.requests().len(), 4);
     assert_eq!(summary_provider.requests().len(), 1);
+    let wire = serde_json::to_string(&summary_provider.requests()[0].messages).unwrap();
+    assert!(wire.contains("[secret:credential]") && !wire.contains("fixture-summary-input"));
     assert_eq!(summary_provider.requests()[0].max_output_tokens, Some(1024));
     let summary = host.resume_capsule().unwrap().semantic_summary.unwrap();
     assert_eq!(summary.provenance.provider, "summaries");

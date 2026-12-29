@@ -308,6 +308,8 @@ pub(crate) fn cleaned(socket: &Path) {
     );
 }
 
+const MARKER_NOTE: &str = "A [secret:NAME] stands for a value Smith hides; refer to it by the marker, do not try to reveal or decode it.";
+
 fn declaration(fixture: &BridgeFixture, run: &StandInRun) {
     let args = argv(run);
     assert_eq!(
@@ -320,7 +322,14 @@ fn declaration(fixture: &BridgeFixture, run: &StandInRun) {
     );
     assert_eq!(run.record["server"]["name"], "smith");
     assert_eq!(run.record["server"]["command"], env!("CARGO_BIN_EXE_smith"));
-    assert_eq!(run.record["prompt"], "bridge contract");
+    if fixture.codex && !args.contains(&"resume") {
+        assert_eq!(
+            run.record["prompt"],
+            format!("{MARKER_NOTE}\n\nbridge contract")
+        );
+    } else {
+        assert_eq!(run.record["prompt"], "bridge contract");
+    }
     let socket = socket(run);
     cleaned(&socket);
     if fixture.codex {
@@ -745,6 +754,7 @@ fn denied_set(codex: bool) {
         .path()
         .canonicalize()
         .expect("canonical project");
+    let codex_prompt = format!("{MARKER_NOTE}\n\nbridge contract");
     let expected = if codex {
         vec![
             "exec",
@@ -755,7 +765,7 @@ fn denied_set(codex: bool) {
             "--dangerously-bypass-approvals-and-sandbox",
             "-m",
             "gpt-6-sol",
-            "bridge contract",
+            &codex_prompt,
         ]
     } else {
         vec![
@@ -768,6 +778,8 @@ fn denied_set(codex: bool) {
             "bypassPermissions",
             "--model",
             "sonnet",
+            "--append-system-prompt",
+            MARKER_NOTE,
         ]
     };
     assert_eq!(

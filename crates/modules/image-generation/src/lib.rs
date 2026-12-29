@@ -62,15 +62,16 @@ impl Module for ImageGenerationModule {
         let history = context.session_history.clone().ok_or_else(|| {
             ModuleError("image generation requires canonical session history".into())
         })?;
-        let backend = Arc::new(image_api::ImagesApiBackend::new(
+        let mut backend = image_api::ImagesApiBackend::new(
             binding.endpoint.clone(),
             context.transport.clone(),
             binding.target.clone(),
             binding.credentials.clone(),
             binding.chatgpt,
-        ));
+        );
+        backend.redactor = context.feedback_redactor.clone();
         let tool = smith_tools::GenerateImageTool::new(
-            backend,
+            Arc::new(backend),
             Arc::new(image_history::ConversationImages(history)),
             context.user_dir.join("generated_images"),
             text_setting(context, "model", "gpt-image-2")?,

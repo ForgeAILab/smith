@@ -147,7 +147,7 @@ async fn backend_settings(request: &RuntimeRequest) -> SearchBackendConfig {
                 {
                     Ok(secret) => {
                         if let Some(redactor) = &request.persistence_redactor {
-                            redactor.register_secret(&secret);
+                            redactor.register_named("web-search", &secret);
                         }
                         Some(secret)
                     }

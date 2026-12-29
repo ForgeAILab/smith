@@ -60,6 +60,7 @@ impl Redactor for KeepEverything {
 /// back into an assistant message.
 #[derive(Clone, Default)]
 pub struct DefaultRedactor {
+    pub(crate) model: smith_host::secrets::SecretFilter,
     secrets: Arc<RwLock<Vec<String>>>,
 }
 
@@ -75,7 +76,9 @@ impl DefaultRedactor {
     /// string it handed the provider, so the journal can be made to never
     /// contain it. An empty value is ignored, since it would match everywhere.
     pub fn with_secret(self, secret: impl Into<String>) -> Self {
-        self.register_value(secret.into());
+        let secret = secret.into();
+        self.model.register("credential", &secret);
+        self.register_value(secret);
         self
     }
 
@@ -83,7 +86,7 @@ impl DefaultRedactor {
     /// site. Clones share the same registry, allowing the factory to resolve a
     /// credential after the host has already injected persistence adapters.
     pub fn register_secret(&self, secret: &Secret) {
-        self.register_value(secret.expose().to_owned());
+        self.register_named("credential", secret);
     }
 
     /// Registers an exact sensitive task value without classifying it as a
@@ -124,6 +127,7 @@ impl DefaultRedactor {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         scrub_value(value, &secrets);
+        self.model.scrub(value, "session history");
     }
 }
 
@@ -131,7 +135,10 @@ fn scrub_value(value: &mut Value, secrets: &[String]) {
     match value {
         Value::Object(map) => {
             for (key, child) in map.iter_mut() {
-                if is_sensitive_key(key) && !is_cache_routing_digest(key, child) {
+                if is_sensitive_key(key)
+                    && !is_cache_routing_digest(key, child)
+                    && !is_validation_projection(key, child)
+                {
                     *child = Value::String(REDACTED.to_owned());
                 } else {
                     scrub_value(child, secrets);
@@ -201,6 +208,17 @@ fn is_sensitive_key(key: &str) -> bool {
     lowered
         .split(|character: char| !character.is_ascii_alphanumeric())
         .any(|word| SENSITIVE_KEY_WORDS.contains(&word))
+}
+
+// A shell call id like `cat-auth` is a map index, not a credential
+// field. Replacing this typed record with a string makes resume impossible.
+fn is_validation_projection(key: &str, value: &Value) -> bool {
+    value.as_object().is_some_and(|fields| {
+        fields.len() == 3
+            && value["validation"].as_str() == Some(key)
+            && value["watermark"].is_u64()
+            && value["exit_status"].is_i64()
+    })
 }
 
 /// `CacheIdentity::provider_key` is a non-secret 32-character lowercase hex

@@ -155,9 +155,11 @@ pub(crate) mod tests;
 #[cfg(feature = "wasm-modules")]
 type SessionHealthMap = std::collections::BTreeMap<String, Arc<smith_module::ModuleHealth>>;
 
-/// Session failure counters retained across safe-boundary rebuilds.
+/// Session state retained across safe-boundary rebuilds.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ModuleSessions {
+    /// Keep marker identities and first-use notices across /model and /profile.
+    pub(crate) redactor: smith_runtime::journal::DefaultRedactor,
     #[cfg(feature = "wasm-modules")]
     health: Arc<std::sync::Mutex<SessionHealthMap>>,
 }

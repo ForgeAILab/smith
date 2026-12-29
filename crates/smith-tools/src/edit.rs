@@ -89,8 +89,14 @@ impl EditOperation {
 }
 
 /// Applies an exact-match edit to a project file.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct EditTool;
+#[derive(Debug, Default, Clone)]
+pub struct EditTool {
+    pub(crate) secrets: Option<smith_host::secrets::SecretFilter>,
+}
+
+/// Standalone editor with no issued markers (historical unit-style constructor).
+#[allow(non_upper_case_globals)]
+pub const EditTool: EditTool = EditTool { secrets: None };
 
 #[async_trait]
 impl Tool for EditTool {
@@ -229,10 +235,16 @@ impl Tool for EditTool {
         let operation = resolve_operation(&arguments)?;
         let replace_all = optional_bool(&arguments, "replace_all").unwrap_or(false);
         let shown = display_path(ctx, &path);
+        // Never expand during preparation: approvals, events and history must
+        // all describe the original marker-bearing arguments.
+        let secrets = self.secrets.clone().unwrap_or_default();
 
         match operation {
             EditOperation::Create => {
                 let new_string = require_str(&arguments, "new_string")?;
+                if let Err(reason) = secrets.for_edit(new_string, "") {
+                    return Ok(ToolOutcome::error(reason));
+                }
                 let path_for_write = path.clone();
                 let bytes = new_string.as_bytes().to_vec();
                 let created = tokio::task::spawn_blocking(move || {
@@ -265,7 +277,20 @@ impl Tool for EditTool {
                     Err(err) => return Ok(ToolOutcome::error(err.message)),
                 };
                 let path_for_write = path.clone();
-                let bytes = new_string.as_bytes().to_vec();
+                let bytes = if new_string.contains("[secret:") {
+                    let contents = read_bounded(ctx, &path, MAX_READ_BYTES).await?;
+                    if contents.version != expected {
+                        return Ok(ToolOutcome::error(
+                            "file changed since read; read it again before editing",
+                        ));
+                    }
+                    match secrets.for_edit(new_string, &contents.text) {
+                        Ok(restored) => restored.into_owned().into_bytes(),
+                        Err(reason) => return Ok(ToolOutcome::error(reason)),
+                    }
+                } else {
+                    new_string.as_bytes().to_vec()
+                };
                 tokio::task::spawn_blocking(move || {
                     workspace.replace_if_version(
                         path_for_write,
@@ -315,6 +340,15 @@ impl Tool for EditTool {
         }
 
         let contents = read_bounded(ctx, &path, MAX_READ_BYTES).await?;
+        let old_string = match secrets.for_edit(old_string, &contents.text) {
+            Ok(restored) => restored,
+            Err(reason) => return Ok(ToolOutcome::error(reason)),
+        };
+        let new_string = match secrets.for_edit(new_string, &contents.text) {
+            Ok(restored) => restored,
+            Err(reason) => return Ok(ToolOutcome::error(reason)),
+        };
+        let (old_string, new_string) = (old_string.as_ref(), new_string.as_ref());
         let occurrences = contents.text.matches(old_string).count();
 
         match occurrences {

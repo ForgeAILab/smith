@@ -14,6 +14,8 @@ workspace = true
 [dependencies]
 agent-runtime-core = { workspace = true }
 agent-runtime-registry = { workspace = true }
+aho-corasick = { workspace = true }
+regex = { workspace = true }
 async-trait = { workspace = true }
 cap-std = { workspace = true }
 rustix = { workspace = true }

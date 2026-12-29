@@ -94,7 +94,7 @@ pub(super) async fn handle_local_command(
         HostCommand::Diff(scope) => CommandReport::Show(LocalResult::Diff(Box::new(diff::report(
             host, project, scope,
         )))),
-        HostCommand::Review(scope) => review::command(project, scope),
+        HostCommand::Review(scope) => review::command(host, project, scope),
         HostCommand::Undo => recovery::undo_command(host),
         HostCommand::Redo => recovery::redo_command(host),
         HostCommand::Revert(scope) => recovery::revert_command(host, project, scope),

@@ -516,6 +516,44 @@ impl SummaryModel for SummaryModelWithFallback {
     }
 }
 
+/// The coordinator may call a host-supplied model instead of a Provider.
+/// Also filter before summary_source crops long tool results.
+#[derive(Debug)]
+pub(crate) struct FilteredSummary(
+    pub(crate) Arc<dyn SummaryModel>,
+    pub(crate) smith_host::secrets::SecretFilter,
+);
+
+#[async_trait]
+impl SummaryModel for FilteredSummary {
+    fn id(&self) -> &str {
+        self.0.id()
+    }
+    fn revision(&self) -> RegistryRevision {
+        self.0.revision()
+    }
+    async fn summarize(
+        &self,
+        request: &SummaryModelRequest,
+    ) -> Result<SummaryModelResponse, RuntimeError> {
+        let messages =
+            crate::secrets::filtered(&self.1, request.messages.to_vec(), "summary input")?;
+        let mut response = self
+            .0
+            .summarize(&SummaryModelRequest {
+                messages: messages.into(),
+                purpose: request.purpose.clone(),
+                idempotency_key: request.idempotency_key.clone(),
+                max_output_chars: request.max_output_chars,
+            })
+            .await?;
+        if let Some(clean) = self.1.filter(&response.text, "summary") {
+            response.text = clean;
+        }
+        Ok(response)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use agent_runtime::provider::fake::{FakeProvider, ScriptedStream};

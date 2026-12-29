@@ -52,6 +52,7 @@ pub(super) async fn run_with_io(
         _ = signals.watch(host, &stop) => unreachable!("signal watcher runs until exit"),
         result = async {
             let result = run_inner(host, prompt, format, brokers, background_exit, stdout, stderr, &stop).await;
+            for notice in host.take_secret_notices() { writeln!(stderr,"{notice}")?; }
             // Also cover early rendering/submission errors. Shutdown is
             // idempotent when the normal result path already drained it.
             let _ = crate::exit_deadline::shutdown_host(host).await;
@@ -111,6 +112,8 @@ async fn run_inner(
     }
     let initial_activation = activation_output(session);
     let history_start = session.history().len();
+    let mut prompt = prompt;
+    host.filter_input(&mut prompt);
     let turn = match session.send(prompt) {
         Ok(turn) => turn,
         Err(error) => {

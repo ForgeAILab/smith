@@ -33,6 +33,7 @@ impl CliAgentBackend {
             kind,
             settings,
             reported_omissions: Default::default(),
+            secrets: Default::default(),
             warned_missing_executable: Default::default(),
             #[cfg(test)]
             missing_executable_warning_count: Default::default(),
@@ -262,10 +263,16 @@ impl ExternalAgentBackend for CliAgentBackend {
         let resume = request.resume.as_ref().map(|id| id.as_str().to_owned());
         // Runtime lists discovery tools only when a non-tool capability is
         // authorized, so their presence already answers the skills question.
-        let bridged = BridgedSet::new(request.tools.specs(), true);
+        let specs = crate::secrets::filtered(
+            &self.secrets,
+            request.tools.specs(),
+            "CLI tool descriptions",
+        )?;
+        let bridged = BridgedSet::new(specs, true);
         let omissions = bridged.omissions().to_vec();
         let endpoint = if !bridged.is_empty() && self.settings.relay_executable.is_some() {
-            let dispatch: Arc<dyn BridgeDispatch> = Arc::new(RuntimeBridgeDispatch(request.tools));
+            let dispatch: Arc<dyn BridgeDispatch> =
+                Arc::new(RuntimeBridgeDispatch(request.tools, self.secrets.clone()));
             // Per-backend injection avoids changing ambient TMPDIR for tests
             // running concurrently, and cannot exist in a production build.
             #[cfg(test)]
@@ -283,8 +290,24 @@ impl ExternalAgentBackend for CliAgentBackend {
         settings.bridge = endpoint
             .as_ref()
             .and_then(|endpoint| self.bridge_invocation(endpoint.socket_path()));
+        let clean = |text: String| {
+            self.secrets
+                .filter(&text, "CLI instructions")
+                .unwrap_or(text)
+        };
+        settings.instructions = settings.instructions.map(clean);
         let invocation = Self::new(self.kind, settings);
-        let args = invocation.argv(&prompt, resume.as_deref(), request.instructions.as_deref())?;
+        let prompt = self.secrets.filter(&prompt, "CLI prompt").unwrap_or(prompt);
+        let mut instructions = request.instructions.map(clean);
+        // Resumed agents already received the stable prompt. In particular,
+        // keep host-delivery envelopes at the start of Codex continuations.
+        if self.secrets.explain() && resume.is_none() {
+            let note = crate::secrets::INSTRUCTION;
+            instructions = Some(
+                instructions.map_or_else(|| note.to_owned(), |text| format!("{note}\n{text}")),
+            );
+        }
+        let args = invocation.argv(&prompt, resume.as_deref(), instructions.as_deref())?;
 
         if self.settings.relay_executable.is_none()
             && !self
@@ -327,6 +350,7 @@ impl ExternalAgentBackend for CliAgentBackend {
             kind,
         );
         let mut state = TurnState::for_bridge(invocation.settings.bridge.as_ref());
+        let secrets = self.secrets.clone();
         let stream = async_stream::stream! {
             let mut lines = BufReader::new(stdout).lines();
             let mut cancelled = false;
@@ -345,11 +369,12 @@ impl ExternalAgentBackend for CliAgentBackend {
                     line = lines.next_line() => line.unwrap_or_default(),
                 };
                 let Some(line) = next else { break };
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&line) else {
                     // A CLI may interleave non-JSON diagnostics; they are not
                     // turn content and not a failure.
                     continue;
                 };
+                secrets.scrub(&mut value, "CLI output");
                 for event in normalize(kind, &value, &mut state) {
                     let terminal = event.is_terminal();
                     if terminal {
@@ -387,7 +412,7 @@ impl ExternalAgentBackend for CliAgentBackend {
                     && !cancel.is_cancelled()
                 {
                     message.push_str(": ");
-                    message.push_str(&reason);
+                    message.push_str(&secrets.filter(&reason,"CLI error").unwrap_or(reason));
                 }
                 for message in turn_diagnostics(
                     process.bridge_offered, process.connected, cancelled || cancel.is_cancelled(), &[], &[], kind,

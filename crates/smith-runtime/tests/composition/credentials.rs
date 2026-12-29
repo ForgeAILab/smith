@@ -143,7 +143,10 @@ async fn a_resolved_secret_reaches_no_event_snapshot_journal_or_error() {
     redactor.redact(&mut reflected);
     let reflected = reflected.to_string();
     assert!(!reflected.contains(TOKEN), "{reflected}");
-    assert!(reflected.contains("[redacted]"), "{reflected}");
+    assert!(
+        reflected.contains("[secret:env:ACME_API_KEY]"),
+        "{reflected}"
+    );
     assert!(!format!("{redactor:?}").contains(TOKEN));
 
     // The composition record keeps the reference, never the value.
@@ -236,7 +239,7 @@ async fn an_inline_user_key_bypasses_resolvers_and_reaches_no_runtime_surface() 
     );
     let mut reflected = serde_json::json!({"value": TOKEN});
     redactor.redact(&mut reflected);
-    assert_eq!(reflected["value"], "[redacted]");
+    assert_eq!(reflected["value"], "[secret:remote]");
 
     let session = smith
         .runtime()

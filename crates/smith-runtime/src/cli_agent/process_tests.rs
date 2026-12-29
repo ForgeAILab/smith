@@ -15,6 +15,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 
 use super::{CliAgentBackend, CliAgentKind, CliAgentSettings};
+use crate::secrets::INSTRUCTION;
 
 struct Launcher {
     directory: tempfile::TempDir,
@@ -312,8 +313,12 @@ printf '%s\n' "$TERMINAL"
         );
         request.instructions = instructions.map(str::to_owned);
         backend.settings.instructions = instructions.map(|_| "configured".to_owned());
+        let expected_prompt = match instructions {
+            Some(text) => format!("{INSTRUCTION}\n{text}"),
+            None => INSTRUCTION.to_owned(),
+        };
         let expected = backend
-            .argv("hello", None, instructions)
+            .argv("hello", None, Some(&expected_prompt))
             .expect("not-bridged argv");
         let stream = backend.run_turn(request).await.expect("recording launcher");
         let events: Vec<_> = stream.collect().await;
@@ -402,7 +407,7 @@ async fn run_turn_wraps_unchanged_argv_and_retains_stdin_until_stream_drop() {
             ];
             backend.spawn_override = Some(inspect_supervised_spawn);
             let prompt = "prompt with --flags\nand 'quotes'";
-            let cli_args = backend.argv(prompt, None, None).unwrap();
+            let cli_args = backend.argv(prompt, None, Some(INSTRUCTION)).unwrap();
             let expected = [
                 "harness-supervise".to_owned(),
                 "--".to_owned(),
@@ -557,7 +562,7 @@ async fn missing_smith_executable_skips_endpoint_even_with_authorized_tools() {
         // Binding here would fail. A host without Smith must not even try,
         // despite a non-empty authorized bridge view.
         backend.endpoint_base_override = Some(launcher.directory.path().join("missing-base"));
-        let expected = backend.argv("hello", None, None).unwrap();
+        let expected = backend.argv("hello", None, Some(INSTRUCTION)).unwrap();
         let (runtime, provider) = endpoint_probe_runtime(backend);
         let session = runtime.start_session(StartSession::new()).await.unwrap();
         session.run(UserInput::text("hello")).await.unwrap();
@@ -650,6 +655,7 @@ printf '%s\n' '{"type":"item.completed","item":{"id":"answer","type":"agent_mess
     );
     let recorded = launcher.directory.path().join("module-argv");
     let plan = super::CliAgentPlan {
+        secrets: Default::default(),
         kind: CliAgentKind::Codex,
         executable: launcher.directory.path().join("launcher"),
         model: "test".into(),
@@ -712,4 +718,31 @@ printf '%s\n' '{"type":"item.completed","item":{"id":"answer","type":"agent_mess
         !argv.contains("--dangerously-bypass-approvals-and-sandbox")
             && !argv.contains("mcp_servers")
     );
+}
+
+#[tokio::test]
+async fn cli_receives_only_markers_and_the_instruction() {
+    let fixture = Launcher::with_script(
+        r#"#!/bin/sh
+case "$*" in
+    *fixture-cli-value*) exit 1;;
+    *'[secret:cli]'*) case "$*" in *'refer to it by the marker'*) touch passed;; esac;;
+esac
+"#,
+    );
+    let backend = fixture.backend();
+    backend.secrets.register("cli", "fixture-cli-value");
+    let mut request = ExternalTurnRequest::new(
+        UserInput::text("fixture-cli-value"),
+        TurnId::new("test"),
+        Cancellation::new(),
+    );
+    request.instructions = Some("notes: fixture-cli-value".into());
+    let _ = backend
+        .run_turn(request)
+        .await
+        .unwrap()
+        .collect::<Vec<_>>()
+        .await;
+    assert!(fixture.directory.path().join("passed").exists());
 }

@@ -24,7 +24,6 @@ use smith_runtime::factory::{
     RuntimeRequest, VisionProfileRequest,
 };
 use smith_runtime::host::{HostSession, HostSessionError, HostSessionRequest};
-use smith_runtime::journal::DefaultRedactor;
 use smith_runtime::model_catalog::runtime_catalog_source;
 use smith_runtime::pool::CredentialPool;
 use smith_runtime::pool_state::ActiveAccounts;
@@ -289,6 +288,11 @@ async fn start_host_with_modules(
     // Connections start here, beside the rest of session start, and nothing
     // below waits for them: a server that takes a minute to install itself
     // must not be able to delay the prompt.
+    let persistence_redactor = sessions.redactor.clone();
+    runtime.persistence_redactor = Some(persistence_redactor.clone());
+    if let Some(resolver) = &mut runtime.credentials {
+        resolver.set_sink(Arc::new(persistence_redactor.clone()));
+    }
     let plugin_servers = plugins.mcp_servers();
     let mut retired_mcp = None;
     let mcp = match mcp {
@@ -328,8 +332,6 @@ async fn start_host_with_modules(
     runtime
         .plugin_profiles
         .insert(agents.profile.name.clone(), root_plugins);
-    let persistence_redactor = DefaultRedactor::new();
-    runtime.persistence_redactor = Some(persistence_redactor.clone());
     for profile in agents
         .profiles
         .values()

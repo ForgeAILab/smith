@@ -846,6 +846,12 @@ pub(super) fn contributions_of(
     layer: Layer,
     path: Option<&Path>,
 ) -> Result<Vec<Contribution>, ConfigError> {
+    if file.secrets.is_some() && layer != Layer::UserFile {
+        return Err(ConfigError::InvalidValue {
+            source: source_for(layer, path, "secrets.patterns"),
+            message: "secret matching policy belongs in user configuration".into(),
+        });
+    }
     if !matches!(layer, Layer::BuiltIn | Layer::UserFile)
         && let Some(policy) = &file.model_sync
     {

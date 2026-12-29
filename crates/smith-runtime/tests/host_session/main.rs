@@ -63,6 +63,7 @@ mod policy;
 mod project_instructions;
 mod reasoning;
 mod resume;
+mod secrets;
 mod semantic_summaries;
 mod todos;
 

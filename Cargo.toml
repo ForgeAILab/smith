@@ -31,6 +31,8 @@ repository = "https://github.com/ForgeAILab/smith"
 authors = ["Smith contributors"]
 
 [workspace.dependencies]
+aho-corasick = "1"
+regex = "1"
 smith-config = { path = "crates/smith-config", version = "0.8.3" }
 smith-host = { path = "crates/smith-host", version = "0.8.3" }
 smith-runtime = { path = "crates/smith-runtime", version = "0.8.3" }

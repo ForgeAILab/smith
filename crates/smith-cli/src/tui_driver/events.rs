@@ -99,6 +99,7 @@ impl TuiLoop<'_> {
                     }
                     if let Some(submission) = self.app.take_ready_submission() {
                         dispatch_prepared_with_materialization(
+                            self.host,
                             &mut self.app,
                             self.session,
                             self.project,

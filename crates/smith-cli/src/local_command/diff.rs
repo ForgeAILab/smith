@@ -14,7 +14,7 @@ pub(super) fn report(host: &HostSession, project: &Path, scope: DiffScope) -> Di
             // Keep the recovery helper's preview history and fingerprint side
             // effects shared with `/undo`; only this command's result migrates.
             match host.changes().undo_preview() {
-                Ok(preview) => patch_report(title, &preview),
+                Ok(preview) => patch_report(title, &filtered_patch(host, &preview)),
                 Err(error) => DiffReport {
                     title,
                     outcome: DiffOutcome::Error(error.message),
@@ -27,7 +27,7 @@ pub(super) fn report(host: &HostSession, project: &Path, scope: DiffScope) -> Di
                     title: view.title,
                     outcome: DiffOutcome::Empty,
                 },
-                Ok(view) => patch_report(view.title, &view.content),
+                Ok(view) => patch_report(view.title, &filtered_patch(host, &view.content)),
                 Err(error) => DiffReport {
                     title: "diff".to_owned(),
                     outcome: DiffOutcome::Error(error.message),
@@ -40,11 +40,20 @@ pub(super) fn report(host: &HostSession, project: &Path, scope: DiffScope) -> Di
 fn patch_report(title: String, patch: &str) -> DiffReport {
     DiffReport {
         title,
-        outcome: DiffOutcome::Patch(patch_lines(patch)),
+        outcome: DiffOutcome::Patch(split_lines(patch)),
     }
 }
 
-pub(super) fn patch_lines(patch: &str) -> Vec<DiffLine> {
+fn filtered_patch<'a>(host: &HostSession, patch: &'a str) -> std::borrow::Cow<'a, str> {
+    host.filter_text(patch, "edit diff")
+        .map_or(std::borrow::Cow::Borrowed(patch), std::borrow::Cow::Owned)
+}
+
+pub(super) fn patch_lines(host: &HostSession, patch: &str) -> Vec<DiffLine> {
+    split_lines(&filtered_patch(host, patch))
+}
+
+fn split_lines(patch: &str) -> Vec<DiffLine> {
     patch
         .split_inclusive('\n')
         .map(|text| DiffLine {

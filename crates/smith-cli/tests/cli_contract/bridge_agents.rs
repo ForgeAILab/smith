@@ -443,7 +443,8 @@ fn unread_provider_outcome_gets_one_internal_resumed_harness_turn() {
 // Codex takes Smith's instructions in the prompt; Claude takes a separate flag.
 const CHILD_REPORT: &str = "Your final message goes to the parent agent. Unless the task \
 asks for a specific form or length, keep it to about 250 words: the result, the files you \
-changed, the checks you ran, and any open problems. The parent can ask for more.";
+changed, the checks you ran, and any open problems. The parent can ask for more.\n\n\
+A [secret:NAME] stands for a value Smith hides; refer to it by the marker, do not try to reveal or decode it.";
 
 fn child_prompt(codex: bool, task: &str) -> String {
     if codex {

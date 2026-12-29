@@ -13,7 +13,7 @@ pub(super) async fn prepare(request: &RuntimeRequest) -> Result<DurabilityStage,
         request.checkpoint_setup.as_ref(),
     ) {
         (Some(store), None) => Some(store),
-        (None, Some(setup)) => match setup.initialize().await {
+        (None, Some(setup)) => match setup.initialize_filtered(Some(request.secrets())).await {
             Ok(store) => Some(store),
             Err(error) => {
                 tracing::warn!(

@@ -77,7 +77,11 @@ pub(in crate::factory) async fn prepare_advisor_route(
     )?
     .provider;
     let execution = crate::advisor::AdvisorExecution::from_turn(
-        crate::cli_agent::turn_execution(&advisor.config, request.smith_executable.as_deref()),
+        crate::cli_agent::turn_execution(
+            &advisor.config,
+            request.smith_executable.as_deref(),
+            request.secrets(),
+        ),
         provider.clone(),
     );
     Ok(Some(Arc::new(AdvisorRoute {
@@ -266,7 +270,7 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
         );
         let fallbacks = super::super::fallback::prepare(&route_request).await?;
         if let (Some(secret), Some(redactor)) = (&secret, &route_request.persistence_redactor) {
-            redactor.register_secret(secret);
+            redactor.register_named(&provider_name, secret);
         }
         // This is a per-route rebuild, which starts from the route's own
         // configuration rather than the session's live pool.
@@ -286,10 +290,13 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
             Some(&mut image_binding),
             None,
         )?;
-        let provider = Arc::new(crate::image_fitting::ImageFittingProvider::new(
-            provider,
-            crate::factory::image_limits_for_provider_kind(&provider_kind),
-        )) as Arc<dyn Provider>;
+        let provider = Arc::new(
+            crate::image_fitting::ImageFittingProvider::new(
+                provider,
+                crate::factory::image_limits_for_provider_kind(&provider_kind),
+            )
+            .with_secrets(request.secrets()),
+        ) as Arc<dyn Provider>;
         let provider = crate::response::apply_response_policy(
             provider,
             route_request
@@ -351,6 +358,7 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
         let execution = crate::cli_agent::turn_execution(
             &route_request.config,
             route_request.smith_executable.as_deref(),
+            request.secrets(),
         );
         let input_budget =
             ContextBudget::from_limits(&profile.profile.limits, &context_policy).input_budget;

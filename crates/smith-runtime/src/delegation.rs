@@ -207,6 +207,7 @@ impl SecurityCheck for DelegationAuthority {
 /// the [`AGENT_TOOL_NAME`] tool after this returns.
 #[derive(Debug)]
 pub struct SmithChildFactory {
+    pub(crate) secrets: smith_host::secrets::SecretFilter,
     pub(crate) default_route: SmithChildRoute,
     pub(crate) profile_routes: BTreeMap<String, SmithChildRoute>,
     /// The parent session's limits, which every child inherits.
@@ -489,10 +490,11 @@ impl ChildRuntimeFactory for SmithChildFactory {
                     smith_tools::background::unavailable(),
                     image_limits,
                 )
+                .with_secrets(self.secrets.clone())
                 .with_scrubbed_env_vars(Arc::clone(&self.scrubbed_env_vars)),
             )
         } else {
-            smith_tools::read_only_with_image_limits(image_limits)
+            smith_tools::read_only_with_secrets(image_limits, self.secrets.clone())
         };
         let plugin_tools = route
             .plugins
@@ -670,6 +672,7 @@ impl ChildRuntimeFactory for SmithChildFactory {
             .approval(self.approval.clone())
             .workspace(workspace)
             .tools(tools)
+            .tool_output_processor(Arc::new(crate::secrets::FilterOutput(self.secrets.clone())))
             .live_ability_routing()
             .pinned_abilities(crate::capability_limits::pinned_core(&abilities))
             .scope_inputs(scope_inputs)

@@ -226,6 +226,8 @@ fn profile(limits: ModelLimits) -> ResolvedModelProfile {
 
 fn resolved_config() -> ResolvedConfig {
     ResolvedConfig {
+        inline_keys: Default::default(),
+        secret_patterns: true,
         fallback: Default::default(),
         model_sync: model_sync(),
         modules: Default::default(),
@@ -434,7 +436,7 @@ async fn command_factory_preflights_and_streams_through_the_shared_provider() {
     assert_eq!(evidence.model_profile.output_modalities, [Modality::Text]);
     assert_eq!(
         redactor.redacted_clone(&serde_json::json!({"text":"fixture-secret"})),
-        serde_json::json!({"text":"[redacted]"})
+        serde_json::json!({"text":"[secret:BRIDGE_TOKEN]"})
     );
 
     let prepared = prepare_factory_inputs(&request)
@@ -680,36 +682,7 @@ fn an_endpoint_must_be_an_absolute_http_url() {
 #[test]
 fn an_absent_request_budget_is_derived_and_shared_with_context_policy() {
     let profile = profile(ModelLimits::new(128_000, 124_000, 4_096));
-    let mut config = ResolvedConfig {
-        fallback: Default::default(),
-        model_sync: model_sync(),
-        modules: Default::default(),
-        user_dir: std::path::PathBuf::from("/tmp/smith"),
-        profile: None,
-        agent: agent(AgentPosture::Build),
-        provider: provider(KIND_FAKE, None),
-        harness: None,
-        model: sourced("example-model".to_owned()),
-        model_image_input: sourced(smith_config::resolve::ImageInput::Unknown),
-        model_input_modalities: None,
-        max_output_tokens: None,
-        context_window: None,
-        model_limits: Default::default(),
-        reasoning: Default::default(),
-        model_reasoning: Default::default(),
-        context: context(None, 0),
-        limits: limits(),
-        synthetic_cache_spend: SyntheticCacheSpendAuthority::Deny,
-        child_agents: child_agents(),
-        persistence: persistence(),
-        approval: approval_config(ApprovalMode::Ask),
-        background: background(),
-        mcp: Default::default(),
-        plugins: Default::default(),
-        unknown_plugins: Default::default(),
-        image_generation: image_generation(),
-        web: web(),
-    };
+    let mut config = resolved_config();
 
     // The small model ceiling is below every automatic bound.
     let budget = effective_output_budget(&config, &profile).expect("a budget");
@@ -828,34 +801,8 @@ fn automatic_budget_reaches_both_loop_and_context_policy() {
 fn reserves_that_consume_the_whole_window_fail_instead_of_planning() {
     let profile = profile(ModelLimits::new(8_000, 8_000, 4_096));
     let config = ResolvedConfig {
-        fallback: Default::default(),
-        model_sync: model_sync(),
-        modules: Default::default(),
-        user_dir: std::path::PathBuf::from("/tmp/smith"),
-        profile: None,
-        agent: agent(AgentPosture::Build),
-        provider: provider(KIND_FAKE, None),
-        harness: None,
-        model: sourced("example-model".to_owned()),
-        model_image_input: sourced(smith_config::resolve::ImageInput::Unknown),
-        model_input_modalities: None,
-        max_output_tokens: None,
-        context_window: None,
-        model_limits: Default::default(),
-        reasoning: Default::default(),
-        model_reasoning: Default::default(),
         context: context(Some(6_000), 2_000),
-        limits: limits(),
-        synthetic_cache_spend: SyntheticCacheSpendAuthority::Deny,
-        child_agents: child_agents(),
-        persistence: persistence(),
-        approval: approval_config(ApprovalMode::Ask),
-        background: background(),
-        mcp: Default::default(),
-        plugins: Default::default(),
-        unknown_plugins: Default::default(),
-        image_generation: image_generation(),
-        web: web(),
+        ..resolved_config()
     };
 
     let err = effective_output_budget(&config, &profile).expect_err("no room to plan");
@@ -879,34 +826,8 @@ fn a_changed_reserve_changes_the_policy_revision() {
 fn compaction_watermarks_are_derived_from_the_enforced_input_budget() {
     let profile = profile(ModelLimits::new(1_000, 900, 200));
     let mut config = ResolvedConfig {
-        fallback: Default::default(),
-        model_sync: model_sync(),
-        modules: Default::default(),
-        user_dir: std::path::PathBuf::from("/tmp/smith"),
-        profile: None,
-        agent: agent(AgentPosture::Build),
-        provider: provider(KIND_FAKE, None),
-        harness: None,
-        model: sourced("example-model".to_owned()),
-        model_image_input: sourced(smith_config::resolve::ImageInput::Unknown),
-        model_input_modalities: None,
-        max_output_tokens: None,
-        context_window: None,
-        model_limits: Default::default(),
-        reasoning: Default::default(),
-        model_reasoning: Default::default(),
         context: context(Some(100), 0),
-        limits: limits(),
-        synthetic_cache_spend: SyntheticCacheSpendAuthority::Deny,
-        child_agents: child_agents(),
-        persistence: persistence(),
-        approval: approval_config(ApprovalMode::Ask),
-        background: background(),
-        mcp: Default::default(),
-        plugins: Default::default(),
-        unknown_plugins: Default::default(),
-        image_generation: image_generation(),
-        web: web(),
+        ..resolved_config()
     };
 
     let budget = effective_output_budget(&config, &profile).expect("an output budget");
@@ -931,36 +852,7 @@ fn compaction_watermarks_are_derived_from_the_enforced_input_budget() {
 
 #[tokio::test]
 async fn scoped_auto_approval_is_shared_factory_policy_and_falls_back() {
-    let mut config = ResolvedConfig {
-        fallback: Default::default(),
-        model_sync: model_sync(),
-        modules: Default::default(),
-        user_dir: std::path::PathBuf::from("/tmp/smith"),
-        profile: None,
-        agent: agent(AgentPosture::Build),
-        provider: provider(KIND_FAKE, None),
-        harness: None,
-        model: sourced("example-model".to_owned()),
-        model_image_input: sourced(smith_config::resolve::ImageInput::Unknown),
-        model_input_modalities: None,
-        max_output_tokens: None,
-        context_window: None,
-        model_limits: Default::default(),
-        reasoning: Default::default(),
-        model_reasoning: Default::default(),
-        context: context(None, 0),
-        limits: limits(),
-        synthetic_cache_spend: SyntheticCacheSpendAuthority::Deny,
-        child_agents: child_agents(),
-        persistence: persistence(),
-        approval: approval_config(ApprovalMode::Ask),
-        background: background(),
-        mcp: Default::default(),
-        plugins: Default::default(),
-        unknown_plugins: Default::default(),
-        image_generation: image_generation(),
-        web: web(),
-    };
+    let mut config = resolved_config();
     config.approval.auto.push(sourced(auto_rule(
         vec![AutoApprovalOperation::Replace],
         vec![

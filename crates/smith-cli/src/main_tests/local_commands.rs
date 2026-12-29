@@ -621,7 +621,12 @@ async fn informational_commands_append_inline_without_provider_history() {
     std::fs::write(project.path().join("tracked.txt"), "before\n").expect("tracked");
     git(project.path(), &["add", "tracked.txt"]);
     git(project.path(), &["commit", "-m", "initial"]);
-    std::fs::write(project.path().join("tracked.txt"), "after\n").expect("changed");
+    let unknown = format!("ghp_{}", "X".repeat(36));
+    std::fs::write(
+        project.path().join("tracked.txt"),
+        format!("after {unknown}\n"),
+    )
+    .expect("changed");
     handle_local_command(
         &mut app,
         &host,
@@ -633,6 +638,13 @@ async fn informational_commands_append_inline_without_provider_history() {
     )
     .await;
 
+    assert!(app.transcript.blocks().iter().any(|block| match block {
+        Block::Local(LocalResult::Diff(report)) => {
+            let patch = smith_client::diff_report::render_plain(report);
+            patch.contains("after [secret:unknown-") && !patch.contains(&unknown)
+        }
+        _ => false,
+    }));
     for character in "/help".chars() {
         app.on_key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
     }

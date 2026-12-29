@@ -41,7 +41,7 @@ pub(super) fn revert_command(
 pub(super) fn undo_preview(host: &HostSession) -> RecoveryReport {
     match host.changes().undo_preview() {
         Ok(preview) => RecoveryReport::UndoConfirmation(RecoveryPreview {
-            patch: patch_lines(&preview),
+            patch: patch_lines(host, &preview),
         }),
         Err(error) => RecoveryReport::PreviewError {
             action: RecoveryAction::Undo,
@@ -53,7 +53,7 @@ pub(super) fn undo_preview(host: &HostSession) -> RecoveryReport {
 pub(super) fn redo_preview(host: &HostSession) -> RecoveryReport {
     match host.changes().redo_preview() {
         Ok(preview) => RecoveryReport::RedoConfirmation(RecoveryPreview {
-            patch: patch_lines(&preview),
+            patch: patch_lines(host, &preview),
         }),
         Err(error) => RecoveryReport::PreviewError {
             action: RecoveryAction::Redo,
@@ -84,6 +84,7 @@ pub(super) fn revert_preview(
             // patch. Interpret that source format here, before the boundary.
             let header = format!("origin: {}\n\n", preview.origin);
             let patch = patch_lines(
+                host,
                 preview
                     .content
                     .strip_prefix(&header)

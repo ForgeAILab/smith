@@ -129,7 +129,7 @@ async fn registered_credentials_are_removed_from_persisted_history_and_events() 
     for (name, persisted) in [("snapshot", snapshot), ("journal", journal)] {
         assert!(!persisted.contains(SECRET), "{name} leaked the credential");
         assert!(
-            persisted.contains("[redacted]"),
+            persisted.contains("[secret:credential]"),
             "{name} did not retain an explicit redaction marker"
         );
     }
@@ -151,7 +151,7 @@ async fn registered_credentials_are_removed_from_persisted_history_and_events() 
         .collect::<Vec<_>>()
         .join("\n");
     assert!(!history.contains(SECRET), "{history}");
-    assert!(history.contains("[redacted]"), "{history}");
+    assert!(history.contains("[secret:credential]"), "{history}");
     resumed.shutdown().await.expect("a clean resumed shutdown");
 }
 

@@ -36,6 +36,7 @@ pub(crate) trait BridgeDispatch: Send + Sync + 'static {
 /// Keeps abandonment attached to the runtime future rather than a spawned task.
 pub(crate) struct RuntimeBridgeDispatch(
     pub(crate) agent_runtime::agent::external::ExternalToolDispatch,
+    pub(crate) smith_host::secrets::SecretFilter,
 );
 
 #[async_trait]
@@ -45,7 +46,11 @@ impl BridgeDispatch for RuntimeBridgeDispatch {
         name: String,
         arguments: serde_json::Value,
     ) -> Result<ToolResultBlock, RuntimeError> {
-        self.0.call(name, arguments).await
+        crate::secrets::filtered(
+            &self.1,
+            self.0.call(name, arguments).await?,
+            "CLI tool output",
+        )
     }
 }
 
