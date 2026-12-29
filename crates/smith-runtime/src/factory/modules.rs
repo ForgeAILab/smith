@@ -450,10 +450,9 @@ pub(super) fn capability_hints(plan: &MountPlan) -> Option<CapabilityHints> {
         lines.join("\n"),
     );
     use sha2::{Digest, Sha256};
-    let revision = agent_runtime::registry::RegistryRevision::new(format!(
-        "{:x}",
-        Sha256::digest(body.as_bytes())
-    ));
+    let revision = agent_runtime::registry::RegistryRevision::new(
+        agent_runtime::registry::hex_digest(&Sha256::digest(body.as_bytes())),
+    );
     Some(CapabilityHints { body, revision })
 }
 

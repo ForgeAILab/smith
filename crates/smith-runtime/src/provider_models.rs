@@ -463,7 +463,7 @@ fn valid_etag(etag: &str) -> bool {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    agent_runtime::registry::hex_digest(&Sha256::digest(bytes))
 }
 
 fn now_ms() -> u64 {

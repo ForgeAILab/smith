@@ -65,7 +65,8 @@ fn collect_recent_images(history: &[Message], count: usize) -> Result<Vec<String
                         }
                     }
                 }
-                ContentPart::Text { .. }
+                ContentPart::Audio { .. }
+                | ContentPart::Text { .. }
                 | ContentPart::Reasoning { .. }
                 | ContentPart::ToolCall(_) => {}
             }

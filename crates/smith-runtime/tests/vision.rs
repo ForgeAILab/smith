@@ -174,7 +174,7 @@ fn image_url() -> String {
     )
 }
 fn image_id() -> String {
-    format!("{:x}", Sha256::digest(image_url().as_bytes()))[..8].to_owned()
+    agent_runtime::registry::hex_digest(&Sha256::digest(image_url().as_bytes()))[..8].to_owned()
 }
 
 #[derive(Debug)]

@@ -329,20 +329,18 @@ impl FeedbackStore {
     ) -> io::Result<Report> {
         let _lock = self.lock()?;
         // Keep matching stable even when the byte ceiling shortens evidence.
-        let session_key = format!("{:x}", Sha256::digest(evidence.session.as_bytes()));
+        let session_key =
+            agent_runtime::registry::hex_digest(&Sha256::digest(evidence.session.as_bytes()));
         let normalized_title = input
             .title
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        let duplicate_key = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(input.kind, &input.area, normalized_title))
-                    .map_err(io::Error::other)?
-            )
-        );
+        let duplicate_key = agent_runtime::registry::hex_digest(&Sha256::digest(
+            serde_json::to_vec(&(input.kind, &input.area, normalized_title))
+                .map_err(io::Error::other)?,
+        ));
         let mut value = serde_json::to_value((input, evidence)).map_err(io::Error::other)?;
         fn clean(value: &mut serde_json::Value, redactor: Option<&dyn FeedbackRedactor>) {
             match value {

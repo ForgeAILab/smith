@@ -55,8 +55,8 @@ impl WasmEngine {
             .precompile_compatibility_hash()
             .hash(&mut compatibility);
         let key = format!(
-            "{:x}-{}-{:016x}",
-            Sha256::digest(bytes),
+            "{}-{}-{:016x}",
+            agent_runtime_registry::hex_digest(&Sha256::digest(bytes)),
             crate::WASMTIME_VERSION,
             compatibility.finish()
         );

@@ -30,7 +30,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "agent-runtime-ability",
  "agent-runtime-context",
@@ -46,7 +46,7 @@ dependencies = [
  "pin-project-lite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.19",
  "tokio",
  "url",
@@ -56,32 +56,32 @@ dependencies = [
 [[package]]
 name = "agent-runtime-ability"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
 name = "agent-runtime-context"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
  "base64 0.22.1",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
 name = "agent-runtime-core"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "agent-runtime-registry",
  "async-trait",
@@ -89,7 +89,7 @@ dependencies = [
  "futures-util",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.19",
  "tokio",
  "tokio-util",
@@ -99,7 +99,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-lcm"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "agent-runtime-context",
  "agent-runtime-core",
@@ -113,7 +113,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-mcp"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "agent-runtime-ability",
  "agent-runtime-core",
@@ -130,7 +130,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-provider"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
@@ -150,7 +150,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-registry"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "serde",
 ]
@@ -158,7 +158,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-testkit"
 version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=3ab6b8cd73b65e586776633ee10adbe8783efb6e#3ab6b8cd73b65e586776633ee10adbe8783efb6e"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
 dependencies = [
  "agent-runtime",
  "agent-runtime-core",
@@ -3877,7 +3877,7 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "smith-client",
  "smith-config",
  "smith-host",
@@ -3934,7 +3934,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.19",
  "time",
@@ -3959,7 +3959,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
  "uuid",
@@ -4002,7 +4002,7 @@ dependencies = [
  "fs2",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "smith-host",
  "smith-module",
  "tempfile",
@@ -4047,7 +4047,7 @@ dependencies = [
  "futures-util",
  "image",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "smith-host",
  "smith-module",
  "smith-tools",
@@ -4117,7 +4117,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "smith-config",
  "smith-host",
  "smith-module",
@@ -4163,7 +4163,7 @@ dependencies = [
  "nix 0.31.3",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "smith-host",
  "tempfile",
  "tokio",
@@ -4209,7 +4209,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "smith-module",
  "tempfile",
  "thiserror 2.0.19",

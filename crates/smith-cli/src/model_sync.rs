@@ -55,7 +55,7 @@ fn fingerprint(catalog: &CatalogSnapshot) -> String {
         digest.update(endpoint.revision.as_bytes());
         digest.update(endpoint.retrieved_at_ms.to_le_bytes());
     }
-    format!("{:x}", digest.finalize())
+    smith_host::hex_digest(&digest.finalize())
 }
 
 /// Reads only user-controlled provider declarations. Project settings never
@@ -102,7 +102,7 @@ fn declaration(provider: &ResolvedProvider) -> String {
         scope_field(&mut digest, name.as_bytes());
         scope_field(&mut digest, value.value.as_bytes());
     }
-    format!("{:x}", digest.finalize())
+    smith_host::hex_digest(&digest.finalize())
 }
 
 /// Match the runtime's remembered account, validating it against the declared
@@ -212,7 +212,7 @@ fn target(provider: ResolvedProvider, bearer: Option<Secret>) -> Option<Provider
         name: provider.name.value,
         kind: provider.kind.value,
         base_url,
-        credential_scope: format!("{:x}", scope.finalize()),
+        credential_scope: smith_host::hex_digest(&scope.finalize()),
         bearer,
         headers,
     })

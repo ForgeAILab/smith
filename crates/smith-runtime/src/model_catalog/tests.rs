@@ -1029,7 +1029,10 @@ async fn a_cache_written_before_the_anthropic_catalog_falls_back_to_the_seed() {
     let mut old = parse_snapshot(EMBEDDED_MODELS_DEV_SEED.as_bytes()).unwrap();
     old.providers.remove("anthropic");
     let canonical = serde_json::to_vec(&serde_json::to_value(&old.providers).unwrap()).unwrap();
-    old.content_digest = format!("sha256:{:x}", Sha256::digest(&canonical));
+    old.content_digest = format!(
+        "sha256:{}",
+        agent_runtime::registry::hex_digest(&Sha256::digest(&canonical))
+    );
     let error = parse_snapshot(&serde_json::to_vec(&old).unwrap()).expect_err("older shape");
     assert!(error.to_string().contains("provider"), "{error}");
 

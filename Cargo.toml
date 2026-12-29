@@ -65,18 +65,18 @@ smith-tui = { path = "crates/smith-tui", version = "0.8.3" }
 # own 0.1.0, so the `git`/`rev` keys -- not the version -- are what identify
 # the dependency. Never relax them to a bare version requirement.
 #
-# This is Agent Runtime v0.16.2 on runtime `main`.
+# Agent Runtime 0.18.0 with bounded, cache-stable image projection.
 # Smith uses the opt-in flat semantic summary
 # (`RuntimeBuilder::semantic_summary`); LCM is not enabled.
-agent-runtime = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "3ab6b8cd73b65e586776633ee10adbe8783efb6e", version = "=0.18.0" }
-agent-runtime-ability = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "3ab6b8cd73b65e586776633ee10adbe8783efb6e", version = "=0.18.0" }
-agent-runtime-core = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "3ab6b8cd73b65e586776633ee10adbe8783efb6e", version = "=0.18.0" }
+agent-runtime = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "8d923ba3321cc9cb0b70932a3f6dce682f21531a", version = "=0.18.0" }
+agent-runtime-ability = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "8d923ba3321cc9cb0b70932a3f6dce682f21531a", version = "=0.18.0" }
+agent-runtime-core = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "8d923ba3321cc9cb0b70932a3f6dce682f21531a", version = "=0.18.0" }
 # The MCP client. `smith-runtime` adds the `http` transport on top of the
 # default `stdio` one; both land on the same `reqwest` Smith's own transport
 # uses, which is why the `reqwest` requirement below tracks `rmcp`'s.
-agent-runtime-mcp = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "3ab6b8cd73b65e586776633ee10adbe8783efb6e", version = "=0.18.0" }
-agent-runtime-registry = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "3ab6b8cd73b65e586776633ee10adbe8783efb6e", version = "=0.18.0" }
-agent-runtime-testkit = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "3ab6b8cd73b65e586776633ee10adbe8783efb6e", version = "=0.18.0" }
+agent-runtime-mcp = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "8d923ba3321cc9cb0b70932a3f6dce682f21531a", version = "=0.18.0" }
+agent-runtime-registry = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "8d923ba3321cc9cb0b70932a3f6dce682f21531a", version = "=0.18.0" }
+agent-runtime-testkit = { git = "https://github.com/ForgeAILab/agent-runtime.git", rev = "8d923ba3321cc9cb0b70932a3f6dce682f21531a", version = "=0.18.0" }
 
 anyhow = "1"
 # Clipboard image capture for composer attachments. `arboard` reads the
@@ -120,7 +120,7 @@ serde_json = "1"
 html5ever = "=0.35.0"
 htmd = "=0.3.2"
 markup5ever_rcdom = "=0.35.0"
-sha2 = "0.10"
+sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "local-offset", "parsing"] }

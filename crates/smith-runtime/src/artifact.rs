@@ -8,6 +8,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use agent_runtime::registry::hex_digest;
 use agent_runtime_core::artifact::{
     ArtifactChunk, ArtifactDigest, ArtifactError, ArtifactId, ArtifactRead, ArtifactRef,
     ArtifactStore, ArtifactWrite, MAX_ARTIFACT_MEDIA_TYPE_CHARS,
@@ -407,16 +408,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex_digest(Sha256::digest(bytes).as_slice())
 }
 
-fn hex_digest(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(HEX[(byte >> 4) as usize] as char);
-        encoded.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    encoded
-}
-
 fn unavailable(_error: agent_runtime_core::error::RuntimeError) -> ArtifactError {
     ArtifactError::Unavailable {
         detail: "protected Smith artifact storage is unavailable".into(),
@@ -485,6 +476,10 @@ mod tests {
         let first = store.put(write("session-1", b"abcdef")).await.unwrap();
         let second = store.put(write("session-1", b"abcdef")).await.unwrap();
         assert_eq!(first, second);
+        assert_eq!(
+            first.id.as_str(),
+            "a-3b1585010ab72a9b68a28544f54e38929cfa9313f4ee2e94f8c785c6dbdd6b30"
+        );
         assert_eq!(
             first.digest.hex,
             "bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721"

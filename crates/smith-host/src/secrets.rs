@@ -27,7 +27,7 @@ static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[secret:([^\]\r\
 const DIGEST_LEN: usize = 6;
 
 fn digest(value: &str) -> String {
-    format!("{:x}", Sha256::digest(value.as_bytes()))
+    agent_runtime_registry::hex_digest(&Sha256::digest(value.as_bytes()))
 }
 
 fn unknown_digest(name: &str) -> Option<&str> {
@@ -489,6 +489,19 @@ mod tests {
         );
         assert_eq!(f.for_edit(&clean, &text).unwrap(), text);
         assert!(f.take_notices().is_empty());
+    }
+
+    #[test]
+    fn persisted_digest_and_marker_are_stable() {
+        let sample = format!("sk-{}", "X".repeat(40));
+        assert_eq!(
+            digest(&sample),
+            "c03ee92411dbc36a35485106e011c815c3b401f591ec75353295519608525c98"
+        );
+        assert_eq!(
+            SecretFilter::default().filter(&sample, "read").as_deref(),
+            Some("[secret:unknown-c03ee9]")
+        );
     }
 
     #[test]

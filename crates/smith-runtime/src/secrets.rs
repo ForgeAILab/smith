@@ -311,7 +311,7 @@ mod tests {
         use std::time::Instant;
         let filter = SecretFilter::default();
         for i in 0..30 {
-            let hash = |s: String| format!("{:x}", Sha256::digest(s));
+            let hash = |s: String| agent_runtime::registry::hex_digest(&Sha256::digest(s));
             let mut value = hash(format!("fixture-{i}"));
             if i < 2 {
                 value = format!("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{value}");

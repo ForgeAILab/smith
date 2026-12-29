@@ -53,7 +53,7 @@ pub(crate) fn prepare_switch(
     digest.update(edit.preview().as_bytes());
     Ok(PreparedPluginSwitch {
         edit,
-        fingerprint: format!("{:x}", digest.finalize()),
+        fingerprint: smith_host::hex_digest(&digest.finalize()),
     })
 }
 

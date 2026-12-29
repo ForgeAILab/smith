@@ -992,7 +992,7 @@ fn version_from(
         size: metadata.len(),
         modified_unix_nanos,
         created_unix_nanos,
-        content_sha256: format!("{digest:x}"),
+        content_sha256: agent_runtime_registry::hex_digest(&digest),
     }
 }
 

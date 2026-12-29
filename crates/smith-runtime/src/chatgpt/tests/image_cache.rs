@@ -67,3 +67,26 @@ fn image_cache_prefix_is_stable_on_chatgpt_append_and_provider_restart() {
         previous = next;
     }
 }
+
+#[test]
+fn unsupported_audio_is_only_a_placeholder() {
+    let audio = ContentPart::Audio {
+        url: "data:audio/wav;base64,private".into(),
+        duration_seconds: 2,
+        transcript: None,
+    };
+    let mut user = Message::user("listen");
+    user.content.push(audio.clone());
+    let result = Message::tool_result(agent_runtime_core::content::ToolResultBlock {
+        call_id: ToolCallId::new("clip"),
+        name: "read".into(),
+        content: vec![audio],
+        is_error: false,
+    });
+    for message in [user, result] {
+        let wire =
+            serde_json::to_string(&response_items(&message, &Default::default()).unwrap()).unwrap();
+        assert!(wire.contains("[audio]"));
+        assert!(!wire.contains("private"));
+    }
+}

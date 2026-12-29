@@ -396,7 +396,10 @@ async fn shell_cuts_wraps_and_smith_output_pages_hide_known_fragments() {
     .iter()
     .enumerate()
     {
-        let key = format!("{prefix}{:x}", Sha256::digest(format!("example-{i}")));
+        let key = format!(
+            "{prefix}{}",
+            agent_runtime::registry::hex_digest(&Sha256::digest(format!("example-{i}")))
+        );
         config.push_str(&format!(
             "[providers.demo{i}]\nkind = \"openai-compatible\"\napi_key = \"{key}\"\n"
         ));

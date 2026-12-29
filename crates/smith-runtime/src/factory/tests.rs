@@ -1325,7 +1325,7 @@ fn context_policy_uses_the_resolved_image_window() {
     let budget = effective_output_budget(&config, &profile).expect("output budget");
     assert_eq!(
         context_policy(&config, &profile.limits, &budget).image_window,
-        Some(agent_runtime::context::ImageWindow { inline: 3 }),
+        Some(agent_runtime::context::ImageWindow::new(3)),
     );
 }
 

@@ -655,7 +655,7 @@ fn hash(bytes: Option<&[u8]>) -> String {
         }
         None => digest.update(b"absent\0"),
     }
-    format!("{:x}", digest.finalize())
+    agent_runtime_registry::hex_digest(&digest.finalize())
 }
 
 fn persisted_timeline_label(value: &Value) -> Option<String> {

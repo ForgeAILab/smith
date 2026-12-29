@@ -46,7 +46,7 @@ fn planner_sizes_inline_images_by_provider_and_windowed_images_as_placeholders()
     model_profile.input_modalities = vec![Modality::Text, Modality::Image];
     let output_budget = effective_output_budget(&config, &model_profile).expect("output budget");
     let policy = context_policy(&config, &model_profile.limits, &output_budget);
-    assert_eq!(policy.image_window, Some(ImageWindow { inline: 1 }));
+    assert_eq!(policy.image_window, Some(ImageWindow::new(1)));
 
     let sizer = crate::image_sizing::SmithRequestSizer::for_provider_and_model(
         KIND_ANTHROPIC_MESSAGES,

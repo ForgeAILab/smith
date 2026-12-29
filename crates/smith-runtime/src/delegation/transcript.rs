@@ -106,6 +106,7 @@ fn visible_parts(parts: &[ContentPart], redactor: &DefaultRedactor) -> Vec<Conte
         .iter()
         .filter_map(|part| match part {
             ContentPart::Text { text } => Some(ContentPart::text(redact_text(text, redactor))),
+            ContentPart::Audio { .. } => Some(ContentPart::text("[audio]")),
             ContentPart::Image { url, detail } => Some(ContentPart::Image {
                 url: redact_text(url, redactor),
                 detail: detail
@@ -215,6 +216,10 @@ impl Source<'_> {
             ContentPart::Reasoning { text, .. } => {
                 entry.kind = "reasoning".into();
                 entry.text = Some(text);
+            }
+            ContentPart::Audio { .. } => {
+                entry.kind = "text".into();
+                entry.text = Some("[audio]".into());
             }
             ContentPart::Image { url, .. } => {
                 entry.kind = "image".into();
@@ -503,13 +508,10 @@ impl ChildTranscriptReader {
         } else {
             let snapshot = Arc::new(coordinator.child_history(child).await?);
             let ordinal = self.next_snapshot.fetch_add(1, Ordering::Relaxed);
-            let token = format!(
-                "{:x}",
-                Sha256::digest(format!(
-                    "{}:{}:{ordinal}:{}",
-                    ctx.session, child, snapshot.next_event_sequence
-                ))
-            );
+            let token = agent_runtime::registry::hex_digest(&Sha256::digest(format!(
+                "{}:{}:{ordinal}:{}",
+                ctx.session, child, snapshot.next_event_sequence
+            )));
             let pinned = Snapshot {
                 token,
                 history: snapshot,
@@ -638,7 +640,7 @@ impl ChildTranscriptReader {
             RuntimeError::tool("complete transcript entry requires unavailable artifact storage")
         })?;
         let bytes = serde_json::to_vec(entry).map_err(serialization)?;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = agent_runtime::registry::hex_digest(&Sha256::digest(&bytes));
         let provenance = ArtifactProvenance::new(ctx.session.clone(), "child-transcript");
         let reference = store
             .put(ArtifactWrite {

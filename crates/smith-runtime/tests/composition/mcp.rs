@@ -991,7 +991,7 @@ async fn text_only_main_receives_an_mcp_image_as_a_placeholder() {
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
     let wire = serde_json::to_string(&requests[2].messages).expect("provider messages");
-    let digest = format!("{:x}", Sha256::digest(SCREENSHOT.as_bytes()));
+    let digest = agent_runtime::registry::hex_digest(&Sha256::digest(SCREENSHOT.as_bytes()));
     assert!(
         wire.contains(&format!(
             "[image {}: image/png 1×1 not included in this request]",

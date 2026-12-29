@@ -589,7 +589,10 @@ fn host_shell_action_revision(
         }
         None => digest.update([0]),
     }
-    format!("sha256:{:x}", digest.finalize())
+    format!(
+        "sha256:{}",
+        agent_runtime_registry::hex_digest(&digest.finalize())
+    )
 }
 
 /// Waits for a manual-backgrounding signal, or never resolves without one.

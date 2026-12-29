@@ -476,7 +476,10 @@ pub(super) fn valid_revision(value: &str) -> bool {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+    format!(
+        "sha256:{}",
+        agent_runtime::registry::hex_digest(&Sha256::digest(bytes))
+    )
 }
 
 fn sorted_unique<T: Ord>(values: &[T]) -> bool {

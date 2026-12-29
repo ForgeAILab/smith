@@ -22,7 +22,8 @@ pub(super) fn response_items(
             "role": "user",
             "content": message.content.iter().filter_map(|part| match part {
                 ContentPart::Text { text } => Some(json!({"type": "input_text", "text": text})),
-                ContentPart::Image { url, detail } => Some(json!({
+                ContentPart::Audio { .. } => Some(json!({"type": "input_text", "text": "[audio]"})),
+            ContentPart::Image { url, detail } => Some(json!({
                     "type": "input_image",
                     "image_url": url,
                     "detail": detail.as_deref().unwrap_or("auto"),
@@ -39,6 +40,8 @@ pub(super) fn response_items(
                         content
                             .push(json!({"type": "output_text", "text": text, "annotations": []}));
                     }
+                    ContentPart::Audio { .. } => content
+                        .push(json!({"type":"output_text", "text":"[audio]", "annotations":[]})),
                     ContentPart::Reasoning {
                         signature: Some(signature),
                         ..
@@ -100,7 +103,7 @@ fn flush_assistant_text(items: &mut Vec<Value>, content: &mut Vec<Value>) {
 fn function_result_output(parts: &[ContentPart]) -> Value {
     if !parts
         .iter()
-        .any(|part| matches!(part, ContentPart::Image { .. }))
+        .any(|part| matches!(part, ContentPart::Image { .. } | ContentPart::Audio { .. }))
     {
         return Value::String(
             parts
@@ -115,6 +118,7 @@ fn function_result_output(parts: &[ContentPart]) -> Value {
             .iter()
             .filter_map(|part| match part {
                 ContentPart::Text { text } => Some(json!({"type": "input_text", "text": text})),
+                ContentPart::Audio { .. } => Some(json!({"type": "input_text", "text": "[audio]"})),
                 ContentPart::Image { url, detail } => Some(json!({
                     "type": "input_image",
                     "image_url": url,

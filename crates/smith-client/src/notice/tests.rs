@@ -218,3 +218,21 @@ fn hosted_search_rejection_notice_is_classified_and_once_per_session() {
     );
     assert!(notices.observe(&event, "root").is_none());
 }
+
+#[test]
+fn rejected_credentials_are_explained_without_provider_details() {
+    use agent_runtime_core::provider::ModelId;
+    let notice = model_fallback_notice(&SmithEventKind::ModelFallback {
+        from_provider: "one".into(),
+        from_model: ModelId::new("a"),
+        to_provider: "two".into(),
+        to_model: ModelId::new("b"),
+        candidate_index: 1,
+        total_candidates: 2,
+        reason: smith_runtime::client::ModelFallbackReason::CredentialRejected,
+        elapsed_ms: 100,
+        first_response_timeout_ms: None,
+    })
+    .unwrap();
+    assert!(notice.contains("the provider rejected the credential"));
+}

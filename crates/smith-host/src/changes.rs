@@ -507,7 +507,7 @@ fn fingerprint(scope: &str, image: Option<&[u8]>, patch: &[u8]) -> String {
     }
     digest.update([0]);
     digest.update(patch);
-    format!("{:x}", digest.finalize())
+    agent_runtime_registry::hex_digest(&digest.finalize())
 }
 
 fn git_output<const N: usize>(directory: &Path, args: [&str; N]) -> Result<Output, RuntimeError> {

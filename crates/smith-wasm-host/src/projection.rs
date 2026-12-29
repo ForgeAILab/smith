@@ -96,6 +96,7 @@ fn leaf(p: &ContentPart) -> Result<w::LeafContent, WasmError> {
                 model: p.model.to_string(),
             }),
         }),
+        ContentPart::Audio { .. } => w::LeafContent::Text("[audio]".into()),
         ContentPart::Image { url, detail } => w::LeafContent::Image(w::Image {
             url: url.clone(),
             detail: detail.clone(),

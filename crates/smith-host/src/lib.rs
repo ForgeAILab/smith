@@ -18,6 +18,7 @@ pub mod rotation;
 pub mod secrets;
 pub mod workspace;
 
+pub use agent_runtime_registry::hex_digest;
 pub use approval::{
     ApprovalPrompt, ApprovalRequests, ApprovalRequired, HeadlessApproval, InteractiveApproval,
     PromptScope,

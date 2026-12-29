@@ -214,7 +214,7 @@ fn mounted_tool_schema_avoids_top_level_composition_for_provider_compatibility()
 #[test]
 fn digest_lookup_scans_newest_first_and_retains_nested_source_tool() {
     let url = "data:image/png;base64,one";
-    let id = &format!("{:x}", Sha256::digest(url.as_bytes()))[..8];
+    let id = &agent_runtime::registry::hex_digest(&Sha256::digest(url.as_bytes()))[..8];
     let image = ContentPart::Image {
         url: url.into(),
         detail: None,

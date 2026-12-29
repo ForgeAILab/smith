@@ -24,6 +24,7 @@ fn render_parts(parts: &[ContentPart], rendered: &mut String, current_call_id: &
                 rendered.push_str(text);
                 rendered.push('\n');
             }
+            ContentPart::Audio { .. } => rendered.push_str("[audio omitted]\n"),
             ContentPart::Image { .. } => rendered.push_str("[image omitted]\n"),
             ContentPart::Reasoning { .. } => {}
             ContentPart::ToolCall(call) => {

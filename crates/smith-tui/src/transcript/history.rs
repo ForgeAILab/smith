@@ -131,7 +131,9 @@ impl Transcript {
                             }
                             // An assistant message does not carry results;
                             // those arrive under the tool role below.
-                            ContentPart::Image { .. } | ContentPart::ToolResult(_) => {}
+                            ContentPart::Audio { .. }
+                            | ContentPart::Image { .. }
+                            | ContentPart::ToolResult(_) => {}
                         }
                     }
                 }
@@ -199,6 +201,7 @@ fn user_display_text(message: &Message) -> String {
     for part in &message.content {
         let rendered = match part {
             ContentPart::Text { text } => text.as_str(),
+            ContentPart::Audio { .. } => "[audio]",
             ContentPart::Image { .. } => "[image]",
             _ => continue,
         };

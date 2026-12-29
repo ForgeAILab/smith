@@ -18,7 +18,8 @@ pub(crate) fn find(history: &[Message], id: &str) -> Option<HistoryImage> {
 fn find_parts(parts: &[ContentPart], id: &str, source: Option<&str>) -> Option<HistoryImage> {
     parts.iter().rev().find_map(|part| match part {
         ContentPart::Image { url, .. }
-            if format!("{:x}", Sha256::digest(url.as_bytes())).starts_with(id) =>
+            if agent_runtime::registry::hex_digest(&Sha256::digest(url.as_bytes()))
+                .starts_with(id) =>
         {
             Some(HistoryImage {
                 url: url.clone(),

@@ -658,7 +658,7 @@ fn with_vision(revision: String, vision: &ResolvedVision) -> String {
     digest.update(value.as_bytes());
     digest.update([0]);
     digest.update(source_identity(source).as_bytes());
-    format!("{:x}", digest.finalize())
+    crate::trust::hex(&digest.finalize())
 }
 
 /// Selects the profile an advisor route resolves, or the binding a model
@@ -758,7 +758,7 @@ fn with_capability_limits(revision: String, limits: &ResolvedCapabilityLimits) -
             digest.update(pattern.as_bytes());
         }
     }
-    format!("{:x}", digest.finalize())
+    crate::trust::hex(&digest.finalize())
 }
 
 /// What a profile revision records about where a value came from: its layer
@@ -814,7 +814,7 @@ pub(super) fn agent_profile_revision(
         digest.update(source_identity(&value.source).as_bytes());
     }
     digest.update([u8::from(legacy)]);
-    format!("{:x}", digest.finalize())
+    crate::trust::hex(&digest.finalize())
 }
 
 /// Reads the ledger into the typed configuration and validates it.

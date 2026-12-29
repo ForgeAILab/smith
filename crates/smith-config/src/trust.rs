@@ -155,7 +155,7 @@ fn tagged(tag: &str, value: &str) -> Vec<u8> {
     part
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use fmt::Write as _;
 
     bytes

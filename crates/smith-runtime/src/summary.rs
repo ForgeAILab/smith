@@ -424,6 +424,7 @@ fn summary_source(messages: &[Message]) -> Vec<Message> {
                     out.push_str(&text);
                     out.push('\n');
                 }
+                ContentPart::Audio { .. } => out.push_str("[audio]\n"),
                 ContentPart::Image { .. } => out.push_str("[image]\n"),
                 ContentPart::ToolCall(call) => {
                     let mut arguments = call.arguments.to_string();

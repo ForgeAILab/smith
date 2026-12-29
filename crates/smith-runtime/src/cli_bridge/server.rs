@@ -223,6 +223,7 @@ pub(super) fn map_result(block: ToolResultBlock) -> CallToolResult {
         .into_iter()
         .map(|part| match part {
             ContentPart::Text { text } => ContentBlock::text(text),
+            ContentPart::Audio { .. } => ContentBlock::text("[audio]"),
             ContentPart::Image { url, .. } => {
                 if let Some((mime, data)) = url
                     .strip_prefix("data:")

@@ -32,6 +32,9 @@ pub fn model_fallback_notice(event: &SmithEventKind) -> Option<String> {
                 first_response_timeout_ms.unwrap_or(*elapsed_ms)
             ))
         ),
+        ModelFallbackReason::CredentialRejected => {
+            "the provider rejected the credential".to_owned()
+        }
         ModelFallbackReason::QuotaExhausted => "usage limit reached".to_owned(),
         ModelFallbackReason::TransientFailure => "provider retries exhausted".to_owned(),
         ModelFallbackReason::Unavailable => "provider or credential source unavailable".to_owned(),

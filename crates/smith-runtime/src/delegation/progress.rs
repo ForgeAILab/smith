@@ -143,6 +143,7 @@ fn part_step(part: &ContentPart) -> Option<Step> {
         ContentPart::Text { text } => Step::Text(text.clone()),
         ContentPart::Reasoning { redacted: true, .. } => return None,
         ContentPart::Reasoning { .. } => Step::Reasoning,
+        ContentPart::Audio { .. } => Step::Text("[audio]".into()),
         ContentPart::Image { .. } => Step::Image,
         ContentPart::ToolCall(call) => Step::Call {
             id: call.id.to_string(),

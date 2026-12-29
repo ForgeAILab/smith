@@ -851,7 +851,10 @@ fn digest<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
         hasher.update((part.len() as u64).to_le_bytes());
         hasher.update(part.as_bytes());
     }
-    format!("sha256:{:x}", hasher.finalize())
+    format!(
+        "sha256:{}",
+        agent_runtime::registry::hex_digest(&hasher.finalize())
+    )
 }
 
 #[cfg(test)]

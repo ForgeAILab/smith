@@ -93,7 +93,7 @@ pub(crate) fn prepare_switch(
     Ok(PreparedModuleSwitch {
         id: id.into(),
         edit,
-        fingerprint: format!("{:x}", digest.finalize()),
+        fingerprint: smith_host::hex_digest(&digest.finalize()),
     })
 }
 

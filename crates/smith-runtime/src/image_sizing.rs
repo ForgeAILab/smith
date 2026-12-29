@@ -201,6 +201,7 @@ impl SmithRequestSizer {
 
     fn size_content_part(&self, part: &ContentPart) -> u32 {
         match part {
+            ContentPart::Audio { .. } => self.size_text("[audio]"),
             ContentPart::Image { url, .. } => self.size_image(url),
             ContentPart::ToolResult(block) => block.content.iter().fold(
                 self.text
