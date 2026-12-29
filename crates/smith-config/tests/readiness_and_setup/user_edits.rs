@@ -32,6 +32,79 @@ kind = "fake"
 }
 
 #[test]
+fn setup_changes_only_the_selected_values() {
+    let patch =
+        ConfigFile::parse("profiles.dev.model='new'\nmodels.'p/λ'.context_tokens=2048").unwrap();
+    for original in [
+        concat!(
+            "# équipe\r\n\r\n[profiles.'dev']\r\nprovider='p'\r\n",
+            "model\t=\t'old'   # keep\r\n\r\n[models.\"p/λ\"]\r\ncontext_tokens=1_024",
+        ),
+        concat!(
+            "profiles = { dev  = {model='old', provider = 'p'} } # keep\n",
+            "models = { 'p/λ' = { context_tokens = 1_024, max_input_tokens=900 } }\n",
+        ),
+        concat!(
+            "profiles = { dev.model='old', other.model='stay', dev.provider='p' }\n",
+            "models.'p/λ'.context_tokens=1_024\n",
+        ),
+        concat!(
+            "profiles . 'dev'.model='old'\nprofiles.other.model='stay'\n",
+            "profiles.dev.provider='p'\nmodels.'p/λ'.context_tokens=1_024\n\n",
+            "[[approval.auto]] # untouched\nrevision=1\ntool='smith/edit'\n",
+            "operations=['replace']\npermissions=['fs.read']\nmax_risk='medium'\n",
+            "mount='workspace'\npaths=['src/**']\n",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        fixture.write_user(original);
+        let dir = fixture.home.path().join(".smith");
+        let edit = prepare_user_config_edit(&dir, &patch).unwrap();
+        let expected = original
+            .replace("'old'", "\"new\"")
+            .replace("1_024", "2048");
+        assert_eq!(
+            edit.candidate_config().unwrap(),
+            ConfigFile::parse(&expected).unwrap()
+        );
+        edit.commit(true).unwrap().accept();
+        assert_eq!(
+            fs::read_to_string(dir.join("config.toml")).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn setup_can_extend_a_dotted_key_inside_an_inline_table() {
+    let fixture = Fixture::new();
+    fixture.write_user("profiles = { dev.model='local' } # profile\n");
+    let patch = ConfigFile::parse("profiles.dev.provider='p'").unwrap();
+    let edit = prepare_user_config_edit(fixture.home.path().join(".smith"), &patch).unwrap();
+    let file = edit.candidate_config().unwrap();
+    assert_eq!(file.profiles["dev"].model.as_deref(), Some("local"));
+    assert_eq!(file.profiles["dev"].provider.as_deref(), Some("p"));
+}
+
+#[test]
+fn adding_setup_fields_keeps_existing_dotted_keys_and_line_endings() {
+    let fixture = Fixture::new();
+    let original = concat!(
+        "profiles . 'dev'.model='local'\r\n# other\r\nprofiles.other.model = 'other'\r\n",
+        "profiles.dev.provider='p'\r\n\r\n[providers.p]\r\nkind='fake'",
+    );
+    fixture.write_user(original);
+    let dir = fixture.home.path().join(".smith");
+    let patch = ConfigFile::parse("providers.p.credential = 'env:LOCAL'").unwrap();
+    let edit = prepare_user_config_edit(&dir, &patch).unwrap();
+    edit.commit(false).unwrap().accept();
+    assert_eq!(
+        fs::read_to_string(dir.join("config.toml")).unwrap(),
+        format!("{original}\r\ncredential = \"env:LOCAL\"")
+    );
+}
+
+#[test]
 fn differing_existing_values_require_confirmation() {
     let fixture = Fixture::new();
     fixture.write_user(

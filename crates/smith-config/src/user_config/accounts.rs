@@ -31,12 +31,12 @@ pub fn edit_account(
             .ok_or(InvalidAccount("account not found in user configuration"))?;
         if let Some(new) = rename.filter(|new| *new != id) {
             check_new_id(roster, new)?;
-            rename_key(accounts, id, new)?;
+            rename_key(accounts, &roster[index..], new)?;
             roster[index].0 = new.to_owned();
         }
         if let Some(percent) = reserve {
             let account = accounts
-                .get_mut(&roster[index].0)
+                .get_mut(roster[index].0.as_str())
                 .and_then(Item::as_table_like_mut)
                 .ok_or(InvalidCandidate)?;
             let mut replacement = Value::from(i64::from(percent));
@@ -78,7 +78,11 @@ impl PreparedConfigEdit {
             {
                 return Err(InvalidAccount("this login slot is already configured"));
             }
-            insert_login(accounts, id, reference);
+            insert_login(
+                accounts.as_table_like_mut().ok_or(InvalidCandidate)?,
+                id,
+                reference,
+            );
             roster.push((
                 id.to_owned(),
                 AccountSection {
@@ -100,6 +104,7 @@ impl PreparedConfigEdit {
     /// account's id, reference and reserve rather than reverting it to legacy.
     pub fn keep_account(&mut self, provider: &str, id: &str) -> Result<(), UserConfigEditError> {
         self.update_accounts(provider, |accounts, roster| {
+            let accounts = accounts.as_table_like_mut().ok_or(InvalidCandidate)?;
             if !accounts.contains_key(id) {
                 return Err(InvalidAccount("account not found in user configuration"));
             }
@@ -117,7 +122,7 @@ impl PreparedConfigEdit {
     fn update_accounts(
         &mut self,
         provider: &str,
-        change: impl FnOnce(&mut dyn TableLike, &mut Roster) -> Result<(), UserConfigEditError>,
+        change: impl FnOnce(&mut Item, &mut Roster) -> Result<(), UserConfigEditError>,
     ) -> Result<(), UserConfigEditError> {
         let file = self.candidate_config()?;
         let section = file
@@ -129,8 +134,8 @@ impl PreparedConfigEdit {
         }
         let mut roster = section.account_entries();
         let before = roster.clone();
-        let mut document = std::str::from_utf8(&self.candidate)
-            .map_err(|_| InvalidCandidate)?
+        let source = std::str::from_utf8(&self.candidate).map_err(|_| InvalidCandidate)?;
+        let mut document = source
             .parse::<DocumentMut>()
             .map_err(|_| InvalidCandidate)?;
         let table = document
@@ -142,10 +147,7 @@ impl PreparedConfigEdit {
         if !table.contains_key("accounts") {
             migrate_legacy(table, &roster)?;
         }
-        let accounts = table
-            .get_mut("accounts")
-            .and_then(Item::as_table_like_mut)
-            .ok_or(InvalidCandidate)?;
+        let accounts = table.get_mut("accounts").ok_or(InvalidCandidate)?;
         change(accounts, &mut roster)?;
         if before.len() > 1 && roster.len() == 1 {
             table.remove("rotate_at_percent");
@@ -170,7 +172,7 @@ impl PreparedConfigEdit {
                 }
             }
         }
-        let text = document.to_string();
+        let text = super::layout::render(source, &document)?;
         let candidate = ConfigFile::parse(&text).map_err(|_| InvalidCandidate)?;
         validate_safe_references(&candidate)?;
         if candidate.providers.get(provider).map(|p| &p.accounts) != Some(&roster) {
@@ -196,28 +198,32 @@ fn check_new_id(roster: &[(String, AccountSection)], id: &str) -> Result<(), Use
 // Moving just the renamed key to the end would change positions in inline
 // tables. Reinsert the suffix in order, keeping key and value decorations.
 fn rename_key(
-    accounts: &mut dyn TableLike,
-    id: &str,
+    accounts: &mut Item,
+    suffix: &[(String, AccountSection)],
     new: &str,
 ) -> Result<(), UserConfigEditError> {
-    let names = accounts
-        .iter()
-        .skip_while(|(name, _)| *name != id)
-        .map(|(name, _)| name.to_owned())
-        .collect::<Vec<_>>();
-    for name in names {
-        let decor = accounts
-            .key(&name)
-            .ok_or(InvalidCandidate)?
-            .leaf_decor()
-            .clone();
-        let item = accounts.remove(&name).ok_or(InvalidCandidate)?;
-        let key = if name == id { new } else { &name };
-        accounts.insert(key, item);
-        *accounts
-            .key_mut(key)
-            .ok_or(InvalidCandidate)?
-            .leaf_decor_mut() = decor;
+    for (index, (name, _)) in suffix.iter().enumerate() {
+        let renamed = |key: toml_edit::Key| {
+            if index == 0 {
+                toml_edit::Key::new(new)
+                    .with_leaf_decor(key.leaf_decor().clone())
+                    .with_dotted_decor(key.dotted_decor().clone())
+            } else {
+                key
+            }
+        };
+        // TableLike::entry_format drops the original key spelling on inline tables.
+        match accounts {
+            Item::Table(table) => {
+                let (key, item) = table.remove_entry(name).ok_or(InvalidCandidate)?;
+                table.insert_formatted(&renamed(key), item);
+            }
+            Item::Value(Value::InlineTable(table)) => {
+                let (key, value) = table.remove_entry(name).ok_or(InvalidCandidate)?;
+                table.insert_formatted(&renamed(key), value);
+            }
+            _ => return Err(InvalidCandidate),
+        }
     }
     Ok(())
 }
@@ -378,6 +384,8 @@ credential = "env:OTHER" # unrelated
     #[test]
     fn named_account_edits_keep_inline_and_table_comments_in_place() {
         for declaration in [
+            "[providers.chatgpt]\naccounts={ first={credential='authfile:work', reserve_percent=30}, 'last' = {credential='authfile:other'} } # 次\n",
+            "[providers.chatgpt.accounts]\r\nfirst={credential='authfile:work', reserve_percent=30}\r\n\r\n'last'  = {credential='authfile:other'} # 次\r\n",
             "[providers.chatgpt.accounts.first] # named\ncredential = 'authfile:work'\nreserve_percent = 30 # reserve\n[providers.chatgpt.accounts.last]\ncredential = 'authfile:chatgpt-2'\n",
             "[providers.chatgpt.accounts]\n# named\nfirst = { credential = 'authfile:work', reserve_percent = 30 } # reserve\nlast = { credential = 'authfile:chatgpt-2' }\n",
         ] {

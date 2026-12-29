@@ -62,6 +62,24 @@ fn a_wrong_type_names_what_was_expected() {
 }
 
 #[test]
+fn toml_errors_still_point_to_the_offending_key_or_value() {
+    for (text, token) in [
+        ("# λ\r\n[profiles.'工作']\r\nmodle='x'", "modle"),
+        ("profiles.'α'.model = 42", "42"),
+        ("profile_order = ['α', 2]", "2"),
+        ("[profiles.dev]\nmodel='x'\nmodel='y'", "model"),
+        (
+            "[providers.p.accounts]\nx={credential='a',credential='b'}",
+            "credential",
+        ),
+    ] {
+        let error = ConfigFile::parse(text).unwrap_err();
+        let start = text.rfind(token).unwrap();
+        assert_eq!(error.span(), Some(start..start + token.len()), "{error}");
+    }
+}
+
+#[test]
 fn nothing_is_configured_by_default() {
     let file = ConfigFile::default();
     assert!(file.models.is_empty());

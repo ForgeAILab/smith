@@ -12,13 +12,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use toml_edit::{DocumentMut, Item, Table};
+use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 use crate::credential::CredentialRef;
 use crate::model::ConfigFile;
 use crate::resolve::CONFIG_FILE;
 
 mod accounts;
+mod layout;
 pub use accounts::edit_account;
 
 /// One non-secret leaf changed by a prepared setup edit.
@@ -336,11 +337,12 @@ pub fn prepare_compaction_edit(
     };
     let mut edit = prepare_user_config_edit(user_dir, &patch)?;
     if remove {
-        let mut document = std::str::from_utf8(&edit.candidate)
-            .map_err(|_| UserConfigEditError::InvalidCandidate)?
+        let source = std::str::from_utf8(&edit.candidate)
+            .map_err(|_| UserConfigEditError::InvalidCandidate)?;
+        let mut document = source
             .parse::<DocumentMut>()
             .map_err(|_| UserConfigEditError::InvalidCandidate)?;
-        let mut table: Option<&mut dyn toml_edit::TableLike> = Some(document.as_table_mut());
+        let mut table: Option<&mut dyn TableLike> = Some(document.as_table_mut());
         for key in &path[..path.len() - 1] {
             table = table
                 .and_then(|table| table.get_mut(key))
@@ -356,7 +358,7 @@ pub fn prepare_compaction_edit(
                 proposed: "default (user override removed)".to_owned(),
             });
         }
-        edit.candidate = document.to_string().into_bytes();
+        edit.candidate = layout::render(source, &document)?.into_bytes();
         edit.candidate_config()?;
     }
     Ok(edit)
@@ -371,7 +373,36 @@ pub fn prepare_user_config_edit(
     patch: &ConfigFile,
 ) -> Result<PreparedConfigEdit, UserConfigEditError> {
     validate_safe_references(patch)?;
-    let target = user_dir.as_ref().join(CONFIG_FILE);
+    prepare_edit(user_dir.as_ref(), |table, changes, collisions| {
+        let patch_text =
+            toml::to_string_pretty(patch).map_err(|_| UserConfigEditError::InvalidCandidate)?;
+        let patch_document = patch_text
+            .parse::<DocumentMut>()
+            .map_err(|_| UserConfigEditError::InvalidCandidate)?;
+
+        remove_alternative_credential_fields(table, patch, changes, collisions);
+        merge_table(
+            table,
+            patch_document.as_table(),
+            &mut Vec::new(),
+            changes,
+            collisions,
+        );
+        Ok(())
+    })
+}
+
+// All setup operations validate and render against the same bytes that the
+// transaction checks at commit and restores on rollback.
+fn prepare_edit(
+    user_dir: &Path,
+    edit: impl FnOnce(
+        &mut Table,
+        &mut Vec<ConfigChange>,
+        &mut Vec<ConfigCollision>,
+    ) -> Result<(), UserConfigEditError>,
+) -> Result<PreparedConfigEdit, UserConfigEditError> {
+    let target = user_dir.join(CONFIG_FILE);
     let prior = match fs::read(&target) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -383,52 +414,20 @@ pub fn prepare_user_config_edit(
         }
     };
 
-    let existing_text = match &prior {
-        Some(bytes) => std::str::from_utf8(bytes)
-            .map_err(|_| UserConfigEditError::InvalidExistingConfig {
-                path: target.clone(),
-            })?
-            .to_owned(),
-        None => String::new(),
+    let invalid = || UserConfigEditError::InvalidExistingConfig {
+        path: target.clone(),
     };
-    let existing_file = ConfigFile::parse(&existing_text).map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-    validate_safe_references(&existing_file).map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-
-    let mut candidate = existing_text.parse::<DocumentMut>().map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-    let patch_text =
-        toml::to_string_pretty(patch).map_err(|_| UserConfigEditError::InvalidCandidate)?;
-    let patch_document = patch_text
+    let existing_text =
+        std::str::from_utf8(prior.as_deref().unwrap_or_default()).map_err(|_| invalid())?;
+    let existing_file = ConfigFile::parse(existing_text).map_err(|_| invalid())?;
+    validate_safe_references(&existing_file).map_err(|_| invalid())?;
+    let mut candidate = existing_text
         .parse::<DocumentMut>()
-        .map_err(|_| UserConfigEditError::InvalidCandidate)?;
-
+        .map_err(|_| invalid())?;
     let mut changes = Vec::new();
     let mut collisions = Vec::new();
-    remove_alternative_credential_fields(
-        candidate.as_table_mut(),
-        patch,
-        &mut changes,
-        &mut collisions,
-    );
-    merge_table(
-        candidate.as_table_mut(),
-        patch_document.as_table(),
-        &mut Vec::new(),
-        &mut changes,
-        &mut collisions,
-    );
-    let candidate_text = candidate.to_string();
+    edit(candidate.as_table_mut(), &mut changes, &mut collisions)?;
+    let candidate_text = layout::render(existing_text, &candidate)?;
     let candidate_file =
         ConfigFile::parse(&candidate_text).map_err(|_| UserConfigEditError::InvalidCandidate)?;
     validate_safe_references(&candidate_file)?;
@@ -452,77 +451,12 @@ pub fn prepare_user_config_edit(
 pub fn prepare_checkpoint_key_source_removal(
     user_dir: impl AsRef<Path>,
 ) -> Result<PreparedConfigEdit, UserConfigEditError> {
-    let target = user_dir.as_ref().join(CONFIG_FILE);
-    let prior = match fs::read(&target) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(UserConfigEditError::Unreadable {
-                path: target,
-                message: error.to_string(),
-            });
-        }
-    };
-    let existing_text = match &prior {
-        Some(bytes) => std::str::from_utf8(bytes)
-            .map_err(|_| UserConfigEditError::InvalidExistingConfig {
-                path: target.clone(),
-            })?
-            .to_owned(),
-        None => String::new(),
-    };
-    let existing_file = ConfigFile::parse(&existing_text).map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-    validate_safe_references(&existing_file).map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-    let mut candidate = existing_text.parse::<DocumentMut>().map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-    let mut changes = Vec::new();
-    let mut collisions = Vec::new();
-    if let Some(table) = candidate
-        .as_table_mut()
-        .get_mut("persistence")
-        .and_then(Item::as_table_mut)
-    {
-        for field in ["checkpoint_key", "checkpoint_key_credential"] {
-            let Some(previous_item) = table.remove(field) else {
-                continue;
-            };
-            let path = vec!["persistence".to_owned(), field.to_owned()];
-            let key = display_path(&path);
-            let previous = safe_render(&path, &previous_item);
-            changes.push(ConfigChange {
-                key: key.clone(),
-                previous: Some(previous.clone()),
-                proposed: "<platform default>".to_owned(),
-            });
-            collisions.push(ConfigCollision {
-                key,
-                existing: previous,
-                proposed: "<platform default>".to_owned(),
-            });
-        }
-    }
-    let candidate_text = candidate.to_string();
-    let candidate_file =
-        ConfigFile::parse(&candidate_text).map_err(|_| UserConfigEditError::InvalidCandidate)?;
-    validate_safe_references(&candidate_file)?;
-    Ok(PreparedConfigEdit {
-        target,
-        prior,
-        candidate: candidate_text.into_bytes(),
-        changes,
-        collisions,
-    })
+    prepare_removal(
+        user_dir.as_ref(),
+        &["persistence"],
+        &["checkpoint_key", "checkpoint_key_credential"],
+        "<platform default>",
+    )
 }
 
 /// Prepares removal of one provider's explicit credential source while
@@ -535,88 +469,53 @@ pub fn prepare_provider_credential_removal(
     user_dir: impl AsRef<Path>,
     provider: &str,
 ) -> Result<PreparedConfigEdit, UserConfigEditError> {
-    let target = user_dir.as_ref().join(CONFIG_FILE);
-    let prior = match fs::read(&target) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(UserConfigEditError::Unreadable {
-                path: target,
-                message: error.to_string(),
-            });
-        }
-    };
-    let existing_text = match &prior {
-        Some(bytes) => std::str::from_utf8(bytes)
-            .map_err(|_| UserConfigEditError::InvalidExistingConfig {
-                path: target.clone(),
-            })?
-            .to_owned(),
-        None => String::new(),
-    };
-    let existing_file = ConfigFile::parse(&existing_text).map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-    validate_safe_references(&existing_file).map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-    let mut candidate = existing_text.parse::<DocumentMut>().map_err(|_| {
-        UserConfigEditError::InvalidExistingConfig {
-            path: target.clone(),
-        }
-    })?;
-    let mut changes = Vec::new();
-    let mut collisions = Vec::new();
-    if let Some(table) = candidate
-        .as_table_mut()
-        .get_mut("providers")
-        .and_then(Item::as_table_like_mut)
-        .and_then(|providers| providers.get_mut(provider))
-        .and_then(Item::as_table_like_mut)
-    {
-        for field in [
+    prepare_removal(
+        user_dir.as_ref(),
+        &["providers", provider],
+        &[
             "credential",
             "credentials",
             "accounts",
             "api_key",
             "rotate_at_percent",
-        ] {
+        ],
+        "<disconnected>",
+    )
+}
+
+fn prepare_removal(
+    user_dir: &Path,
+    path: &[&str],
+    fields: &[&str],
+    proposed: &str,
+) -> Result<PreparedConfigEdit, UserConfigEditError> {
+    prepare_edit(user_dir, |root, changes, collisions| {
+        let mut table: &mut dyn TableLike = root;
+        for key in path {
+            let Some(child) = table.get_mut(key).and_then(Item::as_table_like_mut) else {
+                return Ok(());
+            };
+            table = child;
+        }
+        for field in fields {
             let Some(previous_item) = table.remove(field) else {
                 continue;
             };
-            let path = vec![
-                "providers".to_owned(),
-                provider.to_owned(),
-                field.to_owned(),
-            ];
+            let path: Vec<_> = path.iter().chain([field]).map(|s| s.to_string()).collect();
             let key = display_path(&path);
             let previous = safe_render(&path, &previous_item);
             changes.push(ConfigChange {
                 key: key.clone(),
                 previous: Some(previous.clone()),
-                proposed: "<disconnected>".to_owned(),
+                proposed: proposed.to_owned(),
             });
             collisions.push(ConfigCollision {
                 key,
                 existing: previous,
-                proposed: "<disconnected>".to_owned(),
+                proposed: proposed.to_owned(),
             });
         }
-    }
-    let candidate_text = candidate.to_string();
-    let candidate_file =
-        ConfigFile::parse(&candidate_text).map_err(|_| UserConfigEditError::InvalidCandidate)?;
-    validate_safe_references(&candidate_file)?;
-    Ok(PreparedConfigEdit {
-        target,
-        prior,
-        candidate: candidate_text.into_bytes(),
-        changes,
-        collisions,
+        Ok(())
     })
 }
 
@@ -644,9 +543,9 @@ fn remove_alternative_credential_fields(
         }
         let Some(provider_table) = candidate
             .get_mut("providers")
-            .and_then(Item::as_table_mut)
+            .and_then(Item::as_table_like_mut)
             .and_then(|providers| providers.get_mut(provider))
-            .and_then(Item::as_table_mut)
+            .and_then(Item::as_table_like_mut)
         else {
             continue;
         };
@@ -699,7 +598,7 @@ fn remove_alternative_credential_fields(
     };
     let Some(table) = candidate
         .get_mut("persistence")
-        .and_then(Item::as_table_mut)
+        .and_then(Item::as_table_like_mut)
     else {
         return;
     };
@@ -772,7 +671,7 @@ fn validate_safe_references(file: &ConfigFile) -> Result<(), UserConfigEditError
 }
 
 fn merge_table(
-    existing: &mut Table,
+    existing: &mut dyn TableLike,
     proposed: &Table,
     prefix: &mut Vec<String>,
     changes: &mut Vec<ConfigChange>,
@@ -782,18 +681,10 @@ fn merge_table(
         prefix.push(key.to_owned());
         match existing.get_mut(key) {
             Some(existing_item) => {
-                if existing_item.as_table().is_some() && proposed_item.as_table().is_some() {
-                    merge_table(
-                        existing_item
-                            .as_table_mut()
-                            .expect("the table shape was checked"),
-                        proposed_item
-                            .as_table()
-                            .expect("the table shape was checked"),
-                        prefix,
-                        changes,
-                        collisions,
-                    );
+                if let (Some(table), Some(patch)) =
+                    (existing_item.as_table_like_mut(), proposed_item.as_table())
+                {
+                    merge_table(table, patch, prefix, changes, collisions);
                 } else if !semantically_equal(existing_item, proposed_item) {
                     let path = display_path(prefix);
                     let previous = safe_render(prefix, existing_item);
@@ -808,7 +699,13 @@ fn merge_table(
                         existing: previous,
                         proposed: next,
                     });
-                    *existing_item = proposed_item.clone();
+                    let mut replacement = proposed_item.clone();
+                    if let (Some(old), Some(new)) =
+                        (existing_item.as_value(), replacement.as_value_mut())
+                    {
+                        *new.decor_mut() = old.decor().clone();
+                    }
+                    *existing_item = replacement;
                 }
             }
             None => {
@@ -985,6 +882,40 @@ fn sync_parent(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_credentials_can_be_replaced_and_removed_without_rewriting_siblings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(CONFIG_FILE);
+        let original = concat!(
+            "providers = { p = { kind='fake', credentials=['env:A','env:B'] } } # keep\r\n",
+            "persistence = {enabled=true, checkpoint_key_credential='env:OLD'} # κ",
+        );
+        fs::write(&path, original).unwrap();
+        let patch = ConfigFile::parse("providers.p.credential='env:NEW'").unwrap();
+        let edit = prepare_user_config_edit(directory.path(), &patch).unwrap();
+        assert_eq!(
+            edit.candidate_config().unwrap().providers["p"]
+                .credential
+                .as_deref(),
+            Some("env:NEW")
+        );
+        edit.commit(true).unwrap().accept();
+        prepare_checkpoint_key_source_removal(directory.path())
+            .unwrap()
+            .commit(true)
+            .unwrap()
+            .accept();
+        prepare_provider_credential_removal(directory.path(), "p")
+            .unwrap()
+            .commit(true)
+            .unwrap()
+            .accept();
+        let expected = original
+            .replace(", credentials=['env:A','env:B'] ", "")
+            .replace(", checkpoint_key_credential='env:OLD'", "");
+        assert_eq!(fs::read_to_string(path).unwrap(), expected);
+    }
 
     #[test]
     fn checkpoint_source_removal_is_redacted_comment_preserving_and_atomic() {

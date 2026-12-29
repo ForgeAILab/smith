@@ -82,6 +82,27 @@ fn repository(root: &Path) {
 }
 
 #[test]
+fn persisted_plugin_records_keep_values_and_error_locations() {
+    let (_temp, root) = fixture();
+    let store = PluginStore::new(&root);
+    let record = concat!(
+        "[plugins.'demo']\r\nname='demo'\r\nversion='1'\r\n",
+        "source = { kind='local', path='café' } # original\r\n",
+        "digest='abc'\r\ninstall_directory='plugins/demo'",
+    );
+    write(&root, "plugins/installed.toml", record);
+    let installed = store.list().unwrap();
+    assert_eq!(installed[0].source, local(Path::new("café")));
+    assert_eq!(installed[0].version.as_deref(), Some("1"));
+    let invalid = record.replace("'local'", "'unknown'");
+    write(&root, "plugins/installed.toml", &invalid);
+    let PluginError::TomlRead(error) = store.list().unwrap_err() else {
+        panic!("expected an invalid source kind");
+    };
+    assert_eq!(&invalid[error.span().unwrap()], "'unknown'");
+}
+
+#[test]
 fn prepare_writes_no_store_and_commit_installs_a_copy() {
     let (_source, source) = fixture();
     let (_state, state) = fixture();
