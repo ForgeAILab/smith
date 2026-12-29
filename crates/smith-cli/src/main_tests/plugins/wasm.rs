@@ -881,7 +881,11 @@ async fn module_complete_uses_current_route_and_accounts_module_usage() {
     assert!(side.reasoning.is_none());
     assert_eq!(side.max_output_tokens, Some(32));
     assert_eq!(side.messages.len(), 2);
-    assert_eq!(side.messages[0].joined_text(), "fixture system");
+    // The note on hidden keys comes first in every request, a module's too.
+    let system = side.messages[0].joined_text();
+    let (note, rest) = system.split_once('\n').expect("a note and the prompt");
+    assert!(note.starts_with("A [secret:NAME] stands for"), "{note}");
+    assert_eq!(rest, "fixture system");
     assert_eq!(side.messages[1].joined_text(), "fixture prompt");
     let snapshot = runtime.accounted_snapshot(&session);
     let records = snapshot.usage.records();
