@@ -808,6 +808,7 @@ pub async fn wire_delegation_with_wait_policy(
                 .tool_output_context
                 .child_reply_inline_bytes() as usize)
                 .clamp(1, MAX_CHILD_DELIVERY_INLINE_BYTES),
+            deliver_during_turn: true,
             ..DelegationConfig::default()
         },
     )?;

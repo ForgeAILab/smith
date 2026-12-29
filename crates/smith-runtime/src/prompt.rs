@@ -148,8 +148,8 @@ Delegate only a bounded, concrete subtask your profile permits. A child has narr
 authority and reports to you, not the user.\n\
 \n\
 While a child runs, do independent work, then end your response with no further tool calls. \
-Its outcome arrives automatically, only as a host message starting a later turn, unless \
-wait or result already returned it. Never write that message, announce an unreceived \
+Its outcome arrives automatically, only as a host message, between your steps or starting a \
+later turn, unless wait or result already returned it. Never write that message, announce an unreceived \
 completion, or guess what a child found. Use agent wait with timeout_ms only for a wake \
 deadline. It returns immediately; end your turn. On expiry continue, inspect or stop; \
 re-arm only for another deadline. Do not poll status, result or transcript for completion.\n\
@@ -179,7 +179,7 @@ const ULTRA: &str = "\
 Delegation without being asked is on. Hand independent parts of the work to subagents \
 when that saves time or improves the result. Do not work on a part you handed over. When \
 your own part is done, end your turn with one short line; do not think while you wait. \
-Their results start your next turn. The user's instructions take priority. Handle small \
+Their results reach you between your steps or start your next turn. The user's instructions take priority. Handle small \
 tasks yourself. Never let two agents edit the same files at once.";
 
 const PERSISTENT: &str = "\
@@ -554,7 +554,7 @@ pub fn dynamic_fragments(context: &DynamicPromptContext) -> Vec<ContextFragment>
         (
             "delegation",
             DELEGATION,
-            "smith-prompt-delegation-10",
+            "smith-prompt-delegation-11",
             context.delegation,
         ),
         (
@@ -566,7 +566,7 @@ pub fn dynamic_fragments(context: &DynamicPromptContext) -> Vec<ContextFragment>
         (
             "ultra",
             ULTRA,
-            "smith-prompt-ultra-1",
+            "smith-prompt-ultra-2",
             context.delegation && context.chatgpt_mode == Some(ChatGptMode::Ultra),
         ),
         (
@@ -1000,15 +1000,18 @@ mod tests {
     #[test]
     fn mode_sections_are_stable_exclusive_and_root_only() {
         let mut context = fully_capable();
-        for (mode, name, body) in [
-            (ChatGptMode::Ultra, "ultra", ULTRA),
-            (ChatGptMode::Persistent, "persistent", PERSISTENT),
+        for (mode, name, revision, body) in [
+            (ChatGptMode::Ultra, "ultra", 2, ULTRA),
+            (ChatGptMode::Persistent, "persistent", 1, PERSISTENT),
         ] {
             context.chatgpt_mode = Some(mode);
             let root = SmithPromptContributor::new(&context);
             let section = root.fragments().last().unwrap();
             assert_eq!(section.id.as_str(), format!("smith.prompt.{name}"));
-            assert_eq!(section.revision.as_str(), format!("smith-prompt-{name}-1"));
+            assert_eq!(
+                section.revision.as_str(),
+                format!("smith-prompt-{name}-{revision}")
+            );
             assert_eq!(section.cache_class, CacheClass::Stable);
             assert!(section.is_required());
             assert!(section.position.sequence < WEB_RESEARCH_SEQUENCE);

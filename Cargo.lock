@@ -30,7 +30,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "agent-runtime-ability",
  "agent-runtime-context",
@@ -56,7 +56,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-ability"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
@@ -68,7 +68,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-context"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
@@ -81,7 +81,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-core"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "agent-runtime-registry",
  "async-trait",
@@ -99,7 +99,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-lcm"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "agent-runtime-context",
  "agent-runtime-core",
@@ -113,7 +113,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-mcp"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "agent-runtime-ability",
  "agent-runtime-core",
@@ -130,7 +130,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-provider"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
@@ -150,7 +150,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-registry"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "serde",
 ]
@@ -158,7 +158,7 @@ dependencies = [
 [[package]]
 name = "agent-runtime-testkit"
 version = "0.17.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=df4f6e076613779ac66405e18d0eb797657a71b6#df4f6e076613779ac66405e18d0eb797657a71b6"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=a7dddbd89a6ae1e93660212858e1993e8af9f3a5#a7dddbd89a6ae1e93660212858e1993e8af9f3a5"
 dependencies = [
  "agent-runtime",
  "agent-runtime-core",

@@ -218,8 +218,9 @@ The numeric bounds and zero meanings are:
 It reports `armed`, `wake_after_ms`, `deadline` (Unix milliseconds), and `clamped`.
 The default is five minutes; positive durations have no minimum and are clamped
 to the configured maximum. Zero only checks status, including an armed timer.
-Re-arming replaces the timer. Completion or expiry starts a later turn
-automatically. The panel
+Re-arming replaces the timer. A finished child's result reaches a
+working parent between its steps; otherwise completion or expiry starts a later
+turn. The panel
 shows `monitor` with the wake time. Timers never repeat, survive restart, or
 extend headless process life; shutdown cancels them.
 

@@ -291,7 +291,7 @@ impl AgentWaitTimers {
         }
         let input = InternalTurnInput::new(
             format!(
-                "The single-use agent wait deadline elapsed. These children are still running:\n{}\nEach child's outcome will arrive as a host message in a later turn. Do any independent work, then end your response; do not predict, announce, or write an outcome yourself. Arm wait again only if you need another deadline; inspect or stop a child only when useful. Each activity counts the child's committed steps in its current task and sizes any response still streaming; agent transcript shows the committed steps.",
+                "The single-use agent wait deadline elapsed. These children are still running:\n{}\nEach child's outcome will arrive as a host message, between your steps or in a later turn. Do any independent work, then end your response; do not predict, announce, or write an outcome yourself. Arm wait again only if you need another deadline; inspect or stop a child only when useful. Each activity counts the child's committed steps in its current task and sizes any response still streaming; agent transcript shows the committed steps.",
                 Value::Array(expired.clone())
             ),
             InternalTurnSource {

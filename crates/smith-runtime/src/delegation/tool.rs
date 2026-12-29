@@ -238,8 +238,9 @@ pub(super) fn status_json(status: &ChildStatus) -> Value {
 
 /// What a started task's result tells the model to do next. A model that is
 /// told only "the result will be delivered" may write the delivery itself.
-const OUTCOME_PENDING_NOTE: &str = "The child's outcome will arrive as a host message in a \
-    later turn. Do any independent work, then end your response with no further tool calls. \
+const OUTCOME_PENDING_NOTE: &str = "The child's outcome will arrive as a host message, \
+    between your steps or in a later turn. Do any independent work, then end your response with \
+    no further tool calls. \
     Do not predict, announce, or write the outcome yourself.";
 
 fn wait_status_json(
@@ -393,8 +394,9 @@ impl Tool for AgentTool {
             resume continues an interrupted checkpoint. stop takes child_id; task_stop and \
             task_output are for shell tasks.";
         const DELIVERY: &str = "While a child runs, do independent work, then end your response \
-            with no further tool calls. A host message starts a later turn with the outcome or \
-            expired deadline, unless wait or result already returned the outcome. Never write \
+            with no further tool calls. A host message brings the outcome between your steps, \
+            or starts a later turn with it or an expired deadline, unless wait or result already \
+            returned the outcome. Never write \
             that message, predict findings, announce unreceived completion, or poll for it. \
             Copy artifact IDs exactly from tool results or host messages. A needs_input result \
             does not open user interface; decide whether to call root ask_user, then send the \

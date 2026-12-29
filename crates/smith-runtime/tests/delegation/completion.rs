@@ -363,6 +363,18 @@ impl Provider for SpawnReadAnswerProvider {
                 tokio::task::yield_now().await;
             }
         }
+        if self.read == "work" && step > 1 {
+            if wire.contains("delegation.child-completion") {
+                return answer("pong");
+            }
+            assert!(step < 200, "the result never reached the working parent");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            let mut events = tool_call_fragments(0, &format!("work-{step}"), "list", "{}");
+            events.push(ProviderStreamEvent::Finish {
+                reason: FinishReason::ToolCalls,
+            });
+            return Ok(Box::pin(futures_util::stream::iter(events)));
+        }
         let arguments = match (step, self.read) {
             (1, _) => serde_json::json!({"action": "spawn", "task": PONG_TASK_MARKER}),
             (2, _) => serde_json::json!({"action": "wait", "child_id": "child-1"}),
@@ -438,6 +450,64 @@ async fn assert_a_read_child_result_is_answered_once(read: &'static str, parent_
         "no automatic turn delivers the result again"
     );
 
+    session.shutdown().await.expect("a clean shutdown");
+}
+
+/// The parent keeps working, one listing per step, until the host shows it the
+/// child's result, and then answers.
+#[tokio::test]
+async fn a_working_parent_gets_the_result_between_its_steps() {
+    let fixture = Fixture::new();
+    let provider = Arc::new(SpawnReadAnswerProvider::new("work"));
+    let smith = Box::pin(factory::build_request(request(&fixture, provider.clone())))
+        .await
+        .expect("a root runtime");
+    let session = smith
+        .runtime()
+        .start_session(StartSession::new())
+        .await
+        .expect("a session");
+    let delegation = smith.delegation().expect("a delegation surface");
+    let _lifecycle = wire_delegation(&session, delegation)
+        .await
+        .expect("delegation wires once");
+    provider
+        .coordinator
+        .set(delegation.coordinator().unwrap().clone())
+        .unwrap();
+
+    session
+        .run(UserInput::text(PONG_PARENT_INPUT))
+        .await
+        .expect("the parent turn");
+    let calls = provider.parent_calls();
+    let parent: Vec<_> = provider
+        .requests()
+        .into_iter()
+        .filter(|request| {
+            serde_json::to_string(&request.messages)
+                .unwrap()
+                .contains(PONG_PARENT_INPUT)
+        })
+        .collect();
+    let [.., before, last] = parent.as_slice() else {
+        panic!("the parent worked in several steps")
+    };
+    assert!(
+        last.messages.starts_with(&before.messages),
+        "the delivery is appended, so the cached prefix survives"
+    );
+    assert!(last.messages.last().is_some_and(|message| {
+        message
+            .joined_text()
+            .contains("delegation.child-completion")
+    }),);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(
+        provider.parent_calls(),
+        calls,
+        "no later turn repeats the delivered result"
+    );
     session.shutdown().await.expect("a clean shutdown");
 }
 

@@ -36,6 +36,9 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod notification;
+pub use notification::ModuleNotification;
+
 pub use agent_runtime_core::event::{
     BudgetCategory, CacheOperationOutcome, CacheOperationReason, CacheState, ChildPhase,
     ChildRecoveryState, CompactionReason, EstimationConfidence, GoalUpdateCause, LimitKind,
@@ -574,6 +577,9 @@ pub enum SmithEventKind {
         question_ids: Vec<QuestionId>,
         sensitivity: InteractionSensitivity,
     },
+    ChildOutcomesDelivered {
+        children: Vec<ChildId>,
+    },
     ChildCompleted {
         child: ChildId,
         result: String,
@@ -621,44 +627,6 @@ impl From<serde_json::Error> for ClientProjectionError {
 
 /// Smith client event stream.
 pub type SmithEventStream = Pin<Box<dyn Stream<Item = SmithEvent> + Send>>;
-
-/// Bounded host notification, separate from canonical event sequence numbers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModuleNotification {
-    /// Root session receiving the notification.
-    pub session: String,
-    /// Installed plugin name, supplied by the host rather than guest text.
-    pub plugin: String,
-    /// Ordered untrusted notices, each at most 4096 bytes.
-    pub notices: Vec<String>,
-    /// Host diagnostic when this module's watcher schedule was stopped.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stopped_reason: Option<String>,
-}
-
-impl ModuleNotification {
-    /// Text for an immediate transcript notice.
-    pub fn display_text(&self) -> String {
-        let text = self.stopped_reason.as_ref().map_or_else(
-            || self.notices.join("\n"),
-            |reason| format!("watcher stopped: {reason}"),
-        );
-        let text: String = text
-            .chars()
-            .filter(|character| {
-                (!character.is_control() || matches!(*character, '\n' | '\t'))
-                    && !matches!(
-                        *character,
-                        '\u{200b}'..='\u{200f}'
-                            | '\u{202a}'..='\u{202e}'
-                            | '\u{2060}'..='\u{206f}'
-                            | '\u{feff}'
-                    )
-            })
-            .collect();
-        format!("{}: {text}", self.plugin)
-    }
-}
 
 /// Event adapter over one canonical Agent Runtime session.
 #[derive(Debug, Clone)]
@@ -1095,6 +1063,9 @@ mod tests {
                 request: InteractionRequestId::new("interaction"),
                 question_ids: vec![QuestionId::new("question")],
                 sensitivity: InteractionSensitivity::Public,
+            },
+            ChildOutcomesDelivered {
+                children: vec![ChildId::new("child")],
             },
             ChildCompleted {
                 child: ChildId::new("child"),
