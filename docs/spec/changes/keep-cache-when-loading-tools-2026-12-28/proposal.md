@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-28T21:48:06Z
-updated_at: 2026-12-28T23:11:37Z
+updated_at: 2026-12-29T01:22:56Z
 ---
 
 # Proposal: Load tools and start turns without losing the cache

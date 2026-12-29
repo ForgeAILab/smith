@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-28T21:48:06Z
-updated_at: 2026-12-28T23:11:37Z
+updated_at: 2026-12-29T01:22:56Z
 completed_at:
 ---
 
@@ -8,12 +8,12 @@ completed_at:
 
 - [x] Agent Runtime: return a model's own thinking from earlier turns, and pass
       the setting through every Smith provider wrapper.
-- [ ] Agent Runtime: add fixed-list loading with `registry_call`, unwrapped
+- [x] Agent Runtime: add fixed-list loading with `registry_call`, unwrapped
       before validation, approval, hooks, display and records.
 - [ ] Agent Runtime: send Anthropic tool loads as `tool_addition` blocks.
-- [ ] Return the schema from `registry_search` for an exact or single match.
-- [ ] Test each provider's requests: everything already sent stays identical
+- [x] Return the schema from `registry_search` for an exact or single match.
+- [x] Test each provider's requests: everything already sent stays identical
       after a load and after a new message.
-- [ ] Measure both cases live again on GLM-5.3, GPT-6.1 and GPT-6.3, and compare
+- [x] Measure both cases live again on GLM-5.3, GPT-6.1 and GPT-6.3, and compare
       failed calls over 20 runs.
-- [ ] Verify formatting, Clippy and all tests in both repositories.
+- [x] Verify formatting, Clippy and all tests in both repositories.
