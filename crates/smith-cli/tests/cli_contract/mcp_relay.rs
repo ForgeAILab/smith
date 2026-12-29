@@ -65,15 +65,43 @@ impl Fixture {
                 Ok((socket, _)) => {
                     // Accepted sockets inherit the listener's non-blocking flag on macOS and the BSDs.
                     socket.set_nonblocking(false).expect("blocking socket I/O");
-                    let timeout = Some(deadline.remaining("socket I/O"));
-                    socket.set_read_timeout(timeout).expect("read timeout");
-                    socket.set_write_timeout(timeout).expect("write timeout");
+                    socket
+                        .set_read_timeout(Some(Duration::from_millis(200)))
+                        .expect("read timeout");
+                    socket
+                        .set_write_timeout(Some(deadline.remaining("socket I/O")))
+                        .expect("write timeout");
                     return socket;
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(10));
                 }
                 Err(error) => panic!("accept failed: {error}"),
+            }
+        }
+    }
+}
+
+/// Reads a socket in short waits until the deadline.
+///
+/// On macOS a thread asleep in `recv` occasionally misses the peer's half-close,
+/// about once in a hundred runs under load, although the peer's `shutdown`
+/// succeeded. Asking again returns the end of input at once.
+struct Patient<S>(S, Deadline);
+
+impl<S: Read> Read for Patient<S> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            match self.0.read(buffer) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    self.1.remaining("socket input");
+                }
+                result => return result,
             }
         }
     }
@@ -252,7 +280,7 @@ fn stdin_bytes_reach_the_socket_unchanged() {
     let expected = payload();
     // The reader runs concurrently because this payload exceeds pipe and
     // socket buffers on platforms with small default capacities.
-    let received = collect(socket);
+    let received = collect(Patient(socket, relay.deadline));
     relay.write_stdin(&expected);
     drop(relay.stdin.take());
     let received = socket_io(
@@ -286,9 +314,11 @@ fn request_response_is_interactive_with_stdin_open() {
     let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n";
     let response = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
     relay.write_stdin(request);
+    let deadline = relay.deadline;
     let (socket, received, result) = relay.deadline.work("request line", move || {
         let mut received = Vec::new();
-        let result = BufReader::new(&mut socket).read_until(b'\n', &mut received);
+        let result =
+            BufReader::new(Patient(&mut socket, deadline)).read_until(b'\n', &mut received);
         (socket, received, result)
     });
     socket_io(result, "request line");
@@ -320,9 +350,10 @@ fn stdin_eof_half_closes_the_socket_and_drains_the_response() {
     let mut relay = fixture.relay();
     let mut socket = fixture.accept(relay.deadline);
     drop(relay.stdin.take());
+    let deadline = relay.deadline;
     let (socket, result) = relay.deadline.work("socket EOF", move || {
         let mut byte = [0_u8; 1];
-        let result = socket.read(&mut byte);
+        let result = Patient(&mut socket, deadline).read(&mut byte);
         (socket, result)
     });
     assert_eq!(socket_io(result, "socket EOF"), 0);
@@ -352,9 +383,10 @@ fn socket_close_with_unread_input_exits_cleanly() {
     let mut relay = fixture.relay();
     let mut socket = fixture.accept(relay.deadline);
     relay.write_stdin(b"input the server will not finish reading\n");
+    let deadline = relay.deadline;
     let (socket, byte, result) = relay.deadline.work("first input byte", move || {
         let mut byte = [0_u8; 1];
-        let result = socket.read_exact(&mut byte);
+        let result = Patient(&mut socket, deadline).read_exact(&mut byte);
         (socket, byte, result)
     });
     socket_io(result, "first input byte");
