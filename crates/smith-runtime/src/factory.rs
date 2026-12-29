@@ -163,6 +163,7 @@ use crate::rotation::{PoolCredentialSource, PooledProvider, SharedPool, StaticMe
 use crate::skills::{ResolvedSmithSkills, SkillIndexEntry, SmithSkillSources};
 use crate::summary::{
     SemanticSummaryRuntimePolicy, SmithProviderSummaryModel, SmithSemanticSummaryConfig,
+    SummaryModelWithFallback,
 };
 use crate::tool_output::ToolOutputContextPolicy;
 use crate::transport::{ReqwestTransport, TransportConfig};

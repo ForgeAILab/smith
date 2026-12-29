@@ -374,6 +374,7 @@ mod tests {
             state: None,
             usage: Arc::from([attempt(UsageSource::ProviderAttempt, 88_000)]),
             started_at: Timestamp(0),
+            planned_input_tokens: None,
             committed_at: Timestamp(1),
         };
         let patch = component.after_commit(&commit).await.unwrap();
@@ -422,6 +423,7 @@ mod tests {
             state: None,
             usage: Arc::from([]),
             started_at: Timestamp(0),
+            planned_input_tokens: None,
             committed_at: Timestamp(0),
         };
 

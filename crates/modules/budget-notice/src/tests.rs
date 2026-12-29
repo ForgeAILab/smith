@@ -134,6 +134,7 @@ async fn activates_when_semantic_summary_is_disabled_and_scales_threshold_for_sm
                     delta: UsageDelta::new().with(CounterKind::InputUncached, input_tokens),
                 }]),
                 started_at: Timestamp(0),
+                planned_input_tokens: None,
                 committed_at: Timestamp(1),
             };
             let state_patch = hook

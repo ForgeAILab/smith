@@ -149,26 +149,33 @@ fn prepare_summary_stage(
     if config.policy.input_budget_tokens == 0 {
         config.policy.input_budget_tokens = u64::from(limits.max_input_tokens);
     }
+    if config.policy.max_usage_tokens == 0 {
+        config.policy.max_usage_tokens =
+            config.policy.input_budget_tokens + u64::from(config.max_output_tokens);
+    }
     config.validate().map_err(FactoryError::Runtime)?;
     let store = request.artifact_store.clone().ok_or_else(|| {
         FactoryError::Runtime(RuntimeError::config(
             "semantic summaries require a protected artifact store for originals",
         ))
     })?;
-    let summary_model: Arc<dyn SummaryModel> = match config.model.clone() {
-        Some(model) => model,
-        None => Arc::new(
-            SmithProviderSummaryModel::new(
-                provider,
-                provider_name.to_owned(),
-                model.clone(),
-                clock,
-                config.max_output_tokens,
-                config.timeout_ms,
-            )
-            .map_err(FactoryError::Runtime)?
-            .with_instructions(config.instructions.clone()),
-        ),
+    let session_model = SmithProviderSummaryModel::new(
+        provider,
+        provider_name.to_owned(),
+        model.clone(),
+        clock,
+        config.max_output_tokens,
+        config.timeout_ms,
+    )
+    .map(|model| Arc::new(model.with_instructions(config.instructions.clone())));
+    let summary_model: Arc<dyn SummaryModel> = match (config.model.clone(), session_model) {
+        (Some(configured), Ok(session)) => Arc::new(SummaryModelWithFallback {
+            configured,
+            session,
+        }),
+        // A session on an installed agent has no model to fall back to.
+        (Some(configured), Err(_)) => configured,
+        (None, session) => session.map_err(FactoryError::Runtime)?,
     };
     // The standard adapter is bound to the active run provider. A custom
     // summary adapter is an independent route and must carry the explicit
