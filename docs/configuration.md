@@ -216,12 +216,11 @@ The numeric bounds and zero meanings are:
 
 `agent.wait` returns immediately, arming a single-use timer for a running child.
 It reports `armed`, `wake_after_ms`, `deadline` (Unix milliseconds), and `clamped`.
-The default is five minutes; positive durations have no minimum and are clamped
-to the configured maximum. Zero only checks status, including an armed timer.
-Re-arming replaces the timer. A finished child's result reaches a
-working parent between its steps; otherwise completion or expiry starts a later
-turn. The panel
-shows `monitor` with the wake time. Timers never repeat, survive restart, or
+The default is five minutes; positive durations are clamped to the configured
+maximum. Zero only checks status, including an armed timer.
+Re-arming replaces it. Completion joins the running turn or starts one;
+expiry starts one. The panel shows `monitor`
+with the wake time. Timers never repeat, survive restart, or
 extend headless process life; shutdown cancels them.
 
 Expiry admits one `delegation.wait-timeout` turn once any running turn ends;

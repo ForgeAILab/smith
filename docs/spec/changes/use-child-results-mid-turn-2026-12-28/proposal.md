@@ -20,6 +20,8 @@ subagents took 47 minutes.
   result is appended after the main agent's next tool step.
 - The guidance says so. The main agent still ends its turn when it has nothing
   else to do.
+- The main agent is told to build on a report instead of reading its sources
+  again. In the measured runs it re-read all three subagents' files.
 - `child_outcomes_delivered` becomes a Smith client event.
 
 ## Not Included

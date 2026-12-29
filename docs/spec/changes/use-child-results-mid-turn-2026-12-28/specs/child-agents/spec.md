@@ -42,6 +42,11 @@ should be tried. The guidance SHALL NOT quote the host's delivery sentinels
 (the child-completion prefix or internal-turn source kinds), so that those
 strings keep identifying genuine host messages.
 
+The guidance SHALL tell the parent to build on a child's report without reading its
+sources again, to check only a claim that looks wrong, conflicts with another, or
+carries a change it is about to make, and to review the diff and run the checks
+once when a child changed files.
+
 #### Scenario: The parent has no independent work remaining
 
 - **GIVEN** a child is still running and no independent parent work remains

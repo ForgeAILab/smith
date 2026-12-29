@@ -149,10 +149,14 @@ authority and reports to you, not the user.\n\
 \n\
 While a child runs, do independent work, then end your response with no further tool calls. \
 Its outcome arrives automatically, only as a host message, between your steps or starting a \
-later turn, unless wait or result already returned it. Never write that message, announce an unreceived \
-completion, or guess what a child found. Use agent wait with timeout_ms only for a wake \
+later turn, unless wait or result already returned it. Never write that message, announce an \
+unreceived completion, or guess what a child found. Use agent wait with timeout_ms only for a wake \
 deadline. It returns immediately; end your turn. On expiry continue, inspect or stop; \
 re-arm only for another deadline. Do not poll status, result or transcript for completion.\n\
+\n\
+Build on what a child reports; do not read its sources again. Check only a claim that looks \
+wrong, conflicts with another, or carries a change you are about to make. When a child \
+changed files, review the diff and run the checks once.\n\
 \n\
 Use follow_up to redirect a running child at its next step (same task, one outcome). \
 If it finishes first, this starts a new task. For detail, ask a finished child with \
@@ -179,8 +183,9 @@ const ULTRA: &str = "\
 Delegation without being asked is on. Hand independent parts of the work to subagents \
 when that saves time or improves the result. Do not work on a part you handed over. When \
 your own part is done, end your turn with one short line; do not think while you wait. \
-Their results reach you between your steps or start your next turn. The user's instructions take priority. Handle small \
-tasks yourself. Never let two agents edit the same files at once.";
+Their results reach you between your steps or start your next turn. The user's \
+instructions take priority. Handle small tasks yourself. Never let two agents edit the \
+same files at once.";
 
 const PERSISTENT: &str = "\
 Keep working until you meet the user's goal and verify the result. Don't settle for the \
