@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-29T06:35:08Z
-updated_at: 2026-12-29T06:35:08Z
+updated_at: 2026-12-29T06:38:39Z
 completed_at:
 ---
 
@@ -16,12 +16,6 @@ completed_at:
 - [ ] 2.3 Know which models can hear
 - [ ] 2.4 The tool row, `@clip.mp4`, and `smith -p --video`
 
-## 3. Native
+## 3. Checks
 
-- [ ] 3.1 `video_read` in client mode for `openai-responses`
-- [ ] 3.2 The `video` setting
-
-## 4. Checks
-
-- [ ] 4.1 Live: the talking clip on `visual`, `sol` and GLM with a vision model
-- [ ] 4.2 Live: native with an API key
+- [ ] 3.1 Live: the talking clip on `visual`, `sol` and GLM with a vision model

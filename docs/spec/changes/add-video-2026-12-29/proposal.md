@@ -1,13 +1,14 @@
 ---
 created_at: 2026-12-29T06:35:08Z
-updated_at: 2026-12-29T06:35:08Z
+updated_at: 2026-12-29T06:38:39Z
 ---
 
 # Proposal: Let the agent watch and hear a video
 
 Status: direction from the owner on 2026-12-29: "visual should support video
 natively", "we still want to support like codex login and api ... user can choose
-to use native or something like that".
+to use native or something like that". Later the same day: "just stick with the
+chatgpt login for now", so the native part waits.
 
 ## Why
 
@@ -33,22 +34,18 @@ What was measured on 2026-12-29:
 - **A tool for every model that sees pictures.** `video_view` returns frames with
   their times, and sound when the model can hear. This is what a ChatGPT login,
   Claude, Gemini, and others get.
-- **Native where the connection has it.** With an OpenAI API key, GPT-6.3 Astra gets
-  OpenAI's `video_read` in client mode: OpenAI's model asks, Smith's cutter answers.
-- **A choice.** `video = "auto"` uses native where it exists and the tool elsewhere.
-  `"native"`, `"tool"` and `false` pick one or none.
 - agent-runtime learns to carry sound in messages and tool results.
 
 ## Not Included
 
+- OpenAI's native `video_read`, which needs an API key. In its client mode the same
+  cutter could answer it later, with a setting to choose between the two.
 - Uploading videos, web links, and editing or making videos.
 - Gemini's own video input. The tool covers it first.
 - Shipping `ffmpeg`. Without it the tool says how to install it.
 
 ## Impact
 
-- Affected specs: `tool-execution`, `configuration`; in agent-runtime
+- Affected specs: `tool-execution`; in agent-runtime
   `provider-adapters` and `context-management`.
-- Order: sound in agent-runtime, the tool, then native.
-- Native needs an OpenAI API key, or a provider that passes `video_read` on, for a
-  live test. The owner has no OpenAI key configured.
+- Order: sound in agent-runtime, then the tool.
