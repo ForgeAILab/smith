@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-29T05:00:46Z
-updated_at: 2026-12-29T05:00:46Z
+updated_at: 2026-12-29T05:45:07Z
 ---
 
 # Proposal: Give a working agent its subagents' results

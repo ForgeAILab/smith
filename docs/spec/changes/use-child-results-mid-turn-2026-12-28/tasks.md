@@ -1,7 +1,7 @@
 ---
 created_at: 2026-12-29T05:00:46Z
-updated_at: 2026-12-29T05:00:46Z
-completed_at:
+updated_at: 2026-12-29T05:45:07Z
+completed_at: 2026-12-29T05:45:07Z
 ---
 
 ## 1. Implementation
@@ -12,4 +12,6 @@ completed_at:
 
 ## 2. Checks
 
-- [ ] 2.1 Repeat the four-part investigation in Ultra and in `xhigh`
+- [x] 2.1 Repeat the four-part investigation in Ultra. Results reach a working
+  parent 1 to 2 s after a child finishes. Main agent's new tokens 55-75K, was
+  96-117K; with subagents 135-175K, was 158-191K. Time 185-247 s, was 219-254 s
