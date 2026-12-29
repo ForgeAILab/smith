@@ -36,6 +36,11 @@ the artifact reference and the `artifact.read` offset where the text continues.
 In a text `read` result, each line number ends with a tab. For an `edit`, copy
 only the text after that first tab, including any spaces or tabs that follow it.
 
+`video_view` packs up to 12 timestamped frames into one image. Each sheet
+counts as **one** image in `context.inline_images`, so a default overview
+uses one slot and even a 48-frame result uses at most four. Higher `size`
+values can cost more image tokens and fit fewer frames per sheet.
+
 Automatic child deliveries and `agent wait` use a 4 KiB report cut-off,
 bounded by `context.tool_output_inline_bytes` or
 `limits.tool_output_limit_bytes` when either is smaller. Replies that fit

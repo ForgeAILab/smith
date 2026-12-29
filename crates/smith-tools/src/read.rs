@@ -16,8 +16,8 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::support::{
-    MAX_READ_BYTES, display_path, invalid, optional_usize, prepare_path_argument, read_bounded,
-    require_str, resolve,
+    MAX_READ_BYTES, WorkspaceMedia, display_path, invalid, optional_usize, prepare_path_argument,
+    read_bounded, require_str, resolve,
 };
 
 /// How many lines a read returns when the caller does not say.
@@ -113,13 +113,18 @@ impl Tool for ReadTool {
             return Err(invalid("`limit` must be at least 1"));
         }
 
-        if let Some(image) = crate::support::prepare_workspace_image(
+        let media = crate::support::prepare_workspace_media(
             crate::support::project_workspace(ctx)?.clone(),
             &path,
             &self.image_limits,
         )
-        .await?
-        {
+        .await?;
+        if matches!(media, WorkspaceMedia::Video) {
+            return Err(invalid(
+                "Video cannot be shown as text. Use video_view with this path.",
+            ));
+        }
+        if let WorkspaceMedia::Image(image) = media {
             let description = image.describe(&display_path(ctx, &path));
             return Ok(ToolOutcome {
                 value: json!({"path": display_path(ctx, &path)}),

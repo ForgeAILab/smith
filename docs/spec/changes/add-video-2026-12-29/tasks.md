@@ -6,10 +6,10 @@ completed_at:
 
 ## 1. The tool, with pictures
 
-- [ ] 1.1 The cutter: metadata, frames for a range at a rate and size, sheets
-- [ ] 1.2 `video_view` in the read-only tool set, with limits for frames, bytes and time
-- [ ] 1.3 Finding it: keywords, the refusal of `read`, `@clip.mp4`
-- [ ] 1.4 The tool row, docs, and tests
+- [x] 1.1 The cutter: metadata, frames for a range at a rate and size, sheets
+- [x] 1.2 `video_view` in the read-only tool set, with limits for frames, bytes and time
+- [x] 1.3 Finding it: keywords, the refusal of `read`, `@clip.mp4`
+- [x] 1.4 The tool row, docs, and tests
 
 ## 2. Sound
 

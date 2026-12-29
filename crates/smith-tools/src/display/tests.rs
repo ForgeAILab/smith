@@ -878,3 +878,19 @@ fn a_call_through_the_registry_displays_as_the_tool_that_ran() {
     let malformed = call("registry.call", serde_json::json!({"id": "tool:web_fetch"}));
     assert_eq!(*super::executed_call(&malformed), malformed);
 }
+
+#[test]
+fn video_view_projects_only_path_and_numeric_options() {
+    assert_eq!(
+        invocation(
+            "video_view",
+            json!({"path":"a.mp4","start":0,"end":2.5,"fps":10,"size":512,"extra":"PRIVATE"})
+        ),
+        "View Video(a.mp4 · from 0s · to 2.5s · 10 fps · 512 px)"
+    );
+    assert_eq!(tool_display_label("video_view"), Some("View Video"));
+    assert!(has_tool_call_display_schema("video_view"));
+    assert!(
+        project_tool_call_display("video_view", &json!({"path":"a", "fps":"private"})).is_none()
+    );
+}

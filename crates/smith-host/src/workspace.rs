@@ -280,6 +280,18 @@ impl ProjectWorkspace {
         path: impl AsRef<Path>,
         max_bytes: usize,
     ) -> Result<Vec<u8>, RuntimeError> {
+        let path = path.as_ref();
+        let mut bytes = Vec::new();
+        self.open_read(path)?
+            .take(max_bytes as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|err| workspace_io("read", path, err))?;
+        Ok(bytes)
+    }
+
+    /// Opens a regular file for a reader that needs a seekable, read-only handle.
+    /// Pass the handle, not the presentation path, across process boundaries.
+    pub fn open_read(&self, path: &Path) -> Result<std::fs::File, RuntimeError> {
         let relative = self.relative_path(path)?;
         let file = self
             .open_file(&relative)
@@ -293,11 +305,7 @@ impl ProjectWorkspace {
                 self.display_path(&relative).display()
             )));
         }
-        let mut bytes = Vec::new();
-        file.take(max_bytes as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|err| workspace_io("read", &self.display_path(&relative), err))?;
-        Ok(bytes)
+        Ok(file.into_std())
     }
 
     /// Reads a file when present, distinguishing an absent leaf from other

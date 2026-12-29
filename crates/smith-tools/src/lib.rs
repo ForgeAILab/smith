@@ -7,6 +7,7 @@
 //! | Tool | Effects |
 //! | --- | --- |
 //! | [`ReadTool`] | read-only |
+//! | [`VideoViewTool`] | read-only |
 //! | [`ListTool`] | read-only |
 //! | [`SearchTool`] | read-only |
 //! | [`EditTool`] | writes |
@@ -48,6 +49,8 @@ pub mod shell;
 pub mod support;
 pub mod task_output;
 pub mod task_stop;
+mod video;
+pub mod video_view;
 
 #[cfg(test)]
 mod testing;
@@ -79,6 +82,7 @@ pub use search::SearchTool;
 pub use shell::{HOST_SHELL_RESOURCE_KIND, ShellTool};
 pub use task_output::{BACKGROUND_TASK_RESOURCE_KIND, TaskOutputTool};
 pub use task_stop::TaskStopTool;
+pub use video_view::VideoViewTool;
 
 use std::sync::Arc;
 
@@ -89,7 +93,7 @@ use agent_runtime_core::tool::Tool;
 pub struct BuiltInToolOptions {
     /// Session-owned background-task host for `shell`, `task_output`, and `task_stop`.
     pub background: Arc<dyn background::BackgroundTaskHost>,
-    /// Active provider image ingestion limits for `read`.
+    /// Active provider image ingestion limits for `read` and `video_view`.
     pub image_limits: ImageLimits,
     /// Inherited credential environment variable names removed from spawned shell children.
     pub scrubbed_env_vars: Arc<[String]>,
@@ -132,7 +136,8 @@ impl BuiltInToolOptions {
 pub(crate) fn built_in(options: BuiltInToolOptions) -> Vec<Arc<dyn Tool>> {
     let background = options.background;
     vec![
-        Arc::new(ReadTool::new(options.image_limits)),
+        Arc::new(ReadTool::new(options.image_limits.clone())),
+        Arc::new(VideoViewTool::new(options.image_limits)),
         Arc::new(ListTool),
         Arc::new(SearchTool),
         Arc::new(EditTool),
@@ -188,7 +193,8 @@ pub fn read_only() -> Vec<Arc<dyn Tool>> {
 /// Read-only tools with the active model provider's image limits.
 pub fn read_only_with_image_limits(image_limits: ImageLimits) -> Vec<Arc<dyn Tool>> {
     vec![
-        Arc::new(ReadTool::new(image_limits)),
+        Arc::new(ReadTool::new(image_limits.clone())),
+        Arc::new(VideoViewTool::new(image_limits)),
         Arc::new(ListTool),
         Arc::new(SearchTool),
     ]
@@ -206,6 +212,7 @@ mod tests {
             names,
             [
                 "read",
+                "video_view",
                 "list",
                 "search",
                 "edit",

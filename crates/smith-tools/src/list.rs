@@ -34,28 +34,26 @@ impl Tool for ListTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "list",
-            "List files and directories in the project. Set `recursive` to walk the \
-             tree. Hidden paths and common build directories (.git, target, \
-             node_modules) are skipped unless `all` is set.",
+            "List files and directories. Use `all` for hidden and build paths (.git, target, node_modules).",
             json!({
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Directory to list, relative to the project or absolute. Defaults to the project root. External paths require permission, granted automatically in allow-all/YOLO runs."
+                        "description": "Directory, project-relative or absolute (default: project root). External paths require permission; automatic in allow-all/YOLO."
                     },
                     "recursive": {
                         "type": "boolean",
-                        "description": "Walk subdirectories. Defaults to false."
+                        "default": false
                     },
                     "all": {
                         "type": "boolean",
-                        "description": "Include hidden and common build-directory entries. Defaults to false."
+                        "default": false
                     },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Maximum entries to return. Defaults to 500."
+                        "default": 500
                     }
                 },
                 "additionalProperties": false

@@ -114,6 +114,7 @@ async fn plan_profile_narrows_the_live_tool_view_despite_widening_instructions()
         smith.policy().tools,
         [
             "read",
+            "video_view",
             "list",
             "search",
             // `task_output` is read-only and survives the posture filter;
@@ -204,6 +205,22 @@ async fn the_core_tools_reach_the_first_request_whatever_the_prompt_says() {
         assert!(
             !names.iter().any(|name| name == "agent"),
             "capabilities outside the core still arrive by discovery: {names:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn video_is_available_on_the_first_request_by_subject_or_file_extension() {
+    let fixture = Fixture::new(FAKE_CONFIG);
+    for prompt in [
+        "Describe the video",
+        "clip.mp4",
+        "What happens in @recording.webm?",
+    ] {
+        let names = provider_tool_names_for(&fixture, prompt).await;
+        assert!(
+            names.iter().any(|n| n == "video_view"),
+            "{prompt}: {names:?}"
         );
     }
 }
@@ -416,4 +433,96 @@ async fn live_factory_emits_registry_view_retrieval_activation_and_context_lifec
     ] {
         assert!(present, "the live factory emitted no {name}: {events:?}");
     }
+}
+
+#[tokio::test]
+async fn plan_video_view_sends_the_sheet_on_the_next_request() {
+    use agent_runtime_core::content::ContentPart;
+    use std::process::Command;
+
+    for bin in ["ffmpeg", "ffprobe"] {
+        if Command::new(bin).arg("-version").output().is_err() {
+            eprintln!("skipping video runtime test: {bin} is not installed");
+            return;
+        }
+    }
+    let config = FAKE_CONFIG
+        .replace(
+            "model = \"example-model\"",
+            "model = \"example-model\"\nposture = \"plan\"",
+        )
+        .replace(
+            "max_output_tokens = 4096",
+            "max_output_tokens = 4096\ninput_modalities = [\"text\", \"image\"]",
+        )
+        .replace("allow-all", "ask");
+    let fixture = Fixture::new(&config);
+    assert!(
+        Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x90:rate=4:duration=180",
+                "-c:v",
+                "mpeg4"
+            ])
+            .arg(fixture.project.path().join("clip.mp4"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut call = tool_call_fragments(0, "overview", "video_view", r#"{"path":"clip.mp4"}"#);
+    call.push(ProviderStreamEvent::Finish {
+        reason: FinishReason::ToolCalls,
+    });
+    let provider = Arc::new(FakeProvider::new(
+        "example-model",
+        Capabilities::basic_streaming(),
+        vec![
+            ScriptedStream::new(call),
+            ScriptedStream::new(agent_runtime_testkit::scenarios::stop_events("seen")),
+        ],
+    ));
+    let runtime = RuntimeRequest {
+        workspace: Some(Arc::new(
+            ProjectWorkspace::new(fixture.project.path()).unwrap(),
+        )),
+        provider: Some(provider.clone()),
+        approval: Some(Arc::new(agent_runtime_core::approval::DenyAll)),
+        ..RuntimeRequest::new(fixture.config(), HostSurface::Headless)
+    };
+    let smith = factory::build_request(runtime).await.unwrap();
+    let session = smith
+        .runtime()
+        .start_session(StartSession::new())
+        .await
+        .unwrap();
+    session
+        .run(UserInput::text("Describe clip.mp4"))
+        .await
+        .unwrap();
+    session.shutdown().await.unwrap();
+    let requests = provider.requests();
+    assert!(requests[0].tools.iter().any(|s| s.name == "video_view"));
+    let result = requests[1].messages.last().unwrap();
+    let [ContentPart::ToolResult(block)] = result.content.as_slice() else {
+        panic!("missing tool result")
+    };
+    let [ContentPart::Image { url, .. }, ContentPart::Text { text }] = block.content.as_slice()
+    else {
+        panic!("missing video sheet: {:?}", block.content.first())
+    };
+    assert_eq!(
+        smith_tools::describe_image_url(url).dimensions,
+        Some((962, 723))
+    );
+    assert!(text.starts_with("180s · 160×90 · sound: no"), "{text}");
+    assert!(text.contains("3 columns × 4 rows): 0,"), "{text}");
+    let times = text.lines().last().unwrap().split_once(": ").unwrap().1;
+    assert_eq!(times.split(", ").count(), 12);
+    assert!(times.rsplit(", ").next().unwrap().parse::<f64>().unwrap() > 175.0);
 }

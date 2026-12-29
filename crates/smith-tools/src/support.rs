@@ -236,6 +236,25 @@ pub async fn prepare_workspace_image(
     path: &Path,
     limits: &crate::ImageLimits,
 ) -> Result<Option<crate::PreparedImage>, RuntimeError> {
+    match prepare_workspace_media(workspace, path, limits).await? {
+        WorkspaceMedia::Image(image) => Ok(Some(image)),
+        _ => Ok(None),
+    }
+}
+
+pub(crate) enum WorkspaceMedia {
+    Image(crate::PreparedImage),
+    Video,
+    Other,
+}
+
+/// Reuse the image signature read for `read`'s video guidance. Attachments
+/// only need the image and keep the normal path-only binary fallback.
+pub(crate) async fn prepare_workspace_media(
+    workspace: ProjectWorkspace,
+    path: &Path,
+    limits: &crate::ImageLimits,
+) -> Result<WorkspaceMedia, RuntimeError> {
     let path = path.to_owned();
     let limits = limits.clone();
     tokio::task::spawn_blocking(move || {
@@ -247,7 +266,11 @@ pub async fn prepare_workspace_image(
                 | image::ImageFormat::Gif
                 | image::ImageFormat::WebP)
         ) {
-            return Ok(None);
+            return Ok(if crate::video::looks_like_video(&path, &prefix) {
+                WorkspaceMedia::Video
+            } else {
+                WorkspaceMedia::Other
+            });
         }
         let read = workspace
             .read_bounded(
@@ -262,8 +285,8 @@ pub async fn prepare_workspace_image(
                 }
             })?;
         match crate::prepare_image(&read.bytes, &limits) {
-            Ok(image) => Ok(Some(image)),
-            Err(crate::ImageInputError::NotAnImage) => Ok(None),
+            Ok(image) => Ok(WorkspaceMedia::Image(image)),
+            Err(crate::ImageInputError::NotAnImage) => Ok(WorkspaceMedia::Other),
             Err(error) => Err(invalid(error.to_string())),
         }
     })

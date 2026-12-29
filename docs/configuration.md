@@ -390,6 +390,27 @@ new declaration claiming the same name is an error—Smith never picks one by
 map or file order. Existing `[profiles]` without the new fields remain
 main-only build profiles.
 
+## Local video
+
+Mention a video or attach `@clip.mp4` to name it without sending the file.
+`video_view` uses `ffmpeg` and `ffprobe` from PATH (install FFmpeg with
+`brew install ffmpeg` or `apt install ffmpeg`). It works in plan mode and
+read-only children, with the same path approvals as `read`.
+
+- `{"path":"clip.mp4"}` gives duration, display dimensions, whether there is
+  a sound track, and an overview of 12 frames. Sound is not sent.
+- `{"path":"clip.mp4","start":5,"end":7,"fps":10,"size":480}` takes a
+  closer look from 5 seconds up to, but not including, 7. Without `fps`,
+  the overview spans the requested range. `size` is the longer side of
+  one frame in pixels (default 320, range 1–2048).
+
+Each image holds up to 12 frames in reading order. The accompanying text
+lists their actual timestamps; short or low-rate clips can have fewer
+frames. Larger frames may need more sheets to fit the serving provider.
+A call returns at most four sheets (48 frames); use the reported `start`
+for the next call if the result stops early. For a timeout, ask for a
+shorter range.
+
 ## Vision model for text-only agents
 
 A vision model answers questions about images for a text-only main model.

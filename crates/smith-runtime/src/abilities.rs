@@ -149,6 +149,10 @@ fn keywords(name: &str) -> Vec<&'static str> {
             "repository",
             "review",
         ],
+        "video_view" => vec![
+            "video", "videos", "clip", "footage", "frames", "watch", "mp4", "m4v", "mov", "mkv",
+            "webm", "avi", "mpeg", "mpg", "flv", "wmv", "ogv", "3gp",
+        ],
         "list" => vec![
             "list",
             "browse",
@@ -253,6 +257,7 @@ fn keywords(name: &str) -> Vec<&'static str> {
 fn affordances(name: &str, permissions: &[Permission]) -> Vec<String> {
     let curated: Vec<&'static str> = match name {
         "read" => vec!["file-content-read", "file-read"],
+        "video_view" => vec!["video-view", "file-read"],
         "list" => vec!["directory-list", "file-read"],
         "search" => vec!["file-search", "file-read"],
         "edit" => vec!["file-edit", "file-read", "file-write", "file-create"],
@@ -423,6 +428,7 @@ mod tests {
             catalog.names(),
             [
                 "read",
+                "video_view",
                 "list",
                 "search",
                 "edit",
@@ -440,6 +446,7 @@ mod tests {
 
         let expected_risk = [
             ("read", RiskLevel::Low),
+            ("video_view", RiskLevel::Low),
             ("list", RiskLevel::Low),
             ("search", RiskLevel::Low),
             // `edit` reaches `High` because its upper bound now includes
@@ -493,6 +500,10 @@ mod tests {
             .collect();
         assert_eq!(
             permission_sets["read"],
+            BTreeSet::from([Permission::FsRead])
+        );
+        assert_eq!(
+            permission_sets["video_view"],
             BTreeSet::from([Permission::FsRead])
         );
         assert_eq!(

@@ -154,7 +154,10 @@ impl ToolCallDisplay {
 /// and the canonical relative components as its segments. Other tools retain
 /// their absolute/opaque security-resource display in the caller.
 pub fn approval_path_display(prepared: &PreparedToolCall) -> Option<String> {
-    if !matches!(prepared.tool(), "read" | "list" | "search" | "edit") {
+    if !matches!(
+        prepared.tool(),
+        "read" | "video_view" | "list" | "search" | "edit"
+    ) {
         return None;
     }
     let SecurityResource::Filesystem { segments, .. } = prepared.resource() else {
@@ -175,6 +178,7 @@ pub fn project_tool_call_display(name: &str, arguments: &Value) -> Option<ToolCa
     let arguments = arguments.as_object()?;
     match name {
         "read" => project_read(arguments),
+        "video_view" => project_video_view(arguments),
         "list" => project_list(arguments),
         "search" => project_search(arguments),
         "edit" => project_edit(arguments),
@@ -210,6 +214,7 @@ pub fn tool_display_label(name: &str) -> Option<&'static str> {
     match name {
         "shell" => Some("Bash"),
         "read" => Some("Read"),
+        "video_view" => Some("View Video"),
         "edit" => Some("Update"),
         "search" => Some("Search"),
         "list" => Some("List"),
@@ -232,6 +237,7 @@ pub fn has_tool_call_display_schema(name: &str) -> bool {
     matches!(
         name,
         "read"
+            | "video_view"
             | "list"
             | "search"
             | "edit"
@@ -261,6 +267,28 @@ fn project_read(arguments: &Map<String, Value>) -> Option<ToolCallDisplay> {
         qualifiers.push(format!("limit {limit}"));
     }
     Some(display("Read", target, qualifiers))
+}
+
+fn project_video_view(arguments: &Map<String, Value>) -> Option<ToolCallDisplay> {
+    let target = required_target(arguments, "path")?;
+    let mut qualifiers = Vec::new();
+    for (key, prefix, unit) in [
+        ("start", "from ", "s"),
+        ("end", "to ", "s"),
+        ("fps", "", " fps"),
+    ] {
+        if let Some(value) = arguments.get(key) {
+            let n = value.as_f64()?;
+            if n < 0.0 || (key == "fps" && n == 0.0) {
+                return None;
+            }
+            qualifiers.push(format!("{prefix}{value}{unit}"));
+        }
+    }
+    if let Some(size) = optional_positive_integer(arguments, "size")? {
+        qualifiers.push(format!("{size} px"));
+    }
+    Some(display("View Video", target, qualifiers))
 }
 
 fn project_list(arguments: &Map<String, Value>) -> Option<ToolCallDisplay> {

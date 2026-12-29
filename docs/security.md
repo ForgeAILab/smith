@@ -51,6 +51,13 @@ environment policy by digest without reproducing command text. Every shell
 invocation gets a process group, deadline, bounded output, and group
 cancellation.
 
+`video_view` is a filesystem read, not shell access. Smith runs the installed
+`ffprobe` and `ffmpeg` directly on the same read-only handle via `/dev/fd/0`.
+Only the file protocol and a fixed set of video containers are allowed, not
+playlists. Decoder output goes through bounded pipes, with a 60-second call
+limit and cancellation. Smith writes no frames to disk and sends the model
+only the prepared sheets and a text description, never the video file.
+
 An approval shows the exact resource, material arguments or patch, typed
 permissions, broad-authority warnings, fingerprint, and deadline. `y`/`a`
 authorize only the immutable prepared evidence. Any argument edit requires

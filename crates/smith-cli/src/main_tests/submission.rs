@@ -252,16 +252,25 @@ async fn prepared_binary_attachment_is_sent_as_its_path() {
         b"PK\x03\x04\x00\x00ARCHIVE_BYTES",
     )
     .unwrap();
+    std::fs::write(
+        project.path().join("clip.mp4"),
+        b"\0\0\0\x18ftypVIDEO_BYTES",
+    )
+    .unwrap();
     let mut app = App::new("example-model", project.path().display().to_string());
     app.set_resources(RuntimeResources {
-        files: vec![ResourceEntry::new(
-            "file:course-package.zip",
-            "course-package.zip",
-            "workspace file",
-        )],
+        files: vec![
+            ResourceEntry::new("file:clip.mp4", "clip.mp4", "workspace file"),
+            ResourceEntry::new(
+                "file:course-package.zip",
+                "course-package.zip",
+                "workspace file",
+            ),
+        ],
         ..RuntimeResources::default()
     });
-    app.composer.replace("unpack @course-package.zip");
+    app.composer
+        .replace("unpack @course-package.zip and watch @clip.mp4");
     let Some(Action::Submit { submission, .. }) =
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
     else {
@@ -274,7 +283,7 @@ async fn prepared_binary_attachment_is_sent_as_its_path() {
     )
     .await
     .expect("a binary attachment is sent as a path");
-    assert_eq!(input.parts.len(), 2);
+    assert_eq!(input.parts.len(), 3);
     let wire = serde_json::to_string(&input).expect("input wire");
     assert!(wire.contains("unpack @course-package.zip"), "{wire}");
     assert!(
@@ -283,4 +292,9 @@ async fn prepared_binary_attachment_is_sent_as_its_path() {
     );
     assert!(!wire.contains("prepared_read"), "{wire}");
     assert!(!wire.contains("ARCHIVE_BYTES"), "{wire}");
+    assert!(
+        wire.contains("path=\\\"clip.mp4\\\" source=\\\"path_only\\\""),
+        "{wire}"
+    );
+    assert!(!wire.contains("VIDEO_BYTES"), "{wire}");
 }

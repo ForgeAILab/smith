@@ -226,6 +226,7 @@ async fn a_resolved_fake_configuration_builds_a_runtime_and_runs_a_turn() {
         policy.tools,
         [
             "read",
+            "video_view",
             "list",
             "search",
             "edit",
@@ -245,6 +246,7 @@ async fn a_resolved_fake_configuration_builds_a_runtime_and_runs_a_turn() {
         smith.abilities().names(),
         [
             "read",
+            "video_view",
             "list",
             "search",
             "edit",

@@ -26,7 +26,7 @@ const INSTRUCTION_CEILING: u32 = 700;
 
 /// The default coding tool schemas, in tokens.
 ///
-/// Names, descriptions, and complete input schemas for `read`, `list`,
+/// Names, descriptions, and complete input schemas for `read`, `video_view`, `list`,
 /// `search`, `edit`, `shell`, `task_output`, and `task_stop`. Includes the
 /// external-path and YOLO permission guidance.
 const TOOL_CEILING: u32 = 1_400;

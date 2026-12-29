@@ -42,32 +42,29 @@ impl Tool for SearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "search",
-            "Search project text files for a literal substring. Returns \
-             `path:line: text` matches. Not a regular expression: the pattern is \
-             matched verbatim.",
+            "Search text files for a literal substring (not regex). Returns `path:line: text`.",
             json!({
                 "type": "object",
                 "properties": {
                     "pattern": {
-                        "type": "string",
-                        "description": "Literal text to find. Not a regular expression."
+                        "type": "string"
                     },
                     "path": {
                         "type": "string",
-                        "description": "Directory or file to search, relative to the project or absolute. Defaults to the project root. External paths require permission, granted automatically in allow-all/YOLO runs."
+                        "description": "File or directory, project-relative or absolute (default: project root). External paths require permission; automatic in allow-all/YOLO."
                     },
                     "extension": {
                         "type": "string",
-                        "description": "Restrict to files with this extension, e.g. `rs`."
+                        "description": "File extension, e.g. `rs`."
                     },
                     "case_sensitive": {
                         "type": "boolean",
-                        "description": "Defaults to false."
+                        "default": false
                     },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Maximum matches to return. Defaults to 100."
+                        "default": 100
                     }
                 },
                 "required": ["pattern"],

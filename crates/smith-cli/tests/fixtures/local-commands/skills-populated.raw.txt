@@ -9,6 +9,7 @@ built-in
   smith.configuration.conversation-compaction · active · Smith configuration reference, section "Conversation compaction". Persisted sessions enable semantic summarization automatically.
   smith.configuration.discovery-and-precedence · active · Smith configuration reference, section "Discovery and precedence". `--project PATH` selects that directory as the project root.
   smith.configuration.image-generation · active · Smith configuration reference, section "Image generation". `https://api.openai.com/v1`.
+  smith.configuration.local-video · active · Smith configuration reference, section "Local video". Mention a video or attach `@clip.mp4` to name it without sending the file.
   smith.configuration.model-discovery-and-daily-synchronization · active · Smith configuration reference, section "Model discovery and daily synchronization". authenticated `/models` listing.
   smith.configuration.model-limits-and-reasoning-controls · active · Smith configuration reference, section "Model limits and reasoning controls". embedded metadata, or a validated endpoint-bound catalog.
   smith.configuration.policy-keys-and-defaults · active · Smith configuration reference, section "Policy keys and defaults". instructions may take together.

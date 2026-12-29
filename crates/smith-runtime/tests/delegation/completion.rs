@@ -35,7 +35,9 @@ async fn a_spawned_child_completes_and_its_result_reaches_the_parent_model() {
 
     let outcome = coordinator
         .spawn(ChildSpec {
-            task: UserInput::text("inspect and explain the Rust source files in this repository"),
+            task: UserInput::text(
+                "inspect the Rust source files and video clip.mp4 in this repository",
+            ),
             model: ChildModelSelection::Inherit,
             limits: ChildLimits::turns(2),
             tools: ToolViewScope::ReadOnly,
@@ -91,10 +93,17 @@ async fn a_spawned_child_completes_and_its_result_reaches_the_parent_model() {
             .any(|name| matches!(*name, "read" | "list" | "search")),
         "{names:?}"
     );
+    assert!(names.contains(&"video_view"), "{names:?}");
     assert!(
         names.iter().all(|name| matches!(
             *name,
-            "read" | "list" | "search" | "registry.search" | "registry.activate" | "write_todos"
+            "read"
+                | "video_view"
+                | "list"
+                | "search"
+                | "registry.search"
+                | "registry.activate"
+                | "write_todos"
         )),
         "a narrowed child exposed a broader or orphaned descriptor: {names:?}"
     );

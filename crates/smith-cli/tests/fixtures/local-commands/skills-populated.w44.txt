@@ -38,6 +38,10 @@ ect root.
 ive · Smith configuration reference, section
  "Image generation". `https://api.openai.com
 /v1`.
+  smith.configuration.local-video · active ·
+ Smith configuration reference, section "Loc
+al video". Mention a video or attach `@clip.
+mp4` to name it without sending the file.
   smith.configuration.model-discovery-and-da
 ily-synchronization · active · Smith configu
 ration reference, section "Model discovery a
