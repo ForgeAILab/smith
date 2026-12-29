@@ -44,7 +44,9 @@ edit to catch mistakes before the user switches.
 
 ## Model fallback
 
-Keep `provider` and `model` as the primary, then add ordered alternatives:
+Optional top-level `fallback_profile = "sol"` names a backup route for all
+profiles. The same provider/model is skipped. A profile list wins. A backup
+may be metered even on a plan. To specify an order:
 
 ```toml
 [profiles.code.fallback]
@@ -63,9 +65,10 @@ The timeout covers waiting for a response to start, including connection,
 retries, and backoff. Local setup and account-rotation prompts finish before
 this timer starts. Text, reasoning, or tool activity stops it. Smith does
 not switch because an answer stalls after it starts. Omit the timeout to use
-failure fallback alone; its triggers are quota exhaustion, unavailable local
-credential sources, and exhausted transient failures. Authentication rejection
-and invalid requests remain errors.
+failure fallback alone: quota, unavailable or rejected credentials, or
+exhausted transient retries. Smith tries eligible logins first for quota or
+rejection, announces switches and gives the key repair command. Invalid
+requests remain errors.
 
 Each model is tried in order at most once per turn. A successful fallback
 serves the rest of that turn; the next user turn starts with the primary.

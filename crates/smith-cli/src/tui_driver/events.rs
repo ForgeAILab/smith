@@ -490,9 +490,16 @@ impl TuiLoop<'_> {
         if self.credential_pool.is_some() || self.host.runtime().chatgpt_usage().is_some() {
             update_accounts(&mut self.app, self.host, self.credential_pool.as_ref());
         }
-        if let Some(pool) = &self.credential_pool {
-            for line in pool.take_notices() {
-                self.app.transcript.push_notice(NoticeKind::Account, line);
+        for line in self.host.runtime().account_reports.take_notices() {
+            self.app.transcript.push_notice(NoticeKind::Account, line);
+        }
+        if let Some(delegation) = self.host.runtime().delegation() {
+            for event in delegation.take_model_switches() {
+                if let Some(line) = smith_client::notice::model_fallback_notice(&event) {
+                    self.app
+                        .transcript
+                        .push_notice(NoticeKind::Provider, format!("Child: {line}"));
+                }
             }
         }
         // Same cadence as the account refresh above: the TUI never

@@ -2,7 +2,7 @@ use super::*;
 use agent_runtime_core::content::ContentPart;
 use agent_runtime_core::event::{ModelFallbackReason, TurnFinish};
 use agent_runtime_core::provider::{
-    ProviderCallContext, ProviderError, ProviderRequest, ProviderStream,
+    ProviderCallContext, ProviderError, ProviderErrorKind, ProviderRequest, ProviderStream,
 };
 
 const FALLBACK_CONFIG: &str = r#"
@@ -347,9 +347,25 @@ async fn a_fallback_route_sizes_images_at_its_own_provider_rate() {
 }
 
 #[derive(Debug)]
-struct Quota(std::sync::atomic::AtomicUsize, usize);
+pub(super) struct RejectThenReply {
+    attempts: std::sync::atomic::AtomicUsize,
+    failures: usize,
+    kind: ProviderErrorKind,
+    renewable: bool,
+}
+
+impl RejectThenReply {
+    pub(super) fn new(kind: ProviderErrorKind, failures: usize) -> Self {
+        Self {
+            attempts: Default::default(),
+            kind,
+            failures,
+            renewable: false,
+        }
+    }
+}
 #[async_trait]
-impl Provider for Quota {
+impl Provider for RejectThenReply {
     fn describe(&self) -> Vec<agent_runtime_core::provider::ModelDescriptor> {
         vec![]
     }
@@ -364,12 +380,22 @@ impl Provider for Quota {
         request: ProviderRequest,
         ctx: ProviderCallContext,
     ) -> Result<ProviderStream, ProviderError> {
-        assert_eq!(request.model.as_str(), "primary");
-        if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < self.1 {
-            return Err(ProviderError::new(
-                agent_runtime_core::provider::ProviderErrorKind::LimitExhausted,
-                "quota",
-            ));
+        if self
+            .attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            < self.failures
+        {
+            let mut error = ProviderError::new(self.kind, "provider rejection");
+            if self.kind == ProviderErrorKind::Auth {
+                error.metadata.insert("http.status", 401_u64);
+                if self.renewable {
+                    use agent_runtime_core::provider_credential::ProviderCredentialRecovery;
+                    error = error.with_credential_recovery(
+                        ProviderCredentialRecovery::RetryWithRenewedCredential,
+                    );
+                }
+            }
+            return Err(error);
         }
         FakeProvider::text_reply("primary response")
             .stream(request, ctx)
@@ -378,19 +404,81 @@ impl Provider for Quota {
 }
 
 #[tokio::test]
-async fn quota_tries_the_same_model_on_every_account_before_model_fallback() {
-    for failures in [1, 2] {
-        let fixture = Fixture::new(&FALLBACK_CONFIG.replacen(
-            "kind = \"fake\"",
-            r#"kind = "chatgpt-responses"
+async fn quota_and_rejection_try_every_account_before_model_fallback() {
+    for (kind, renewable) in [
+        (ProviderErrorKind::Auth, false),
+        (ProviderErrorKind::Auth, true),
+        (ProviderErrorKind::LimitExhausted, false),
+    ] {
+        for failures in [1, 2] {
+            let fixture = Fixture::new(&FALLBACK_CONFIG.replacen(
+                "kind = \"fake\"",
+                r#"kind = "chatgpt-responses"
 base_url = "https://chatgpt.com/backend-api/codex"
 credentials=["authfile:chatgpt","authfile:chatgpt-2"]"#,
-            1,
-        ));
-        let primary = Arc::new(Quota(Default::default(), failures));
+                1,
+            ));
+            let primary = Arc::new(RejectThenReply {
+                renewable,
+                ..RejectThenReply::new(kind, failures + usize::from(renewable))
+            });
+            let backup = Arc::new(FakeProvider::text_reply("secondary response"));
+            let mut req = request(&fixture, HostSurface::Headless);
+            let observer = RecordingObserver::shared();
+            req.observers.push(observer.clone());
+            req.provider = Some(primary.clone());
+            let pool = smith_runtime::rotation::SharedPool::new(
+                smith_runtime::pool::CredentialPool::configured(&req.config.provider, None, 0),
+            );
+            req.credential_pool = Some(pool.clone());
+            req.fallback_providers
+                .insert(("backup".into(), "secondary".into()), backup.clone());
+            let runtime = factory::build_request(req).await.unwrap();
+            let session = runtime
+                .runtime()
+                .start_session(StartSession::new())
+                .await
+                .unwrap();
+            session.run(UserInput::text("hi")).await.unwrap();
+            assert_eq!(
+                primary.attempts.load(std::sync::atomic::Ordering::SeqCst),
+                2 + usize::from(renewable)
+            );
+            assert_eq!(backup.requests().len(), failures - 1);
+            if kind == ProviderErrorKind::Auth {
+                assert_eq!(
+                    observer.payloads().iter().any(|e| matches!(
+                        e,
+                        RuntimeEvent::ModelFallback {
+                            reason: ModelFallbackReason::CredentialRejected,
+                            ..
+                        }
+                    )),
+                    failures == 2
+                );
+                let notices = pool.take_notices();
+                assert_eq!(notices.len(), 1);
+                assert!(notices[0].contains("was rejected"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn rejected_key_switches_only_when_configured_and_only_for_that_turn() {
+    for configured in [false, true] {
+        let config = if configured {
+            FALLBACK_CONFIG.to_owned()
+        } else {
+            FALLBACK_CONFIG.replace("models = [{ provider = \"backup\", model = \"secondary\", max_output_tokens = 256 }]", "models = []")
+        };
+        let fixture = Fixture::new(&config);
+        let primary = Arc::new(RejectThenReply::new(ProviderErrorKind::Auth, 1));
         let backup = Arc::new(FakeProvider::text_reply("secondary response"));
-        let mut req = request(&fixture, HostSurface::Headless);
+        let observer = RecordingObserver::shared();
+        let mut req = request(&fixture, HostSurface::Terminal);
         req.provider = Some(primary.clone());
+        req.observers.push(observer.clone());
         req.fallback_providers
             .insert(("backup".into(), "secondary".into()), backup.clone());
         let runtime = factory::build_request(req).await.unwrap();
@@ -400,7 +488,70 @@ credentials=["authfile:chatgpt","authfile:chatgpt-2"]"#,
             .await
             .unwrap();
         session.run(UserInput::text("hi")).await.unwrap();
-        assert_eq!(primary.0.load(std::sync::atomic::Ordering::SeqCst), 2);
-        assert_eq!(backup.requests().len(), failures - 1);
+        let events = observer.payloads();
+        assert_eq!(
+            events.iter().any(|e| matches!(
+                e,
+                RuntimeEvent::TurnCompleted {
+                    finish: TurnFinish::Completed,
+                    ..
+                }
+            )),
+            configured
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(
+                    e,
+                    RuntimeEvent::ModelFallback {
+                        reason: ModelFallbackReason::CredentialRejected,
+                        ..
+                    }
+                ))
+                .count(),
+            usize::from(configured)
+        );
+        assert_eq!(backup.requests().len(), usize::from(configured));
+        session.run(UserInput::text("again")).await.unwrap();
+        assert_eq!(
+            primary.attempts.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
+        assert!(
+            session
+                .history()
+                .iter()
+                .any(|m| m.joined_text() == "primary response")
+        );
     }
+}
+
+#[tokio::test]
+async fn account_switch_on_a_pooled_fallback_is_visible_without_a_primary_pool() {
+    let config = FALLBACK_CONFIG.replace(
+        "[providers.backup]\nkind = \"fake\"",
+        r#"[providers.backup]
+kind = "chatgpt-responses"
+base_url = "https://chatgpt.com/backend-api/codex"
+credentials = ["authfile:chatgpt", "authfile:chatgpt-2"]"#,
+    );
+    let fixture = Fixture::new(&config);
+    let mut req = request(&fixture, HostSurface::Headless);
+    req.provider = Some(Arc::new(RejectThenReply::new(ProviderErrorKind::Auth, 1)));
+    req.fallback_providers.insert(
+        ("backup".into(), "secondary".into()),
+        Arc::new(RejectThenReply::new(ProviderErrorKind::Auth, 1)),
+    );
+    let runtime = factory::build_request(req).await.unwrap();
+    let session = runtime
+        .runtime()
+        .start_session(StartSession::new())
+        .await
+        .unwrap();
+    session.run(UserInput::text("hello")).await.unwrap();
+    assert_eq!(
+        runtime.account_reports.take_notices(),
+        ["backup account chatgpt was rejected. Continuing with chatgpt-2."]
+    );
 }

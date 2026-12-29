@@ -685,12 +685,17 @@ fn tool_result_text_preserves_text_and_image_order_without_image_data() {
                 url: "data:image/gif;base64,R0lGODlhAgADAA==".to_owned(),
                 detail: None,
             },
+            ContentPart::Audio {
+                url: "data:audio/wav;base64,PRIVATE".into(),
+                duration_seconds: 20,
+                transcript: None,
+            },
             ContentPart::text("Tail of result"),
         ],
         is_error: false,
     };
     let redactor = DefaultRedactor::new().with_secret("TOP_SECRET_RESULT");
-    let expected = "Screenshot [redacted]\n[image/png 1440×900]\n[image omitted: image/png, 12 MiB, over limit]\n[image/gif 2×3]\nTail of result";
+    let expected = "Screenshot [redacted]\n[image/png 1440×900]\n[image omitted: image/png, 12 MiB, over limit]\n[image/gif 2×3]\n[audio 20 s]\nTail of result";
     assert_eq!(
         redacted_result_text(&result, &redactor).as_deref(),
         Some(expected)

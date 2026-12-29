@@ -232,6 +232,9 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     let authority = authority::prepare(&request)?;
     provider::validate_pool_references(&request)?;
     request.credential_pool = provider::credential_pool_for(&request);
+    if let Some(pool) = &request.credential_pool {
+        request.account_reports = pool.reports.clone();
+    }
     let redactor = request
         .persistence_redactor
         .get_or_insert_with(DefaultRedactor::default);
@@ -389,8 +392,10 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         &mut harness_report,
         modules::specs(&module_plan)?,
     )?;
+    let audio_input = capabilities::audio_input(&profile.profile, &fallback_policies);
     let capabilities = capabilities::prepare(
         &request,
+        audio_input.clone(),
         agent_tool_profiles,
         advisor_route,
         modules::tools(&module_plan),
@@ -632,6 +637,9 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         .clock(clock.clone())
         .event_buffer(request.event_buffer)
         .shutdown_timeout_ms(request.shutdown_timeout_ms);
+    if !fallback_routes.is_empty() {
+        builder = builder.observer(audio_input.clone());
+    }
     for observer in &fallback_observers {
         builder = builder.observer(observer.clone());
     }
@@ -762,6 +770,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         SmithDelegation {
             wait_timers: capabilities.delegation_wait_timers.clone(),
             factory: Arc::new(SmithChildFactory {
+                switches: Default::default(),
                 default_route: SmithChildRoute {
                     hosted_tools: web.hosted,
                     web_diagnostic: web.diagnostic,
@@ -791,6 +800,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
                         .cloned(),
                     modules: request.modules.clone(),
                     module_context: child_module_context,
+                    audio_input,
                     model_fallbacks: fallback_routes,
                     first_response_timeout_ms: config
                         .fallback
@@ -827,6 +837,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         usage.refresh();
     }
     Ok(SmithRuntime {
+        account_reports: request.account_reports,
         chatgpt_usage: provider_stage.chatgpt_usage,
         summary_instructions: request
             .semantic_summary

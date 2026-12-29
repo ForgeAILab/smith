@@ -29,6 +29,7 @@ pub(super) fn resolve(
     primary: &ResolvedConfig,
     declared: &Declarations,
     request: &ResolveRequest,
+    file_layers: &[Vec<Contribution>],
 ) -> Result<ResolvedModelFallback, ConfigError> {
     let common_timeout = provenance
         .winner("fallback.first_response_timeout_ms")
@@ -42,28 +43,64 @@ pub(super) fn resolve(
             )),
         })
         .transpose()?;
-    let Some(entry) = provenance.winner("fallback.models") else {
+    let exact = request.cli.provider.is_some()
+        || request.cli.model.is_some()
+        || request.session.provider.is_some()
+        || request.session.model.is_some();
+    let shared = provenance.winner("fallback.models").is_none();
+    let Some(entry) = provenance
+        .winner("fallback.models")
+        .or_else(|| provenance.winner("fallback_profile"))
+    else {
         return Ok(ResolvedModelFallback {
             inactive_reason: common_timeout.map(|_| "fallback.models is not configured".to_owned()),
             ..ResolvedModelFallback::default()
         });
     };
-    let SettingValue::Text(json) = &entry.value else {
+    let SettingValue::Text(value) = &entry.value else {
         return Err(invalid(
             &entry.source,
-            "fallback.models must be an ordered list of provider/model entries",
+            "invalid model fallback configuration",
         ));
     };
-    let models: Vec<FallbackModelSection> = serde_json::from_str(json).map_err(|error| {
-        invalid(
-            &entry.source,
-            format!("invalid fallback model list: {error}"),
-        )
-    })?;
-    let exact = request.cli.provider.is_some()
-        || request.cli.model.is_some()
-        || request.session.provider.is_some()
-        || request.session.model.is_some();
+    let mut account = None;
+    let models: Vec<FallbackModelSection> = if shared {
+        if exact || request.advisor_route.is_some() || primary.model.value.starts_with("cli/") {
+            return Ok(ResolvedModelFallback::default());
+        }
+        // Import only the named route, not its permissions, instructions or chain.
+        use super::provider::{flag, optional_u32, required_text, text};
+        let mut route = Provenance::default();
+        route.extend(super::agent::profile_contributions(
+            file_layers,
+            value,
+            declared,
+        )?);
+        let provider = required_text(&route, "provider")?.value;
+        let model = required_text(&route, "model")?.value;
+        if provider == primary.provider.name.value && model == primary.model.value {
+            return Ok(ResolvedModelFallback::default());
+        }
+        account = text(&route, "account")?.map(|v| v.value);
+        vec![FallbackModelSection {
+            provider,
+            model,
+            first_response_timeout_ms: None,
+            max_output_tokens: optional_u32(&route, "max_output_tokens")?.map(|v| v.value),
+            context_window: text(&route, "context_window")?.map(|v| v.value),
+            reasoning: Some(crate::model::ReasoningSection {
+                enabled: flag(&route, "reasoning.enabled")?.map(|v| v.value),
+                effort: text(&route, "reasoning.effort")?.map(|v| v.value),
+            }),
+        }]
+    } else {
+        serde_json::from_str(value).map_err(|error| {
+            invalid(
+                &entry.source,
+                format!("invalid fallback model list: {error}"),
+            )
+        })?
+    };
     if models.is_empty() || exact || request.advisor_route.is_some() {
         return Ok(ResolvedModelFallback {
             inactive_reason: Some(
@@ -92,7 +129,11 @@ pub(super) fn resolve(
     let mut resolved = Vec::with_capacity(models.len());
     for (index, model) in models.into_iter().enumerate() {
         let source = Source {
-            key: format!("{}[{index}]", entry.source.key),
+            key: if shared {
+                entry.source.key.clone()
+            } else {
+                format!("{}[{index}]", entry.source.key)
+            },
             ..entry.source.clone()
         };
         if model.provider.trim().is_empty() || model.model.trim().is_empty() {
@@ -147,6 +188,13 @@ pub(super) fn resolve(
                     candidate.remove(key);
                 }
             }
+        }
+        if shared
+            && candidate
+                .source("max_output_tokens")
+                .is_some_and(|source| source.layer < Layer::Environment)
+        {
+            candidate.remove("max_output_tokens");
         }
         if candidate
             .source("context_window")
@@ -220,7 +268,7 @@ pub(super) fn resolve(
             request,
         )?;
         if config.provider.name.value != primary.provider.name.value {
-            config.provider.account = None;
+            config.provider.account = account.take();
         }
         resolved.push(ResolvedFallbackModel {
             config: Box::new(config),
@@ -238,6 +286,7 @@ pub(super) fn resolve(
 pub(super) fn explain(provenance: &mut Provenance, fallback: &ResolvedModelFallback) {
     let Some(source) = provenance
         .source("fallback.models")
+        .or_else(|| provenance.source("fallback_profile"))
         .or_else(|| provenance.source("fallback.first_response_timeout_ms"))
         .cloned()
     else {

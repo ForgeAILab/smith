@@ -1,12 +1,16 @@
 use super::*;
 
 #[test]
-fn image_cache_prefix_is_stable_on_chatgpt_append_and_provider_restart() {
+fn image_and_audio_prefix_is_stable_on_chatgpt_append_and_provider_restart() {
     let make_provider = || {
         ChatGptProvider::new(
             ReplayTransport::single(Vec::new()),
-            ChatGptProviderConfig::new("gpt-6-astra", Capabilities::basic_streaming(), "acct_test")
-                .unwrap(),
+            ChatGptProviderConfig::new(
+                "gpt-6.3-astra",
+                Capabilities::basic_streaming(),
+                "acct_test",
+            )
+            .unwrap(),
             ProviderCredentialTarget::new("chatgpt").unwrap(),
             Arc::new(StaticProviderCredentialSource::new(Secret::new(
                 "test-token",
@@ -17,10 +21,17 @@ fn image_cache_prefix_is_stable_on_chatgpt_append_and_provider_restart() {
         url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==".into(),
         detail: Some("high".into()),
     };
+    let url = "data:audio/wav;base64,UklGRg==";
+    let audio = ContentPart::Audio {
+        url: url.into(),
+        duration_seconds: 2,
+        transcript: None,
+    };
     let mut user = Message::user("compare the reference");
+    user.content.push(audio.clone());
     user.content.push(image.clone());
     let mut request = ProviderRequest::new(
-        ModelId::new("gpt-6-astra"),
+        ModelId::new("gpt-6.3-astra"),
         vec![
             Message::system("stable visual comparison instructions"),
             user,
@@ -32,7 +43,7 @@ fn image_cache_prefix_is_stable_on_chatgpt_append_and_provider_restart() {
             Message::tool_result(agent_runtime_core::content::ToolResultBlock {
                 call_id: ToolCallId::new("read-reference"),
                 name: "read".into(),
-                content: vec![image, ContentPart::text("reference.png")],
+                content: vec![image, audio, ContentPart::text("reference.png")],
                 is_error: false,
             }),
         ],
@@ -45,6 +56,17 @@ fn image_cache_prefix_is_stable_on_chatgpt_append_and_provider_restart() {
     let session = agent_runtime_core::ids::SessionId::new("image-cache-session");
     let provider = make_provider();
     let (mut previous, _) = provider.build_payload(&request, &session).unwrap();
+    let input = previous["input"].as_array().unwrap();
+    let user = input.iter().find(|item| item["role"] == "user").unwrap();
+    let tool = input
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .unwrap();
+    for parts in [&user["content"], &tool["output"]] {
+        let parts = parts.as_array().unwrap();
+        assert!(parts.contains(&json!({"type":"input_audio", "audio_url":url})));
+        assert!(parts.iter().any(|item| item["type"] == "input_image"));
+    }
     for _ in 0..4 {
         request
             .messages
@@ -85,7 +107,8 @@ fn unsupported_audio_is_only_a_placeholder() {
     });
     for message in [user, result] {
         let wire =
-            serde_json::to_string(&response_items(&message, &Default::default()).unwrap()).unwrap();
+            serde_json::to_string(&response_items(&message, &Default::default(), false).unwrap())
+                .unwrap();
         assert!(wire.contains("[audio]"));
         assert!(!wire.contains("private"));
     }

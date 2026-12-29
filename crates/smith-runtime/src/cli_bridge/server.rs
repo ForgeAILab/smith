@@ -223,7 +223,18 @@ pub(super) fn map_result(block: ToolResultBlock) -> CallToolResult {
         .into_iter()
         .map(|part| match part {
             ContentPart::Text { text } => ContentBlock::text(text),
-            ContentPart::Audio { .. } => ContentBlock::text("[audio]"),
+            ContentPart::Audio { url, .. } => {
+                if let Some((mime, data)) = url
+                    .strip_prefix("data:")
+                    .and_then(|v| v.split_once(";base64,"))
+                {
+                    ContentBlock::audio(data, mime)
+                } else {
+                    ContentBlock::text(
+                        "[Smith omitted audio content: MCP requires inline base64 audio.]",
+                    )
+                }
+            }
             ContentPart::Image { url, .. } => {
                 if let Some((mime, data)) = url
                     .strip_prefix("data:")

@@ -7,6 +7,8 @@ pub struct ChatGptProviderConfig {
     pub model: ModelId,
     /// Capabilities frozen from Smith's trusted model record.
     pub capabilities: Capabilities,
+    /// Whether user and tool parts can carry inline audio.
+    pub(crate) audio_input: bool,
     /// ChatGPT account header value extracted at login.
     account_id: String,
 }
@@ -72,7 +74,16 @@ impl ChatGptProviderConfig {
         // closing note does not move ahead of the history.
         contract.trailing_system = TrailingSystemPlacement::InPlace;
         capabilities.cache_contract = Some(contract);
+        let model = model.into();
         Ok(Self {
+            audio_input: smith_config::setup::trusted_model(
+                smith_config::setup::CHATGPT_PROVIDER,
+                &model,
+            )
+            .is_some_and(|m| {
+                m.input_modalities
+                    .contains(&smith_config::catalog::CatalogModality::Audio)
+            }),
             model: ModelId::new(model),
             capabilities,
             account_id,
@@ -176,7 +187,11 @@ impl<T: HttpTransport> ChatGptProvider<T> {
         let tool_names = response_tool_names(&request.tools)?;
         let mut input = Vec::new();
         for message in &request.messages {
-            input.extend(response_items(message, &tool_names)?);
+            input.extend(response_items(
+                message,
+                &tool_names,
+                self.config.audio_input,
+            )?);
         }
         let mut tools = request
             .tools

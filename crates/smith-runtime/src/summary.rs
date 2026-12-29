@@ -424,7 +424,9 @@ fn summary_source(messages: &[Message]) -> Vec<Message> {
                     out.push_str(&text);
                     out.push('\n');
                 }
-                ContentPart::Audio { .. } => out.push_str("[audio]\n"),
+                ContentPart::Audio {
+                    duration_seconds, ..
+                } => out.push_str(&format!("[audio {duration_seconds} s]\n")),
                 ContentPart::Image { .. } => out.push_str("[image]\n"),
                 ContentPart::ToolCall(call) => {
                     let mut arguments = call.arguments.to_string();
@@ -655,6 +657,11 @@ mod tests {
                         url: "data:image/png;base64,AAAA".into(),
                         detail: None,
                     },
+                    ContentPart::Audio {
+                        url: "data:audio/wav;base64,private".into(),
+                        duration_seconds: 2,
+                        transcript: Some("private".into()),
+                    },
                 ],
                 is_error: false,
             }),
@@ -667,7 +674,7 @@ mod tests {
         assert!(text.starts_with("<conversation>\n## user\n"));
         assert!(text.contains(&request), "the user's message is whole");
         assert!(text.contains("[calls read {\"path\":\"a.rs\"}]"));
-        assert!(text.contains("STARTx") && text.contains("xEND\n[image]"));
+        assert!(text.contains("STARTx") && text.contains("xEND\n[image]\n[audio 2 s]"));
         assert!(!text.contains("private"));
         assert!(text.chars().count() < request.len() + 1_400);
     }

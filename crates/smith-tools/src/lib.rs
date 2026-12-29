@@ -82,7 +82,7 @@ pub use search::SearchTool;
 pub use shell::{HOST_SHELL_RESOURCE_KIND, ShellTool};
 pub use task_output::{BACKGROUND_TASK_RESOURCE_KIND, TaskOutputTool};
 pub use task_stop::TaskStopTool;
-pub use video_view::VideoViewTool;
+pub use video_view::{VideoAudioInput, VideoViewTool};
 
 use std::sync::Arc;
 
@@ -97,6 +97,8 @@ pub struct BuiltInToolOptions {
     pub background: Arc<dyn background::BackgroundTaskHost>,
     /// Active provider image ingestion limits for `read` and `video_view`.
     pub image_limits: ImageLimits,
+    /// Whether the serving model accepts sound from videos.
+    pub audio_input: Arc<VideoAudioInput>,
     /// Inherited credential environment variable names removed from spawned shell children.
     pub scrubbed_env_vars: Arc<[String]>,
 }
@@ -119,9 +121,17 @@ impl BuiltInToolOptions {
         Self {
             background,
             image_limits,
+            audio_input: Default::default(),
             scrubbed_env_vars: Arc::from([]),
             secrets: Default::default(),
         }
+    }
+
+    /// Enable sound only for routes that accept audio inputs.
+    #[must_use]
+    pub fn with_audio_input(mut self, enabled: Arc<VideoAudioInput>) -> Self {
+        self.audio_input = enabled;
+        self
     }
 
     /// Attach the session filter used by read and edit.
@@ -147,7 +157,7 @@ pub(crate) fn built_in(options: BuiltInToolOptions) -> Vec<Arc<dyn Tool>> {
     let background = options.background;
     vec![
         Arc::new(ReadTool::new(options.image_limits.clone()).with_secrets(options.secrets.clone())),
-        Arc::new(VideoViewTool::new(options.image_limits)),
+        Arc::new(VideoViewTool::new(options.image_limits).with_audio_input(options.audio_input)),
         Arc::new(ListTool),
         Arc::new(SearchTool {
             secrets: Some(options.secrets.clone()),
@@ -214,9 +224,18 @@ pub fn read_only_with_secrets(
     image_limits: ImageLimits,
     secrets: smith_host::secrets::SecretFilter,
 ) -> Vec<Arc<dyn Tool>> {
+    read_only_with_media(image_limits, Default::default(), secrets)
+}
+
+/// Read-only tools for a resolved model route.
+pub fn read_only_with_media(
+    image_limits: ImageLimits,
+    audio_input: Arc<VideoAudioInput>,
+    secrets: smith_host::secrets::SecretFilter,
+) -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(ReadTool::new(image_limits.clone()).with_secrets(secrets.clone())),
-        Arc::new(VideoViewTool::new(image_limits)),
+        Arc::new(VideoViewTool::new(image_limits).with_audio_input(audio_input)),
         Arc::new(ListTool),
         Arc::new(SearchTool {
             secrets: Some(secrets),

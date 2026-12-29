@@ -142,7 +142,13 @@ pub fn resolve(request: &ResolveRequest) -> Result<Resolution, ConfigError> {
         request,
     )?;
     let mut global = Provenance::default();
-    config.fallback = super::fallback::resolve(&fallback_provenance, &config, &declared, request)?;
+    config.fallback = super::fallback::resolve(
+        &fallback_provenance,
+        &config,
+        &declared,
+        request,
+        &file_layers,
+    )?;
     super::fallback::explain(&mut provenance, &config.fallback);
     for layer in &file_layers {
         global.extend(layer.clone());

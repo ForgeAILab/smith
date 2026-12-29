@@ -104,6 +104,15 @@ async fn prepare_with_credentials(
             .filter(|modalities| modalities.source.layer == smith_config::resolve::Layer::BuiltIn)
             .map(|modalities| modalities.value.as_slice())
     });
+    // The public API catalog can supply image metadata for ChatGPT, but only
+    // the compiled login record knows which login routes accept sound.
+    let login = (adapter == Adapter::ChatGptResponses)
+        .then(|| trusted_model(smith_config::setup::CHATGPT_PROVIDER, model.as_str()))
+        .flatten();
+    let catalog_modalities = login
+        .map(|m| m.input_modalities)
+        .filter(|m| !m.is_empty())
+        .or(catalog_modalities);
     if adapter != Adapter::CommandJsonl
         && let Some(modalities) = catalog_modalities
     {
@@ -255,6 +264,17 @@ async fn prepare_with_credentials(
             &model,
         )?,
     };
+    if adapter == Adapter::ChatGptResponses
+        && !login.is_some_and(|m| {
+            m.input_modalities
+                .contains(&smith_config::catalog::CatalogModality::Audio)
+        })
+    {
+        profile
+            .profile
+            .input_modalities
+            .retain(|m| *m != Modality::Audio);
+    }
     profile.profile.capabilities.hosted_web_search = matches!(
         adapter,
         Adapter::OpenAiResponses

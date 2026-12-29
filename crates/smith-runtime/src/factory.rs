@@ -371,6 +371,8 @@ pub struct RuntimeRequest {
     /// meters, and to persist a switch. Absent, the factory builds its own and
     /// the choice lasts only for the session.
     pub credential_pool: Option<SharedPool>,
+    /// Shared account reports for child and fallback providers.
+    pub account_reports: crate::rotation::AccountReports,
     /// Remembered active accounts, one per provider.
     ///
     /// A fallback model on another pooled provider starts on the account the
@@ -496,6 +498,7 @@ impl RuntimeRequest {
             interaction: None,
             rotation: None,
             credential_pool: None,
+            account_reports: Default::default(),
             active_accounts: None,
             trusted_native: TrustedNativeModule::default(),
             modules: smith_module::ModuleComposition::default(),
@@ -757,6 +760,8 @@ impl fmt::Debug for RuntimePolicy {
 /// A built runtime, the policy it was built from, and the surface that asked.
 #[derive(Debug, Clone)]
 pub struct SmithRuntime {
+    /// Account switch notices across all serving routes.
+    pub account_reports: crate::rotation::AccountReports,
     chatgpt_usage: Option<Arc<crate::chatgpt::ChatGptUsage>>,
     summary_instructions: Option<Arc<crate::summary::SummaryInstructions>>,
     runtime: Runtime,

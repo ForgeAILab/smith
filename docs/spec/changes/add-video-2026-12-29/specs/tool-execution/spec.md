@@ -3,9 +3,9 @@
 ### Requirement: Video tool
 
 Smith SHALL provide a `video_view` tool that reads one local video file and returns
-pictures from it with the time of each, and its sound when the active model accepts
-audio. The call SHALL name the file and MAY name a start, an end, a frame rate and a
-picture size. Smith MUST NOT send the video file itself anywhere. Reading SHALL
+pictures from it with the time of each, and sound only when requested and supported.
+The call SHALL name the file and MAY name a start, an end, a frame rate, a
+picture size and `audio`. Smith MUST NOT send the video file itself anywhere. Reading SHALL
 follow the workspace confinement and approval rules of `read`.
 
 The tool SHALL be part of the read-only tool set: `plan` posture, read-only profiles
@@ -79,14 +79,26 @@ listed changes or events the user asked about.
 - **WHEN** the agent calls `read` on a video file
 - **THEN** the refusal names `video_view`
 
-#### Scenario: A model that cannot hear
-
-- **GIVEN** a clip with speech and a model that accepts pictures only
-- **WHEN** the agent calls `video_view`
-- **THEN** the result has pictures and says that the clip has sound this model cannot
-  hear
-
 #### Scenario: ffmpeg is missing
 
 - **WHEN** `video_view` runs on a machine without `ffmpeg`
 - **THEN** the result says so and how to install it
+
+### Requirement: Optional video sound
+
+`video_view` SHALL report whether a track exists. Only `audio: true` and an audio
+input modality (initially GPT-6.3 Astra) SHALL enable extraction, with the same
+confinement, deadline and cancellation as frames. Smith SHALL keep the WAV inline,
+size it and send ChatGPT `input_audio` data URLs in user and tool content.
+
+#### Scenario: Listen to a long range
+
+- **WHEN** Astra requests sound from 10 to 90 seconds
+- **THEN** the sheets come with one mono 16 kHz PCM16 WAV for seconds 10–70,
+  a continuation at 70, and the tool row counts both frames and sound seconds
+- **AND** the next request preserves the earlier input as an exact prefix
+
+#### Scenario: Frames only
+
+- **WHEN** the track is absent or the model cannot hear, even with `audio: true`
+- **THEN** the frames still arrive and a sentence explains why there is no sound

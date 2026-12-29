@@ -525,7 +525,7 @@ fn tool_call_history_keeps_its_wire_name_when_activation_grows() {
         name: "registry.search".into(),
         arguments: json!({"query": "workspace repository inspection"}),
     })]);
-    let replayed = response_items(&history, &expanded).expect("history encodes");
+    let replayed = response_items(&history, &expanded, false).expect("history encodes");
     assert_eq!(
         replayed[0].get("name").and_then(Value::as_str),
         Some(wire.as_str())
@@ -987,6 +987,7 @@ fn tool_result_items(content: Vec<ContentPart>) -> Vec<Value> {
             content,
         }),
         &BTreeMap::new(),
+        false,
     )
     .expect("tool result encodes")
 }
@@ -1096,7 +1097,7 @@ fn assistant_history_preserves_reasoning_text_and_tool_call_order() {
         reasoning("signed-after-text"),
     ]);
     assert_eq!(
-        response_items(&message, &BTreeMap::new()).unwrap(),
+        response_items(&message, &BTreeMap::new(), false).unwrap(),
         vec![
             json!({"type":"reasoning","summary":[],"encrypted_content":"signed-before-text"}),
             json!({"type":"message","role":"assistant","content":[

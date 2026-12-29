@@ -59,7 +59,8 @@ Only the file protocol and a fixed set of video containers are allowed, not
 playlists. Decoder output goes through bounded pipes, with a 60-second call
 limit and cancellation. The parallel change scan stops after 15 seconds and
 streams block means without retaining frames. Smith writes no frames to disk
-and sends the model only the prepared sheets and text, never the video file.
+and sends the model only the prepared sheets, text and, on request, up to 60
+seconds of sound from the same approved file handle, never the video file.
 
 An approval shows the exact resource, material arguments or patch, typed
 permissions, broad-authority warnings, fingerprint, and deadline. `y`/`a`

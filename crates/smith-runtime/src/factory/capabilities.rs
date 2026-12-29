@@ -4,8 +4,22 @@ use super::*;
 use agent_runtime::harness::{CAPABILITY_ACTIVATE_TOOL_NAME, CAPABILITY_SEARCH_TOOL_NAME};
 use agent_runtime_core::tool::provider_tool_name;
 
+pub(super) fn audio_input(
+    profile: &ResolvedModelProfile,
+    fallbacks: &[ModelFallbackPolicy],
+) -> Arc<smith_tools::VideoAudioInput> {
+    Arc::new(smith_tools::VideoAudioInput::new(
+        profile.input_modalities.contains(&Modality::Audio),
+        fallbacks
+            .iter()
+            .map(|f| f.model_profile.input_modalities.contains(&Modality::Audio))
+            .collect(),
+    ))
+}
+
 pub(super) fn prepare(
     request: &RuntimeRequest,
+    audio_input: Arc<smith_tools::VideoAudioInput>,
     agent_tool_profiles: Vec<AgentToolProfile>,
     advisor_route: Option<Arc<AdvisorRoute>>,
     module_tools: Vec<(Arc<dyn Tool>, agent_runtime::registry::RegistrySource)>,
@@ -16,6 +30,7 @@ pub(super) fn prepare(
         delegation_eligible(request).then(|| Arc::new(std::sync::OnceLock::new()));
     let mut tools = tools_with_children(
         request,
+        audio_input,
         delegation_slot
             .clone()
             .map(|slot| slot as Arc<dyn crate::tool_output::ChildDirectory>),
@@ -145,12 +160,13 @@ pub(super) fn prepare(
 
 /// The tools this run registers.
 pub(super) fn tools(request: &RuntimeRequest) -> Vec<Arc<dyn Tool>> {
-    tools_with_children(request, None)
+    tools_with_children(request, Default::default(), None)
 }
 
 /// [`tools`], with the directory the artifact lister resolves children by.
 fn tools_with_children(
     request: &RuntimeRequest,
+    audio_input: Arc<smith_tools::VideoAudioInput>,
     children: Option<Arc<dyn crate::tool_output::ChildDirectory>>,
 ) -> Vec<Arc<dyn Tool>> {
     let read_only = request.config.agent.active_posture().is_read_only();
@@ -162,6 +178,7 @@ fn tools_with_children(
     let image_limits = super::image_limits_for_provider_kind(&request.config.provider.kind.value);
     let scrubbed_env_vars = super::provider::request_credential_env_vars(request);
     let tool_options = smith_tools::BuiltInToolOptions::new(background, image_limits)
+        .with_audio_input(audio_input)
         .with_secrets(request.secrets())
         .with_scrubbed_env_vars(scrubbed_env_vars);
     let mut tools = if request.built_in_tools {

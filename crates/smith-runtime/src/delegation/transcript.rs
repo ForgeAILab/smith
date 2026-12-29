@@ -106,7 +106,17 @@ fn visible_parts(parts: &[ContentPart], redactor: &DefaultRedactor) -> Vec<Conte
         .iter()
         .filter_map(|part| match part {
             ContentPart::Text { text } => Some(ContentPart::text(redact_text(text, redactor))),
-            ContentPart::Audio { .. } => Some(ContentPart::text("[audio]")),
+            ContentPart::Audio {
+                url,
+                duration_seconds,
+                transcript,
+            } => Some(ContentPart::Audio {
+                url: redact_text(url, redactor),
+                duration_seconds: *duration_seconds,
+                transcript: transcript
+                    .as_deref()
+                    .map(|text| redact_text(text, redactor)),
+            }),
             ContentPart::Image { url, detail } => Some(ContentPart::Image {
                 url: redact_text(url, redactor),
                 detail: detail
@@ -217,9 +227,9 @@ impl Source<'_> {
                 entry.kind = "reasoning".into();
                 entry.text = Some(text);
             }
-            ContentPart::Audio { .. } => {
-                entry.kind = "text".into();
-                entry.text = Some("[audio]".into());
+            ContentPart::Audio { url, .. } => {
+                entry.kind = "audio".into();
+                entry.text = Some(url);
             }
             ContentPart::Image { url, .. } => {
                 entry.kind = "image".into();
@@ -793,6 +803,27 @@ mod tests {
             Timestamp::ZERO,
             payload,
         )
+    }
+
+    #[test]
+    fn audio_stays_typed_and_redacted_in_child_history_and_entries() {
+        let redactor = DefaultRedactor::new().with_secret("PRIVATE");
+        let audio = ContentPart::Audio {
+            url: "data:audio/wav;base64,PRIVATE".into(),
+            duration_seconds: 2,
+            transcript: Some("voice PRIVATE".into()),
+        };
+        let entry = Source::Part(1, 0, Role::User, &audio)
+            .project(&redactor)
+            .unwrap();
+        assert_eq!(entry.kind, "audio");
+        assert_eq!(
+            entry.text.as_deref(),
+            Some("data:audio/wav;base64,[redacted]")
+        );
+        assert!(
+            matches!(visible_parts(&[audio], &redactor).as_slice(), [ContentPart::Audio {duration_seconds:2, transcript:Some(t),..}] if t == "voice [redacted]")
+        );
     }
 
     #[test]

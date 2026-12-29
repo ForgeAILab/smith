@@ -76,6 +76,7 @@ pub(super) const SETTINGS: &[(&str, ValueKind)] = &[
     ("agent_order", ValueKind::List),
     ("agent.read_only_network_modules", ValueKind::List),
     ("profile_order", ValueKind::List),
+    ("fallback_profile", ValueKind::Text),
     ("fallback.models", ValueKind::Text),
     ("fallback.first_response_timeout_ms", ValueKind::Integer),
     ("approval.auto_approve", ValueKind::List),

@@ -3,6 +3,7 @@ use super::*;
 pub(super) fn response_items(
     message: &Message,
     tool_names: &BTreeMap<String, String>,
+    audio_input: bool,
 ) -> Result<Vec<Value>, ProviderError> {
     Ok(match message.role {
         Role::System => {
@@ -20,16 +21,7 @@ pub(super) fn response_items(
         Role::User => vec![json!({
             "type": "message",
             "role": "user",
-            "content": message.content.iter().filter_map(|part| match part {
-                ContentPart::Text { text } => Some(json!({"type": "input_text", "text": text})),
-                ContentPart::Audio { .. } => Some(json!({"type": "input_text", "text": "[audio]"})),
-            ContentPart::Image { url, detail } => Some(json!({
-                    "type": "input_image",
-                    "image_url": url,
-                    "detail": detail.as_deref().unwrap_or("auto"),
-                })),
-                _ => None,
-            }).collect::<Vec<_>>(),
+            "content": input_parts(&message.content, audio_input),
         })],
         Role::Assistant => {
             let mut items = Vec::new();
@@ -82,7 +74,7 @@ pub(super) fn response_items(
                 ContentPart::ToolResult(result) => Some(json!({
                     "type": "function_call_output",
                     "call_id": result.call_id.as_str(),
-                    "output": function_result_output(&result.content),
+                    "output": function_result_output(&result.content, audio_input),
                 })),
                 _ => None,
             })
@@ -100,7 +92,7 @@ fn flush_assistant_text(items: &mut Vec<Value>, content: &mut Vec<Value>) {
     }
 }
 
-fn function_result_output(parts: &[ContentPart]) -> Value {
+fn function_result_output(parts: &[ContentPart], audio_input: bool) -> Value {
     if !parts
         .iter()
         .any(|part| matches!(part, ContentPart::Image { .. } | ContentPart::Audio { .. }))
@@ -113,11 +105,18 @@ fn function_result_output(parts: &[ContentPart]) -> Value {
                 .join("\n"),
         );
     }
+    input_parts(parts, audio_input)
+}
+
+fn input_parts(parts: &[ContentPart], audio_input: bool) -> Value {
     Value::Array(
         parts
             .iter()
             .filter_map(|part| match part {
                 ContentPart::Text { text } => Some(json!({"type": "input_text", "text": text})),
+                ContentPart::Audio { url, .. } if audio_input => {
+                    Some(json!({"type":"input_audio", "audio_url":url}))
+                }
                 ContentPart::Audio { .. } => Some(json!({"type": "input_text", "text": "[audio]"})),
                 ContentPart::Image { url, detail } => Some(json!({
                     "type": "input_image",

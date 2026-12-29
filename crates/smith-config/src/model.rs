@@ -241,6 +241,9 @@ pub struct ConfigFile {
     /// The profile to select when no higher layer selects one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_profile: Option<String>,
+    /// Default model route for profiles without their own fallback list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_profile: Option<String>,
     /// Default advisor for main profiles without their own selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advisor: Option<AdvisorSelection>,

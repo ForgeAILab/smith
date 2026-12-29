@@ -207,6 +207,7 @@ impl SecurityCheck for DelegationAuthority {
 /// the [`AGENT_TOOL_NAME`] tool after this returns.
 #[derive(Debug)]
 pub struct SmithChildFactory {
+    pub(crate) switches: Arc<ChildSwitches>,
     pub(crate) secrets: smith_host::secrets::SecretFilter,
     pub(crate) default_route: SmithChildRoute,
     pub(crate) profile_routes: BTreeMap<String, SmithChildRoute>,
@@ -260,6 +261,7 @@ pub struct SmithChildRoute {
     /// What executes this route's turns: the provider above, or the installed
     /// agent the profile's model id named.
     pub(crate) execution: TurnExecution,
+    pub(crate) audio_input: Arc<smith_tools::VideoAudioInput>,
     /// The profile's ordered model alternatives for provider-executed turns.
     /// Quota reaches these only after eligible logins on this model.
     pub(crate) model_fallbacks: Vec<agent_runtime::runtime::ModelRoute>,
@@ -484,17 +486,19 @@ impl ChildRuntimeFactory for SmithChildFactory {
         );
         crate::factory::modules::reject_sandbox_pipeline_ordering(&mut module_plan);
         let image_limits = crate::factory::image_limits_for_provider_kind(&route.provider_kind);
+        let audio_input = route.audio_input.clone();
         let mut tools = if write_capable {
             smith_tools::all_with_options(
                 smith_tools::BuiltInToolOptions::new(
                     smith_tools::background::unavailable(),
                     image_limits,
                 )
+                .with_audio_input(audio_input)
                 .with_secrets(self.secrets.clone())
                 .with_scrubbed_env_vars(Arc::clone(&self.scrubbed_env_vars)),
             )
         } else {
-            smith_tools::read_only_with_secrets(image_limits, self.secrets.clone())
+            smith_tools::read_only_with_media(image_limits, audio_input, self.secrets.clone())
         };
         let plugin_tools = route
             .plugins
@@ -705,6 +709,9 @@ impl ChildRuntimeFactory for SmithChildFactory {
                 route.model_fallbacks.clone(),
                 route.first_response_timeout_ms,
             );
+            builder = builder
+                .observer(self.switches.clone())
+                .observer(route.audio_input.clone());
             for observer in &route.fallback_observers {
                 builder = builder.observer(observer.clone());
             }
@@ -762,7 +769,38 @@ pub struct SmithDelegation {
     pub(crate) wait_timers: Arc<AgentWaitTimers>,
 }
 
+// The root event stream does not carry a child's provider events. Mirror
+// switches separately so they are visible without opening the child transcript
+// and never change the root model or its usage accounting.
+#[derive(Debug, Default)]
+pub(crate) struct ChildSwitches {
+    events: std::sync::Mutex<Vec<crate::client::SmithEventKind>>,
+    ready: tokio::sync::Notify,
+}
+
+impl agent_runtime_core::observer::EventObserver for ChildSwitches {
+    fn observe(&self, event: &agent_runtime_core::event::EventEnvelope) {
+        if matches!(event.payload, RuntimeEvent::ModelFallback { .. }) {
+            self.events
+                .lock()
+                .expect("child switches")
+                .push(crate::client::SmithEvent::project_or_unknown(event).payload);
+            self.ready.notify_one();
+        }
+    }
+}
+
 impl SmithDelegation {
+    /// Pending child model changes for the parent display, once each.
+    pub fn take_model_switches(&self) -> Vec<crate::client::SmithEventKind> {
+        std::mem::take(&mut self.factory.switches.events.lock().expect("child switches"))
+    }
+
+    /// Wake the headless writer while a child waits on a fallback.
+    pub async fn switches_ready(&self) {
+        self.factory.switches.ready.notified().await;
+    }
+
     /// Process-local wait timers shared with the model-facing agent tool.
     pub fn wait_timers(&self) -> &Arc<AgentWaitTimers> {
         &self.wait_timers

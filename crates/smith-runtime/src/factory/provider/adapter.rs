@@ -549,12 +549,13 @@ pub(super) fn construct(
                     source.clone(),
                 );
             }
-            let config = ChatGptProviderConfig::new(
+            let mut config = ChatGptProviderConfig::new(
                 request.config.model.value.clone(),
                 profile.capabilities.clone(),
                 account_id,
             )
             .map_err(FactoryError::Transport)?;
+            config.audio_input = profile.input_modalities.contains(&Modality::Audio);
             Ok(Arc::new(
                 ChatGptProvider::new(transport, config, target, source).with_usage(usage),
             ))

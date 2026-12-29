@@ -26,10 +26,38 @@ async fn chatgpt_catalog_modalities_leave_trusted_limits_and_capabilities_unchan
         let baseline = prepare_factory_inputs(&request)
             .await
             .expect("trusted baseline");
-        request.model_catalog = Some(Arc::new(snapshot.clone()));
+        assert_eq!(
+            baseline
+                .profile
+                .profile
+                .input_modalities
+                .contains(&Modality::Audio),
+            model == "gpt-6.3-astra"
+        );
+        let mut public = snapshot.clone();
+        if model == "gpt-6.1-sol" {
+            public
+                .providers
+                .get_mut("openai")
+                .unwrap()
+                .models
+                .get_mut(model)
+                .unwrap()
+                .input_modalities
+                .push(smith_config::catalog::CatalogModality::Audio);
+        }
+        request.model_catalog = Some(Arc::new(public));
         let prepared = prepare_factory_inputs(&request)
             .await
             .expect("modality metadata");
+        assert_eq!(
+            prepared
+                .profile
+                .profile
+                .input_modalities
+                .contains(&Modality::Audio),
+            model == "gpt-6.3-astra"
+        );
         assert!(
             prepared
                 .profile

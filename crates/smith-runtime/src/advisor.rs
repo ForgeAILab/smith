@@ -1050,7 +1050,15 @@ mod tests {
             Message::tool_result(ToolResultBlock {
                 call_id: ToolCallId::new("read-call"),
                 name: "read".to_owned(),
-                content: vec![ContentPart::text("file missing"), image],
+                content: vec![
+                    ContentPart::text("file missing"),
+                    image,
+                    ContentPart::Audio {
+                        url: "data:audio/wav;base64,PRIVATE_AUDIO".into(),
+                        duration_seconds: 2,
+                        transcript: None,
+                    },
+                ],
                 is_error: true,
             }),
         ];
@@ -1066,6 +1074,8 @@ mod tests {
         }
         assert_eq!(transcript.matches("[image omitted]").count(), 2);
         assert!(!transcript.contains("PRIVATE_IMAGE"));
+        assert!(transcript.contains("[audio omitted: 2 s]"));
+        assert!(!transcript.contains("PRIVATE_AUDIO"));
         assert!(!transcript.contains("PRIVATE_REASONING"));
         assert!(!transcript.contains("earlier messages omitted"));
     }

@@ -198,11 +198,13 @@ pub(in crate::factory) fn credential_pool_for(request: &RuntimeRequest) -> Optio
             .as_ref()
             .map_or_else(|| SystemClock.now(), |c| c.now())
             .as_millis();
-        SharedPool::new(CredentialPool::configured(
+        let mut pool = SharedPool::new(CredentialPool::configured(
             provider,
             request.active_accounts.as_ref(),
             now,
-        ))
+        ));
+        pool.reports = request.account_reports.clone();
+        pool
     }))
 }
 
@@ -213,6 +215,7 @@ pub(in crate::factory) fn inherit_accounts(
     child: &mut RuntimeRequest,
 ) -> Result<(), FactoryError> {
     child.active_accounts = parent.active_accounts.clone();
+    child.account_reports = parent.account_reports.clone();
     if child.config.provider.name.value == parent.config.provider.name.value
         && child.config.provider.account.is_none()
     {
@@ -224,9 +227,6 @@ pub(in crate::factory) fn inherit_accounts(
     }
     validate_pool_references(child)?;
     child.credential_pool = credential_pool_for(child);
-    if let (Some(pool), Some(source)) = (&mut child.credential_pool, &parent.credential_pool) {
-        pool.report_with(source);
-    }
     Ok(())
 }
 

@@ -124,6 +124,9 @@ pub fn rotation_prompt_body(request: &RotationRequest, now_ms: u64) -> String {
     let mut lines = Vec::new();
 
     match request.trigger {
+        RotationTrigger::CredentialRejected => {
+            lines.push(format!("The provider rejected {}.", request.outgoing.label))
+        }
         RotationTrigger::Exhausted => lines.push(format!(
             "{} is spent{}.",
             request.outgoing.label,
@@ -295,6 +298,13 @@ mod tests {
         // The cache cost is stated, not implied.
         assert!(body.contains("without the provider's prompt cache"));
         assert!(body.contains("spends the other account's budget"));
+        let rejected = RotationRequest {
+            trigger: RotationTrigger::CredentialRejected,
+            ..request
+        };
+        let body = rotation_prompt_body(&rejected, NOW);
+        assert!(body.contains("rejected keychain:smith/personal"));
+        assert!(!body.contains("spent"));
     }
 
     #[test]

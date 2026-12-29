@@ -399,6 +399,10 @@ read-only children, with the same path approvals as `read`.
 
 - `{"path":"clip.mp4"}` gives duration, display dimensions, whether there is
   a sound track, and an overview of 12 frames. Sound is not sent.
+- `{"path":"clip.mp4","start":5,"end":25,"audio":true}` sends the pictures
+  and one mono 16 kHz PCM16 WAV to an audio-capable model (GPT-6.3 Astra
+  on ChatGPT). Longer requests give the first 60 seconds of sound and the
+  next start time. Without a track or a capable model, you still get pictures.
 - `{"path":"clip.mp4","fps":1,"size":160}` surveys a 16:9 clip at one frame
   per second. One minute fits on two sheets and three minutes on four.
 - `{"path":"clip.mp4","start":5,"end":7,"fps":10,"size":480}` takes a
@@ -1150,10 +1154,11 @@ flag and profile pin the login (no rotation, ignore the reserve) without
 changing that choice. Children and one-shot calls on this provider inherit
 the selection unless their profile pins a different login.
 
-By default, before output starts, Smith retries a quota rejection on the next
+By default, before output starts, Smith retries a quota or login rejection on the next
 available login for **the same model** before trying a model fallback. It
 announces each switch in chat or on stderr. A switch can cost a cold prompt
-cache. The temporary choice is shared until the main login resets. New
+cache. A rejected login is skipped for the turn. A quota switch is shared
+until the main login resets. New
 sessions then start on the main login; warm sessions wait for a cold turn or
 exhaustion. `rotate = "ask"` requires confirmation (unattended runs stop),
 and `rotate = "off"` disables rotation. `rotate_at_percent` is an optional

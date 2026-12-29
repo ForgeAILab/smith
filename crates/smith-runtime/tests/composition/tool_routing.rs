@@ -535,6 +535,15 @@ async fn live_factory_emits_registry_view_retrieval_activation_and_context_lifec
 
 #[tokio::test]
 async fn plan_video_view_sends_the_sheet_on_the_next_request() {
+    plan_video_view(false).await;
+}
+
+#[tokio::test]
+async fn video_view_uses_the_fallback_models_audio_input() {
+    plan_video_view(true).await;
+}
+
+async fn plan_video_view(hearing_fallback: bool) {
     use agent_runtime_core::content::ContentPart;
     use std::process::Command;
 
@@ -554,6 +563,24 @@ async fn plan_video_view_sends_the_sheet_on_the_next_request() {
             "max_output_tokens = 4096\ninput_modalities = [\"text\", \"image\"]",
         )
         .replace("allow-all", "ask");
+    let config = if hearing_fallback {
+        format!(
+            r#"fallback_profile = "listener"
+{config}
+[profiles.listener]
+provider = "backup"
+model = "listener"
+[providers.backup]
+kind = "fake"
+[models."backup/listener"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+input_modalities = ["text", "image", "audio"]"#
+        )
+    } else {
+        config
+    };
     let fixture = Fixture::new(&config);
     assert!(
         Command::new("ffmpeg")
@@ -565,27 +592,44 @@ async fn plan_video_view_sends_the_sheet_on_the_next_request() {
                 "lavfi",
                 "-i",
                 "testsrc2=size=160x90:rate=4:duration=180",
-                "-c:v",
-                "mpeg4"
             ])
+            .args(if hearing_fallback {
+                vec!["-f", "lavfi", "-i", "sine=duration=20"]
+            } else {
+                vec![]
+            })
+            .args(["-c:v", "mpeg4"])
             .arg(fixture.project.path().join("clip.mp4"))
             .status()
             .unwrap()
             .success()
     );
-    let mut call = tool_call_fragments(0, "overview", "video_view", r#"{"path":"clip.mp4"}"#);
+    let mut call = tool_call_fragments(
+        0,
+        "overview",
+        "video_view",
+        if hearing_fallback {
+            r#"{"path":"clip.mp4","audio":true,"end":20}"#
+        } else {
+            r#"{"path":"clip.mp4"}"#
+        },
+    );
     call.push(ProviderStreamEvent::Finish {
         reason: FinishReason::ToolCalls,
     });
     let provider = Arc::new(FakeProvider::new(
-        "example-model",
+        if hearing_fallback {
+            "listener"
+        } else {
+            "example-model"
+        },
         Capabilities::basic_streaming(),
         vec![
             ScriptedStream::new(call),
             ScriptedStream::new(agent_runtime_testkit::scenarios::stop_events("seen")),
         ],
     ));
-    let runtime = RuntimeRequest {
+    let mut runtime = RuntimeRequest {
         workspace: Some(Arc::new(
             ProjectWorkspace::new(fixture.project.path()).unwrap(),
         )),
@@ -593,6 +637,18 @@ async fn plan_video_view_sends_the_sheet_on_the_next_request() {
         approval: Some(Arc::new(agent_runtime_core::approval::DenyAll)),
         ..RuntimeRequest::new(fixture.config(), HostSurface::Headless)
     };
+    let observer = RecordingObserver::shared();
+    runtime.observers.push(observer.clone());
+    if hearing_fallback {
+        assert_eq!(runtime.config.fallback.models.len(), 1);
+        runtime.provider = Some(Arc::new(super::fallback::RejectThenReply::new(
+            agent_runtime_core::provider::ProviderErrorKind::Auth,
+            1,
+        )));
+        runtime
+            .fallback_providers
+            .insert(("backup".into(), "listener".into()), provider.clone());
+    }
     let smith = factory::build_request(runtime).await.unwrap();
     let session = smith
         .runtime()
@@ -605,11 +661,29 @@ async fn plan_video_view_sends_the_sheet_on_the_next_request() {
         .unwrap();
     session.shutdown().await.unwrap();
     let requests = provider.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "{:?}",
+        observer.payloads().iter().rev().take(6).collect::<Vec<_>>()
+    );
     assert!(requests[0].tools.iter().any(|s| s.name == "video_view"));
     let result = requests[1].messages.last().unwrap();
     let [ContentPart::ToolResult(block)] = result.content.as_slice() else {
         panic!("missing tool result")
     };
+    if hearing_fallback {
+        assert!(
+            matches!(block.content.as_slice(), [ContentPart::Image {..}, ContentPart::Audio {url, duration_seconds:20, ..}, ContentPart::Text {..}] if url.starts_with("data:audio/wav;base64,")),
+            "{:?}",
+            block
+                .content
+                .iter()
+                .filter_map(ContentPart::as_text)
+                .collect::<Vec<_>>()
+        );
+        return;
+    }
     let [ContentPart::Image { url, .. }, ContentPart::Text { text }] = block.content.as_slice()
     else {
         panic!("missing video sheet: {:?}", block.content.first())

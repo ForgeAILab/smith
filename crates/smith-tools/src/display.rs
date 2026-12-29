@@ -105,6 +105,29 @@ impl ToolCallDisplay {
                     "{child} started · its result arrives when it completes"
                 ))
             }
+            "View Video" => {
+                let frames: usize = output
+                    .lines()
+                    .filter_map(|line| {
+                        let (_, times) = line.strip_prefix("Sheet ")?.split_once(" rows): ")?;
+                        Some(times.split(", ").count())
+                    })
+                    .sum();
+                if frames == 0 {
+                    return None;
+                }
+                let mut summary = format!("{frames} frame{}", if frames == 1 { "" } else { "s" });
+                if let Some(seconds) = output.lines().find_map(|line| {
+                    line.strip_prefix("Audio: ")?
+                        .split_once('s')?
+                        .0
+                        .parse::<f64>()
+                        .ok()
+                }) {
+                    summary.push_str(&format!(", {seconds} s of sound"));
+                }
+                Some(summary)
+            }
             "Web Fetch" => web_fetch_result_summary(output),
             "Web Search" => {
                 let count = output.lines().next()?.strip_suffix(" results")?;
@@ -287,6 +310,11 @@ fn project_video_view(arguments: &Map<String, Value>) -> Option<ToolCallDisplay>
     }
     if let Some(size) = optional_positive_integer(arguments, "size")? {
         qualifiers.push(format!("{size} px"));
+    }
+    if let Some(audio) = arguments.get("audio")
+        && audio.as_bool()?
+    {
+        qualifiers.push("audio".into());
     }
     Some(display("View Video", target, qualifiers))
 }

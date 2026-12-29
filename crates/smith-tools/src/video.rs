@@ -22,9 +22,13 @@ const EXTENSIONS: &[&str] = &[
 const FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,ogg,asf";
 const MAX_LOG: usize = 256 * 1024;
 const MAX_RAW: usize = 108 * 1024 * 1024; // four 3072² RGB sheets
-// Even four sheets fit within a 20 MB base64 request with room for text.
+// Four sheets, less the space used by sound, fit within a 20 MB base64
+// request with room for text.
 const MAX_JPEG: usize = 3_500_000;
 const MAX_SHEETS: usize = 4;
+const AUDIO_HZ: u32 = 16_000;
+const MAX_AUDIO_SECONDS: f64 = 60.0;
+const PCM_BYTES_PER_SECOND: u32 = AUDIO_HZ * 2; // mono signed 16-bit samples
 pub(crate) const DEFAULT_SIZE: u32 = 320;
 const DEFAULT_PER_SHEET: usize = 12;
 const MAX_PER_SHEET: usize = 48;
@@ -57,6 +61,7 @@ pub(crate) struct Request {
     pub end: Option<f64>,
     pub fps: Option<f64>,
     pub size: u32,
+    pub audio: bool,
 }
 
 pub(crate) struct Clip {
@@ -75,9 +80,16 @@ pub(crate) struct Sheet {
     pub data_url: String,
 }
 
+pub(crate) struct Audio {
+    pub wav: Vec<u8>,
+    pub duration: f64,
+    pub resume: Option<f64>,
+}
+
 pub(crate) struct Overview {
     pub clip: Clip,
     pub sheets: Vec<Sheet>,
+    pub audio: Option<Audio>,
     pub resume: Option<f64>,
     pub changes: Changes,
 }
@@ -456,6 +468,7 @@ fn sheets(
     w: u32,
     h: u32,
     limits: &ImageLimits,
+    max_jpeg: usize,
 ) -> Result<(Vec<Sheet>, Option<f64>)> {
     let stride = (w * h * 3) as usize;
     if times.is_empty() || times.len() * stride != pixels.len() {
@@ -484,7 +497,7 @@ fn sheets(
             .encode_image(&sheet)
             .map_err(|_| BROKEN)?;
         // Check encoded bytes before preparation can shrink the cells.
-        if bytes.len() > MAX_JPEG || !image_fits(&bytes, limits) {
+        if bytes.len() > max_jpeg || !image_fits(&bytes, limits) {
             per_sheet = grid.count / 2;
             continue;
         }
@@ -547,11 +560,63 @@ fn decoder(
     )
 }
 
+async fn extract_audio(file: &File, start: f64, end: f64) -> Result<Audio> {
+    let span = (end - start).min(MAX_AUDIO_SECONDS);
+    let samples = (span * f64::from(AUDIO_HZ)).round() as usize;
+    // Input seeking rebases timestamps to the requested start. Preserve delays
+    // as silence and cap the resampled output independently of packet sizes.
+    let filter = format!("aresample={AUDIO_HZ}:async=1:first_pts=0,atrim=end_sample={samples}");
+    let child = spawn(
+        file.try_clone().map_err(|_| BROKEN)?,
+        "ffmpeg",
+        &[
+            "-nostdin",
+            "-v",
+            "error",
+            "-ss",
+            &format!("{start:.6}"),
+            "-t",
+            &format!("{span:.6}"),
+        ],
+        &[
+            "-map", "0:a:0", "-af", &filter, "-ac", "1", "-f", "s16le", "pipe:1",
+        ],
+    )?;
+    let (pcm, _) = run(child, samples * 2).await?;
+    if pcm.is_empty() || !pcm.len().is_multiple_of(2) {
+        return Err(BROKEN);
+    }
+
+    // ffmpeg cannot backpatch RIFF lengths on a pipe. Wrap the bounded PCM
+    // here so the header and the reported duration use the actual byte count.
+    let len = pcm.len() as u32;
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&AUDIO_HZ.to_le_bytes());
+    wav.extend_from_slice(&PCM_BYTES_PER_SECOND.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes()); // block alignment
+    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&len.to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    Ok(Audio {
+        wav,
+        duration: f64::from(len) / f64::from(PCM_BYTES_PER_SECOND),
+        resume: (end - start > MAX_AUDIO_SECONDS).then_some(start + MAX_AUDIO_SECONDS),
+    })
+}
+
 pub(crate) async fn cut(
     mut file: File,
     scan_file: File,
-    request: Request,
+    request: &Request,
     limits: ImageLimits,
+    audio_input: bool,
 ) -> Result<Overview> {
     // ffprobe has no -nostdin option or interactive command reader.
     let fields = "format=duration:stream=index,codec_type,width,height,duration,avg_frame_rate:\
@@ -575,8 +640,21 @@ pub(crate) async fn cut(
         // for the usual 12 samples, but never exceed the four-sheet limit.
         capacity = capacity.min(per_sheet.max(DEFAULT_PER_SHEET));
     }
-    let samples = Samples::new(&clip, &request, capacity)?;
+    let samples = Samples::new(&clip, request, capacity)?;
     let end = request.end.unwrap_or(clip.duration).min(clip.duration);
+    // Reuse the approved handle sequentially: dup shares the seek position
+    // on macOS. An undecodable sound track must not cost us the pictures.
+    let audio = if request.audio && audio_input && clip.sound {
+        let audio = extract_audio(&file, request.start, end).await.ok();
+        file.rewind().map_err(|_| BROKEN)?;
+        audio
+    } else {
+        None
+    };
+    let max_jpeg = MAX_JPEG
+        - audio
+            .as_ref()
+            .map_or(0, |a| a.wav.len().div_ceil(MAX_SHEETS));
     let frames = async {
         let child = decoder(
             file,
@@ -589,7 +667,7 @@ pub(crate) async fn cut(
         )?;
         let (pixels, log) = run(child, MAX_RAW.min(capacity * (w * h * 3) as usize)).await?;
         let times = timestamps(&log);
-        tokio::task::spawn_blocking(move || sheets(pixels, times, w, h, &limits))
+        tokio::task::spawn_blocking(move || sheets(pixels, times, w, h, &limits, max_jpeg))
             .await
             .map_err(|_| BROKEN)?
     };
@@ -600,6 +678,7 @@ pub(crate) async fn cut(
     Ok(Overview {
         clip,
         sheets,
+        audio,
         resume: next.or(samples.resume),
         changes,
     })
@@ -677,6 +756,7 @@ mod tests {
             end: None,
             fps: None,
             size: 320,
+            audio: false,
         };
         let full = Samples::new(&clip, &req, 12).unwrap();
         assert!(full.resume.is_none());
@@ -749,8 +829,15 @@ mod tests {
     fn four_sheets_retain_order_and_report_the_first_omitted_time() {
         let limits = ImageLimits::for_provider(ImageProvider::Other);
         let times: Vec<_> = (0..193).map(|n| n as f64 / 5.).collect();
-        let (sheets, next) =
-            sheets(vec![0; 193 * 8 * 4 * 3], times.clone(), 8, 4, &limits).unwrap();
+        let (sheets, next) = sheets(
+            vec![0; 193 * 8 * 4 * 3],
+            times.clone(),
+            8,
+            4,
+            &limits,
+            MAX_JPEG,
+        )
+        .unwrap();
         assert_eq!(sheets.len(), 4);
         for (i, s) in sheets.iter().enumerate() {
             assert_eq!(s.times, times[i * 48..i * 48 + 48]);
@@ -763,8 +850,15 @@ mod tests {
         let mut limits = ImageLimits::for_provider(ImageProvider::Other);
         let pixels = (0..12 * 64 * 64 * 3).map(|i| (i * 47) as u8).collect();
         limits.max_encoded_bytes = Some(EncodedSizeLimit::Bytes(10_000));
-        let (sheets, _) =
-            sheets(pixels, (0..12).map(f64::from).collect(), 64, 64, &limits).unwrap();
+        let (sheets, _) = sheets(
+            pixels,
+            (0..12).map(f64::from).collect(),
+            64,
+            64,
+            &limits,
+            MAX_JPEG,
+        )
+        .unwrap();
         assert!(sheets.len() > 1);
         for sheet in sheets {
             let header = crate::describe_image_url(&sheet.data_url);

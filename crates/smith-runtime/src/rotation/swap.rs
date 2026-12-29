@@ -19,45 +19,59 @@ pub struct AccountSwitch {
 }
 
 #[derive(Default, Debug)]
-pub(super) struct Reports {
+struct Reports {
     notices: Vec<String>,
     switches: Vec<AccountSwitch>,
     timestamp: Option<fn(u64) -> String>,
     changed: Arc<tokio::sync::Notify>,
 }
 
-impl SharedPool {
-    /// Use the host's local time formatting without coupling providers to a UI.
-    pub fn reporting(&self, timestamp: fn(u64) -> String) {
-        self.1.lock().expect("reports").timestamp = Some(timestamp);
-    }
+/// Shared display channel even when only a fallback or child has a pool.
+#[derive(Debug, Default, Clone)]
+pub struct AccountReports(Arc<Mutex<Reports>>);
 
+impl AccountReports {
     /// Wake the headless writer even while the replay is waiting for output.
     pub async fn notices_ready(&self) {
-        let changed = self.1.lock().expect("reports").changed.clone();
+        let changed = self.0.lock().expect("reports").changed.clone();
         changed.notified().await;
     }
 
     /// Pending terminal lines, once each.
     pub fn take_notices(&self) -> Vec<String> {
-        std::mem::take(&mut self.1.lock().expect("reports").notices)
+        std::mem::take(&mut self.0.lock().expect("reports").notices)
+    }
+}
+
+impl SharedPool {
+    /// Use the host's local time formatting without coupling providers to a UI.
+    pub fn reporting(&self, timestamp: fn(u64) -> String) {
+        self.reports.0.lock().expect("reports").timestamp = Some(timestamp);
+    }
+
+    /// Wait for a pending account notice.
+    pub async fn notices_ready(&self) {
+        self.reports.notices_ready().await;
+    }
+
+    /// Pending terminal lines, once each.
+    pub fn take_notices(&self) -> Vec<String> {
+        self.reports.take_notices()
     }
     /// Switches for structured output.
     pub fn switches(&self) -> Vec<AccountSwitch> {
-        self.1.lock().expect("reports").switches.clone()
-    }
-    pub(crate) fn report_with(&mut self, parent: &Self) {
-        self.1 = parent.1.clone();
+        self.reports.0.lock().expect("reports").switches.clone()
     }
     fn time(&self, ms: u64) -> String {
-        self.1
+        self.reports
+            .0
             .lock()
             .expect("reports")
             .timestamp
             .map_or_else(|| ms.to_string(), |f| f(ms))
     }
     fn notify(&self, line: String) {
-        let mut reports = self.1.lock().expect("reports");
+        let mut reports = self.reports.0.lock().expect("reports");
         reports.notices.push(line);
         reports.changed.notify_one();
     }
@@ -83,7 +97,12 @@ impl SharedPool {
             "{name} account {} {reason}. Continuing with {}.",
             switch.from_id, switch.to_id
         ));
-        self.1.lock().expect("reports").switches.push(switch);
+        self.reports
+            .0
+            .lock()
+            .expect("reports")
+            .switches
+            .push(switch);
     }
 }
 
@@ -103,6 +122,9 @@ impl PooledProvider {
                     .find(|m| m.role != Role::System)
                     .is_none_or(|m| m.role != Role::Tool)
             {
+                if p.failed.contains(&p.main) && p.is_eligible(p.main, now) {
+                    p.set_active(p.main);
+                }
                 p.begin_turn();
             }
             let first = !p.started;
@@ -206,12 +228,12 @@ impl PooledProvider {
         }
         self.check_usage(active).await;
         if self.pool.read(|p| !p.is_eligible(active, self.now_ms())) {
-            self.rotate().await?;
+            self.rotate(false).await?;
         }
         Ok(())
     }
 
-    pub(super) async fn rotate(&self) -> Result<(), ProviderError> {
+    pub(super) async fn rotate(&self, rejected: bool) -> Result<(), ProviderError> {
         let now = self.now_ms();
         let (mode, from) = self.pool.write(|p| {
             let from = p.active_position();
@@ -230,10 +252,13 @@ impl PooledProvider {
                 break;
             }
         }
-        let offer = self
+        let mut offer = self
             .pool
             .read(|p| p.exhaustion_offer(now))
             .ok_or_else(|| self.exhausted())?;
+        if rejected {
+            offer.trigger = smith_host::rotation::RotationTrigger::CredentialRejected;
+        }
         let next = match mode {
             RotationMode::Auto => offer.eligible[0].position,
             RotationMode::Ask => match self.policy.decide(&offer).await {
@@ -246,6 +271,13 @@ impl PooledProvider {
             },
             RotationMode::Off => unreachable!(),
         };
+        if rejected {
+            // Rejection has no quota reset. Exclude this member for the turn
+            // without publishing a fictitious cooldown to other sessions.
+            self.pool.write(|p| p.set_active(next));
+            self.pool.announce(from, "was rejected");
+            return Ok(());
+        }
         let (state, provider, main, reference, until, reserve, reason) = self.pool.write(|p| {
             let at = p.cooling_until(from, now).unwrap_or(now);
             let reason = if p.reserves.get(&from).is_some_and(|t| *t > now) {

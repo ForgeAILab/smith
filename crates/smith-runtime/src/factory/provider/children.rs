@@ -410,6 +410,10 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
                     request.semantic_summary.is_some() && request.artifact_store.is_some(),
                     session_history.clone(),
                 )?,
+                audio_input: super::super::capabilities::audio_input(
+                    &profile.profile,
+                    &fallbacks.policies,
+                ),
                 model_fallbacks: fallbacks.routes,
                 first_response_timeout_ms: route_request
                     .config

@@ -39,6 +39,8 @@ impl RotationMember {
 pub enum RotationTrigger {
     /// The active member's usage window is spent.
     Exhausted,
+    /// The provider rejected the active login before accepting the request.
+    CredentialRejected,
     /// The active member crossed the configured proactive threshold.
     Threshold {
         /// The configured percentage.

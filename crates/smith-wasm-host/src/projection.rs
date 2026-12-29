@@ -358,6 +358,16 @@ mod tests {
     };
 
     #[test]
+    fn audio_projects_as_a_placeholder_without_the_payload() {
+        let audio = ContentPart::Audio {
+            url: "data:audio/wav;base64,private".into(),
+            duration_seconds: 20,
+            transcript: Some("private".into()),
+        };
+        assert!(matches!(leaf(&audio).unwrap(), w::LeafContent::Text(t) if t == "[audio]"));
+    }
+
+    #[test]
     fn schemas_cannot_load_host_files_or_remote_resources() {
         for reference in [
             "file:///private/secret.json",

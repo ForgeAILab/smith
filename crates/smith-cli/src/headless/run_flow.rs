@@ -141,14 +141,20 @@ async fn run_inner(
         delivery_cursor_revision(host),
     );
     fold.configure_models(host.runtime().policy(), catalog);
+    let reports = &host.runtime().account_reports;
+    let delegation = host.runtime().delegation();
     let write_notices = |stderr: &mut dyn Write| -> std::io::Result<()> {
-        if let Some(pool) = credential_pool {
-            for notice in pool.take_notices() {
-                writeln!(stderr, "{notice}")?;
+        if let Some(children) = delegation {
+            for event in children.take_model_switches() {
+                if let Some(line) = smith_client::notice::model_fallback_notice(&event) {
+                    writeln!(stderr, "smith: Child: {line}")?;
+                }
             }
-            stderr.flush()?;
         }
-        Ok(())
+        for notice in reports.take_notices() {
+            writeln!(stderr, "{notice}")?;
+        }
+        stderr.flush()
     };
 
     loop {
@@ -162,13 +168,11 @@ async fn run_inner(
                 }
                 continue;
             },
-            _ = async {
-                if let Some(pool) = credential_pool {
-                    pool.notices_ready().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            } => {
+            _ = reports.notices_ready() => {
+                write_notices(stderr)?;
+                continue;
+            }
+            _ = async { if let Some(children) = delegation { children.switches_ready().await; } }, if delegation.is_some() => {
                 write_notices(stderr)?;
                 continue;
             }

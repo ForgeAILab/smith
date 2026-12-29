@@ -278,3 +278,65 @@ fn fallback_rejects_invalid_bindings_and_timeouts_with_entry_sources() {
         assert!(error.contains("fallback"), "{error}");
     }
 }
+
+#[test]
+fn shared_fallback_uses_only_the_named_binding_and_yields_to_lists() {
+    let config = format!(
+        r#"fallback_profile = "spare"
+{}
+[profiles.base]
+provider = "second"
+model = "backup"
+max_output_tokens = 400
+posture = "build"
+[profiles.spare]
+extends = "base"
+"#,
+        CONFIG.split("[profiles.work.fallback]").next().unwrap()
+    );
+    let result = resolve_project(&config).unwrap();
+    let routes = &result.config.fallback.models;
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].config.provider.name.value, "second");
+    assert_eq!(routes[0].config.model.value, "backup");
+    assert_eq!(routes[0].config.agent.profile.name, "work");
+    assert_eq!(
+        routes[0].config.max_output_tokens.as_ref().unwrap().value,
+        400
+    );
+    assert!(routes[0].config.reasoning.enabled.is_none());
+    assert!(
+        resolve_project(
+            &config.replace("default_profile = \"work\"", "default_profile = \"base\"")
+        )
+        .unwrap()
+        .config
+        .fallback
+        .models
+        .is_empty()
+    );
+    assert!(
+        resolve_project(&format!("{config}\n[profiles.work.fallback]\nmodels = []"))
+            .unwrap()
+            .config
+            .fallback
+            .models
+            .is_empty()
+    );
+    assert_eq!(
+        resolve_project(&format!("fallback_profile = \"work\"\n{CONFIG}"))
+            .unwrap()
+            .config
+            .fallback
+            .models
+            .len(),
+        2
+    );
+    assert!(
+        resolve_project(&config.replace(
+            "fallback_profile = \"spare\"",
+            "fallback_profile = \"missing\""
+        ))
+        .is_err()
+    );
+}

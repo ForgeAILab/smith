@@ -10,7 +10,7 @@
 //! acquisition.
 //!
 //! [`PooledProvider`] checks reserves at request boundaries and handles
-//! pre-stream quota failures before model fallback.
+//! pre-stream quota and credential failures before model fallback.
 //! The replay fence is deliberately coarse and deliberately safe: once the
 //! adapter has returned a stream, this type never replays, whatever the stream
 //! goes on to say. A stream that was accepted may already have produced output
@@ -41,27 +41,33 @@ use smith_host::rotation::{RotationDecision, RotationPolicy};
 
 use crate::pool::CredentialPool;
 mod swap;
-pub use swap::AccountSwitch;
+pub use swap::{AccountReports, AccountSwitch};
 
 /// Pool state shared between the credential source, the provider decorator,
 /// and whichever surface shows accounts to the user.
 #[derive(Debug, Clone)]
-pub struct SharedPool(Arc<Mutex<CredentialPool>>, Arc<Mutex<swap::Reports>>);
+pub struct SharedPool {
+    pool: Arc<Mutex<CredentialPool>>,
+    pub(crate) reports: AccountReports,
+}
 
 impl SharedPool {
     /// Wraps `pool` for shared access.
     pub fn new(pool: CredentialPool) -> Self {
-        Self(Arc::new(Mutex::new(pool)), Default::default())
+        Self {
+            pool: Arc::new(Mutex::new(pool)),
+            reports: Default::default(),
+        }
     }
 
     /// Reads the pool under its lock.
     pub fn read<T>(&self, f: impl FnOnce(&CredentialPool) -> T) -> T {
-        f(&self.0.lock().expect("credential pool poisoned"))
+        f(&self.pool.lock().expect("credential pool poisoned"))
     }
 
     /// Mutates the pool under its lock.
     pub fn write<T>(&self, f: impl FnOnce(&mut CredentialPool) -> T) -> T {
-        f(&mut self.0.lock().expect("credential pool poisoned"))
+        f(&mut self.pool.lock().expect("credential pool poisoned"))
     }
 }
 
@@ -289,6 +295,9 @@ impl ProviderCredentialSource for PoolCredentialSource {
 #[derive(Debug)]
 pub struct PooledProvider {
     inner: Arc<dyn Provider>,
+    // A refreshed credential can itself be rejected. Give the runtime its
+    // one replay, then try the next login rather than skipping the pool.
+    renewal: Mutex<Option<agent_runtime_core::ids::RequestId>>,
     pool: SharedPool,
     policy: Arc<dyn RotationPolicy>,
     clock: Arc<dyn Clock>,
@@ -304,6 +313,7 @@ impl PooledProvider {
     ) -> Self {
         Self {
             inner,
+            renewal: Mutex::new(None),
             pool,
             policy,
             clock,
@@ -424,11 +434,25 @@ impl Provider for PooledProvider {
                 Err(error) => error,
             };
 
-            if error.kind != ProviderErrorKind::LimitExhausted {
-                return Err(error);
+            match error.kind {
+                ProviderErrorKind::LimitExhausted => {
+                    self.record_exhaustion(&error);
+                    self.rotate(false).await?;
+                }
+                // Leave renewable credentials to the runtime's bounded refresh.
+                // When no account remains keep Auth, not a synthetic quota error.
+                ProviderErrorKind::Auth => {
+                    if error.credential_recovery.is_some() {
+                        let mut renewal = self.renewal.lock().expect("credential renewal");
+                        if renewal.as_ref() != Some(&ctx.request_id) {
+                            *renewal = Some(ctx.request_id.clone());
+                            return Err(error);
+                        }
+                    }
+                    self.rotate(true).await.map_err(|_| error)?;
+                }
+                _ => return Err(error),
             }
-            self.record_exhaustion(&error);
-            self.rotate().await?;
         }
     }
 }

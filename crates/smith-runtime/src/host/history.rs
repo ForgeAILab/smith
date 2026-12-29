@@ -69,7 +69,9 @@ pub(super) fn redacted_result_text(
         .iter()
         .filter_map(|part| match part {
             ContentPart::Text { text } => Some(text.clone()),
-            ContentPart::Audio { .. } => Some("[audio]".into()),
+            ContentPart::Audio {
+                duration_seconds, ..
+            } => Some(format!("[audio {duration_seconds} s]")),
             ContentPart::Image { url, .. } => {
                 let header = smith_tools::describe_image_url(url);
                 Some(match header.dimensions {

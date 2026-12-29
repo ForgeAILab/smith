@@ -405,6 +405,16 @@ fn result_mapping_preserves_text_images_errors_and_names_omissions() {
             arguments: json!({}),
         }),
         ContentPart::ToolResult(result("nested", "nested result")),
+        ContentPart::Audio {
+            url: "data:audio/wav;base64,AQID".into(),
+            duration_seconds: 1,
+            transcript: None,
+        },
+        ContentPart::Audio {
+            url: "https://example.test/secret.wav".into(),
+            duration_seconds: 1,
+            transcript: None,
+        },
     ]);
     let wire: Value = serde_json::to_value(super::server::map_result(block)).unwrap();
     assert_eq!(wire["isError"], true);
@@ -416,7 +426,12 @@ fn result_mapping_preserves_text_images_errors_and_names_omissions() {
         wire["content"][1],
         json!({"type":"image","data":"AQID","mimeType":"image/png"})
     );
+    assert_eq!(
+        wire["content"][6],
+        json!({"type":"audio","data":"AQID","mimeType":"audio/wav"})
+    );
     for (index, omitted) in [
+        (7, "audio"),
         (2, "image"),
         (3, "reasoning"),
         (4, "tool call"),

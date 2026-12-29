@@ -361,7 +361,6 @@ impl CommandMessage {
                             ContentPart::Text { text } => {
                                 Ok(CommandResultContent::Text { text: text.clone() })
                             }
-                            ContentPart::Audio { .. } => Ok(CommandResultContent::Text { text: "[audio]".into() }),
                             _ => Err(unsupported(
                                 "command provider protocol revision 1 accepts only text tool results",
                             )),
@@ -379,10 +378,7 @@ impl CommandMessage {
                         "command provider protocol revision 1 does not accept reasoning content",
                     ));
                 }
-                (_, ContentPart::Audio { .. }) => CommandContentPart::Text {
-                    text: "[audio]".into(),
-                },
-                (_, ContentPart::Image { .. }) => {
+                (_, ContentPart::Audio { .. } | ContentPart::Image { .. }) => {
                     return Err(unsupported(
                         "command provider protocol revision 1 accepts text input only",
                     ));
@@ -1122,6 +1118,17 @@ mod tests {
                 request.vendor_extensions = serde_json::json!({"vendor": true});
                 request
             },
+            ProviderRequest::new(
+                ModelId::new(MODEL),
+                vec![Message {
+                    role: Role::User,
+                    content: vec![ContentPart::Audio {
+                        url: "data:audio/wav;base64,AAAA".into(),
+                        duration_seconds: 1,
+                        transcript: None,
+                    }],
+                }],
+            ),
             ProviderRequest::new(
                 ModelId::new(MODEL),
                 vec![Message {

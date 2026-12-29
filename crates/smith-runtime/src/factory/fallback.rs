@@ -189,6 +189,7 @@ async fn prepare_inner(request: &RuntimeRequest) -> Result<PreparedFallbacks, Fa
         route.clock = request.clock.clone();
         route.rotation = request.rotation.clone();
         route.active_accounts = request.active_accounts.clone();
+        route.account_reports = request.account_reports.clone();
         route.credential_pool =
             if route.config.provider.name.value == request.config.provider.name.value {
                 request.credential_pool.clone()

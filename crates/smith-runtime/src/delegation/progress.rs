@@ -72,6 +72,7 @@ fn activity(
 enum Step {
     Text(String),
     Reasoning,
+    Audio,
     Image,
     Call {
         id: String,
@@ -90,6 +91,7 @@ impl Step {
         match self {
             Step::Text(text) => json!({"kind": "text", "excerpt": excerpt(text, redactor)}),
             Step::Reasoning => json!({"kind": "reasoning"}),
+            Step::Audio => json!({"kind": "audio"}),
             Step::Image => json!({"kind": "image"}),
             Step::Call { id, tool } => json!({
                 "kind": "tool_call",
@@ -143,7 +145,7 @@ fn part_step(part: &ContentPart) -> Option<Step> {
         ContentPart::Text { text } => Step::Text(text.clone()),
         ContentPart::Reasoning { redacted: true, .. } => return None,
         ContentPart::Reasoning { .. } => Step::Reasoning,
-        ContentPart::Audio { .. } => Step::Text("[audio]".into()),
+        ContentPart::Audio { .. } => Step::Audio,
         ContentPart::Image { .. } => Step::Image,
         ContentPart::ToolCall(call) => Step::Call {
             id: call.id.to_string(),
@@ -287,6 +289,21 @@ mod tests {
             content: vec![ContentPart::text("file body")],
             is_error,
         })
+    }
+
+    #[test]
+    fn audio_activity_does_not_expose_the_url_or_transcript() {
+        let part = ContentPart::Audio {
+            url: "private".into(),
+            duration_seconds: 2,
+            transcript: Some("private".into()),
+        };
+        assert_eq!(
+            part_step(&part)
+                .unwrap()
+                .json(&BTreeMap::new(), &DefaultRedactor::new()),
+            json!({"kind":"audio"})
+        );
     }
 
     #[test]

@@ -32,10 +32,12 @@ mode = "allow-all"
 "#;
 
 #[derive(Debug)]
-struct NeverRespond;
+struct UnavailablePrimary {
+    reject: bool,
+}
 
 #[async_trait]
-impl Provider for NeverRespond {
+impl Provider for UnavailablePrimary {
     fn describe(&self) -> Vec<ModelDescriptor> {
         Vec::new()
     }
@@ -53,6 +55,14 @@ impl Provider for NeverRespond {
         _request: ProviderRequest,
         _ctx: ProviderCallContext,
     ) -> Result<ProviderStream, ProviderError> {
+        if self.reject {
+            let mut error = ProviderError::new(
+                agent_runtime_core::provider::ProviderErrorKind::Auth,
+                "Unauthorized",
+            );
+            error.metadata.insert("http.status", 401_u64);
+            return Err(error);
+        }
         Ok(Box::pin(futures_util::stream::pending()))
     }
 }
@@ -60,14 +70,31 @@ impl Provider for NeverRespond {
 /// An inheriting child also inherits the parent's model fallback chain.
 #[tokio::test]
 async fn an_inherited_child_falls_back_along_the_profile_chain() {
+    inherited_child(false, true).await;
+}
+
+#[tokio::test]
+async fn rejected_child_key_only_switches_to_an_explicit_route_and_notifies_parent() {
+    inherited_child(true, false).await;
+    inherited_child(true, true).await;
+}
+
+async fn inherited_child(reject: bool, configured: bool) {
     let fixture = Fixture::new();
     std::fs::write(
         fixture.project.path().join(".smith/config.toml"),
-        FALLBACK_CONFIG,
+        if configured {
+            FALLBACK_CONFIG.to_owned()
+        } else {
+            FALLBACK_CONFIG.replace(
+                "models = [{ provider = \"backup\", model = \"secondary\" }]",
+                "models = []",
+            )
+        },
     )
     .expect("a fallback config");
     let backup = scripted(2, "the backup child's findings");
-    let mut runtime_request = request(&fixture, Arc::new(NeverRespond));
+    let mut runtime_request = request(&fixture, Arc::new(UnavailablePrimary { reject }));
     runtime_request
         .fallback_providers
         .insert(("backup".into(), "secondary".into()), backup.clone());
@@ -104,8 +131,30 @@ async fn an_inherited_child_falls_back_along_the_profile_chain() {
         coordinator.wait_task_outcome(&child),
     )
     .await
-    .expect("the child reaches its fallback before the test deadline")
-    .expect("a protected child outcome");
+    .expect("the child terminates before the test deadline");
+    let switches = delegation.take_model_switches();
+    assert!(delegation.take_model_switches().is_empty());
+    assert_eq!(switches.len(), usize::from(configured));
+    if !configured {
+        assert!(outcome.is_err());
+        assert_eq!(
+            coordinator.status(&child).unwrap().state,
+            ChildState::Failed
+        );
+        assert!(backup.requests().is_empty());
+        session.shutdown().await.unwrap();
+        return;
+    }
+    let outcome = outcome.expect("a protected child outcome");
+    if reject {
+        assert!(matches!(
+            &switches[0],
+            smith_runtime::client::SmithEventKind::ModelFallback {
+                reason: smith_runtime::client::ModelFallbackReason::CredentialRejected,
+                ..
+            }
+        ));
+    }
     assert!(
         matches!(
             &outcome,

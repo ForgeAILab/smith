@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::catalog::CatalogModality;
 use crate::model::{
     KIND_ANTHROPIC_MESSAGES, KIND_CHATGPT_RESPONSES, KIND_GEMINI_INTERACTIONS,
     KIND_OPENAI_COMPATIBLE, KIND_OPENAI_RESPONSES, ReasoningOnlyBehavior,
@@ -113,6 +114,8 @@ pub struct TrustedModelRecord {
     pub catalog: &'static str,
     /// Source revision.
     pub revision: u32,
+    /// Reviewed input modalities, empty when left to catalog discovery.
+    pub input_modalities: &'static [CatalogModality],
     /// Smith modes offered alongside the provider's reasoning efforts.
     pub reasoning_modes: &'static [&'static str],
     /// Total model context window.
@@ -276,6 +279,7 @@ pub const GLM_4_7: TrustedModelRecord = TrustedModelRecord {
     label: "GLM-4.7",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &[],
     context_tokens: 200_000,
     max_input_tokens: 196_000,
@@ -293,6 +297,7 @@ pub const GLM_5_2: TrustedModelRecord = TrustedModelRecord {
     label: "GLM-5.2",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &[],
     context_tokens: 1_000_000,
     max_input_tokens: 1_000_000,
@@ -311,6 +316,7 @@ pub const GLM_5_3: TrustedModelRecord = TrustedModelRecord {
     label: "GLM-5.3",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &[],
     context_tokens: 1_000_000,
     max_input_tokens: 1_000_000,
@@ -345,6 +351,7 @@ pub const CHATGPT_TERRA: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-5.6 Terra (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &["ultra"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -362,6 +369,7 @@ pub const CHATGPT_SOL: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-5.6 Sol (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &["ultra"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -379,6 +387,7 @@ pub const CHATGPT_LUNA: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-5.6 Luna (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &[],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -396,6 +405,11 @@ pub const CHATGPT_GPT_6_3_ASTRA: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-6.3 Astra (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[
+        CatalogModality::Text,
+        CatalogModality::Image,
+        CatalogModality::Audio,
+    ],
     reasoning_modes: &["ultra", "persistent"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -413,6 +427,7 @@ pub const CHATGPT_GPT_6_2_ASTRA: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-6.2 Astra (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &["ultra"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -430,6 +445,7 @@ pub const CHATGPT_GPT_6_2_SOL: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-6.2 Sol (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &["ultra"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -447,6 +463,7 @@ pub const CHATGPT_GPT_6_1_TERRA: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-6.1 Terra (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &["ultra"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -464,6 +481,7 @@ pub const CHATGPT_ASTRA: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-6 Astra (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &["ultra"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -481,6 +499,7 @@ pub const CHATGPT_GPT_6_SOL: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-6 Sol (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &["ultra"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -498,6 +517,7 @@ pub const CHATGPT_GPT_6_1_SOL: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-6.1 Sol (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &["ultra"],
     context_tokens: 272_000,
     max_input_tokens: 255_616,
@@ -515,6 +535,7 @@ pub const CHATGPT_GPT_6_LUNA: TrustedModelRecord = TrustedModelRecord {
     label: "GPT-6 Luna (experimental ChatGPT)",
     catalog: TRUSTED_MODEL_CATALOG_NAME,
     revision: TRUSTED_MODEL_CATALOG_REVISION,
+    input_modalities: &[],
     reasoning_modes: &[],
     context_tokens: 272_000,
     max_input_tokens: 255_616,

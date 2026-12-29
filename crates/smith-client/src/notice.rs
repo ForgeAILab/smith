@@ -33,7 +33,9 @@ pub fn model_fallback_notice(event: &SmithEventKind) -> Option<String> {
             ))
         ),
         ModelFallbackReason::CredentialRejected => {
-            "the provider rejected the credential".to_owned()
+            return Some(format!(
+                "{from_provider} rejected its key. Continuing with {to_provider}/{to_model}. Replace the key with: smith setup credential --provider {from_provider}"
+            ));
         }
         ModelFallbackReason::QuotaExhausted => "usage limit reached".to_owned(),
         ModelFallbackReason::TransientFailure => "provider retries exhausted".to_owned(),

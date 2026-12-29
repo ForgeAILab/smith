@@ -201,7 +201,6 @@ impl SmithRequestSizer {
 
     fn size_content_part(&self, part: &ContentPart) -> u32 {
         match part {
-            ContentPart::Audio { .. } => self.size_text("[audio]"),
             ContentPart::Image { url, .. } => self.size_image(url),
             ContentPart::ToolResult(block) => block.content.iter().fold(
                 self.text
@@ -347,6 +346,29 @@ mod tests {
         KIND_ANTHROPIC_MESSAGES, KIND_CHATGPT_RESPONSES, KIND_GEMINI_INTERACTIONS,
         KIND_OPENAI_COMPATIBLE, KIND_OPENAI_RESPONSES, KIND_XAI_RESPONSES,
     };
+
+    #[test]
+    fn audio_sizing_uses_runtime_duration_inside_tool_results() {
+        let sizer =
+            SmithRequestSizer::for_provider_and_model(KIND_CHATGPT_RESPONSES, "gpt-6.3-astra");
+        let message = |duration_seconds| {
+            Message::tool_result(ToolResultBlock {
+                call_id: ToolCallId::new("listen"),
+                name: "video_view".into(),
+                content: vec![ContentPart::Audio {
+                    url: "data:audio/wav;base64,AA==".into(),
+                    duration_seconds,
+                    transcript: None,
+                }],
+                is_error: false,
+            })
+        };
+        assert_eq!(
+            sizer.size_message(&message(60)),
+            CharRatioSizer::default().size_message(&message(60))
+        );
+        assert!(sizer.size_message(&message(60)) > sizer.size_message(&message(2)));
+    }
 
     fn image_part(url: impl Into<String>) -> ContentPart {
         ContentPart::Image {

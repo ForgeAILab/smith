@@ -234,5 +234,8 @@ fn rejected_credentials_are_explained_without_provider_details() {
         first_response_timeout_ms: None,
     })
     .unwrap();
-    assert!(notice.contains("the provider rejected the credential"));
+    assert_eq!(
+        notice,
+        "one rejected its key. Continuing with two/b. Replace the key with: smith setup credential --provider one"
+    );
 }

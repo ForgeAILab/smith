@@ -974,22 +974,31 @@ mod tests {
             panic!("artifact")
         };
         assert!(preview[0].as_text().unwrap().chars().count() <= 1200);
-        let image = ToolOutcome {
-            value: json!({}),
-            content: ToolContent::inline(vec![
-                ContentPart::Image {
-                    url: format!("data:image/png;base64,{}", "A".repeat(9000)),
-                    detail: None,
-                },
-                ContentPart::text("keep image and caption together"),
-            ]),
-            is_error: false,
-        };
-        let result = offloader.process(&view(), image.clone()).await.unwrap();
-        assert_eq!(
-            serde_json::to_value(result.outcome).unwrap(),
-            serde_json::to_value(image).unwrap()
-        );
+        for part in [
+            ContentPart::Audio {
+                url: format!("data:audio/wav;base64,{}", "A".repeat(9000)),
+                duration_seconds: 1,
+                transcript: None,
+            },
+            ContentPart::Image {
+                url: format!("data:image/png;base64,{}", "A".repeat(9000)),
+                detail: None,
+            },
+        ] {
+            let media = ToolOutcome {
+                value: json!({}),
+                content: ToolContent::inline(vec![
+                    part,
+                    ContentPart::text("keep media and caption together"),
+                ]),
+                is_error: false,
+            };
+            let result = offloader.process(&view(), media.clone()).await.unwrap();
+            assert_eq!(
+                serde_json::to_value(result.outcome).unwrap(),
+                serde_json::to_value(media).unwrap()
+            );
+        }
     }
     #[tokio::test]
     async fn reader_clamps_pages_and_reopened_store_still_enforces_session_ownership() {

@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-29T06:35:08Z
-updated_at: 2026-12-29T06:56:35Z
+updated_at: 2026-12-29T17:34:43Z
 ---
 
 # Proposal: Let the agent watch and hear a video

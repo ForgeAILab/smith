@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-29T06:56:35Z
-updated_at: 2026-12-29T06:56:35Z
+updated_at: 2026-12-29T17:34:43Z
 completed_at:
 ---
 
@@ -17,11 +17,11 @@ completed_at:
 
 ## 2. Sound
 
-- [ ] 2.1 An audio content part in agent-runtime: size estimate, storage, compaction
-- [ ] 2.2 Send it on the ChatGPT wire; a placeholder for models that cannot hear
-- [ ] 2.3 Know which models can hear, and return sound from `video_view`
+- [x] 2.1 Carry runtime audio through sizing, inline results, history and projections
+- [x] 2.2 Send ChatGPT input audio in messages and tool results; test prefix replay
+- [x] 2.3 Gate opt-in bounded WAV extraction on model input; test tone, silence, limits and the tool row
 
 ## 3. Checks
 
-- [ ] 3.1 Live: the talking clip on `visual`, `sol`, plan mode, and GLM with a vision
+- [x] 3.1 Live: the talking clip on `visual`, `sol`, plan mode, and GLM with a vision
   model

@@ -24,7 +24,11 @@ max_output_tokens = 512
 
 #[tokio::test]
 async fn fallback_reports_actual_model_unknown_abandoned_usage_and_typed_stream_events() {
-    for format in [OutputFormat::Json, OutputFormat::StreamJson] {
+    for (format, rejected) in [
+        (OutputFormat::Json, false),
+        (OutputFormat::StreamJson, false),
+        (OutputFormat::StreamJson, true),
+    ] {
         let home = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(project.path().join(".smith")).unwrap();
@@ -35,7 +39,13 @@ async fn fallback_reports_actual_model_unknown_abandoned_usage_and_typed_stream_
         let primary = Arc::new(FakeProvider::new(
             "primary",
             Capabilities::basic_streaming(),
-            vec![ScriptedStream::blocking(vec![])],
+            vec![if rejected {
+                let mut error = ProviderError::new(ProviderErrorKind::Auth, "Unauthorized");
+                error.metadata.insert("http.status", 401_u64);
+                ScriptedStream::new(vec![ProviderStreamEvent::Error { error }])
+            } else {
+                ScriptedStream::blocking(vec![])
+            }],
         ));
         let backup = Arc::new(FakeProvider::new(
             "secondary",
@@ -102,7 +112,16 @@ async fn fallback_reports_actual_model_unknown_abandoned_usage_and_typed_stream_
         assert_eq!(primary.requests().len(), 1);
         assert_eq!(backup.requests().len(), 1);
         let notice = String::from_utf8(stderr).unwrap();
-        assert!(notice.contains("model fallback"), "{notice}");
+        if rejected {
+            assert_eq!(notice.matches("local rejected its key. Continuing with backup/secondary. Replace the key with: smith setup credential --provider local").count(),1,"{notice}");
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line["event"]["payload"]["reason"] == "credential_rejected")
+            );
+        } else {
+            assert!(notice.contains("model fallback"), "{notice}");
+        }
         assert!(notice.contains("backup/secondary"), "{notice}");
         if format == OutputFormat::StreamJson {
             assert!(

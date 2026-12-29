@@ -110,3 +110,23 @@ fn update_summary_uses_reviewed_counts_and_the_completed_replacement_count() {
     assert_eq!(display.result_summary("permission denied"), None);
     assert!(!display.invocation().contains("SECRET_BEFORE"));
 }
+
+#[test]
+fn video_summary_counts_timestamps_not_grid_capacity_and_only_sent_sound() {
+    let display =
+        project_tool_call_display("video_view", &json!({"path":"clip.mov", "audio":true})).unwrap();
+    assert!(display.qualifiers().iter().any(|q| q == "audio"));
+    let sheets = "Sheet 1 (3 columns × 3 rows): 0, 1, 2, 3, 4, 5, 6, 7, 8\nSheet 2 (2 columns × 2 rows): 9, 10, 11";
+    assert_eq!(
+        display
+            .result_summary(&format!("sound: yes\nAudio: 20s (5–25s).\n{sheets}"))
+            .as_deref(),
+        Some("12 frames, 20 s of sound")
+    );
+    assert_eq!(
+        display
+            .result_summary(&format!("sound: yes (not sent)\n{sheets}"))
+            .as_deref(),
+        Some("12 frames")
+    );
+}
