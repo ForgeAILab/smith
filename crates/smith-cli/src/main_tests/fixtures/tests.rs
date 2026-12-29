@@ -365,6 +365,7 @@ async fn fixtures_local_ephemeral() {
         smith_runtime::skills::SmithSkillSources::new(),
         &home.path().join(".smith"),
         project.path(),
+        true,
     )
     .expect("ephemeral skills");
     let host = Box::pin(fixture_local_host(

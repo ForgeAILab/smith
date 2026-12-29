@@ -39,6 +39,7 @@ fn skill_context(
         smith_runtime::built_in_skills::built_in_sources(),
         home,
         project,
+        true,
     )
     .expect("a skill context");
     (sources.resolve().expect("the catalog resolves"), context)

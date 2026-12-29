@@ -175,6 +175,7 @@ async fn interactive_withheld_plugin_command_is_a_local_refusal_without_submissi
             smith_runtime::skills::SmithSkillSources::new(),
             &fixture.user,
             &fixture.project,
+            true,
         )
         .unwrap();
         let provider = Arc::new(FakeProvider::text_reply("must not run"));

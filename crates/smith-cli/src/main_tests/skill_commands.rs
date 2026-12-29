@@ -58,6 +58,7 @@ async fn skill_shortcuts_submit_the_body_through_the_production_loop() {
             )),
             &home.path().join(".smith"),
             project.path(),
+            true,
         )
         .unwrap();
         let request = |selected| RuntimeRequest {

@@ -167,22 +167,28 @@ pub fn discover(root: &Path) -> DiscoveredSkills {
 /// `smith -p` cannot index different catalogs from the same disk.
 /// Returns declared workspace paths as well, so trust commands use the same
 /// winning declarations without reading the directories a second time.
+/// `shared` decides whether the `.agents` folders other agents use are read.
 pub fn discover_into(
     base: SmithSkillSources,
     user_root: &Path,
     project: &Path,
     trust: &TrustStore,
+    shared: bool,
 ) -> (SmithSkillSources, Vec<SkillProblem>, Vec<(String, PathBuf)>) {
+    let discover_shared = |root: &Path| {
+        if shared {
+            discover(&root.join(".agents"))
+        } else {
+            DiscoveredSkills::default()
+        }
+    };
     let mut sources = base;
     let mut problems = Vec::new();
     let mut workspace_paths = Vec::new();
 
     let user = merge_locations(
         discover(user_root),
-        user_root
-            .parent()
-            .map(|home| discover(&home.join(".agents")))
-            .unwrap_or_default(),
+        user_root.parent().map(discover_shared).unwrap_or_default(),
     );
     problems.extend(user.problems);
     for found in user.skills {
@@ -194,10 +200,7 @@ pub fn discover_into(
     let workspace = if user_root.parent() == Some(project) {
         DiscoveredSkills::default()
     } else {
-        merge_locations(
-            discover(&project.join(".smith")),
-            discover(&project.join(".agents")),
-        )
+        merge_locations(discover(&project.join(".smith")), discover_shared(project))
     };
     problems.extend(workspace.problems);
     for found in workspace.skills {
@@ -885,6 +888,7 @@ mod tests {
                 &self.user_root(),
                 self.project.path(),
                 trust,
+                true,
             );
             (sources.resolve().expect("the catalog resolves"), problems)
         }
@@ -899,12 +903,43 @@ mod tests {
             &workspace.user_root(),
             workspace.home.path(),
             &workspace.store(),
+            true,
         );
         assert!(problems.is_empty() && paths.is_empty());
         let resolved = sources.resolve().unwrap();
         assert!(resolved.index().iter().any(|entry| {
             entry.name() == "review" && entry.layer == SmithSkillLayer::User && entry.activatable
         }));
+    }
+
+    #[test]
+    fn shared_folders_can_be_left_out() {
+        let workspace = Workspace::new();
+        for (root, name) in [
+            (workspace.user_root(), "mine"),
+            (workspace.home.path().join(".agents"), "shared-user"),
+            (workspace.project.path().join(".agents"), "shared-project"),
+        ] {
+            write_skill(&root, name, REVIEW);
+        }
+        workspace.write_project_skill("ours", REVIEW);
+        for (shared, expected) in [
+            (true, vec!["mine", "ours", "shared-project", "shared-user"]),
+            (false, vec!["mine", "ours"]),
+        ] {
+            let (sources, problems, _) = discover_into(
+                SmithSkillSources::new(),
+                &workspace.user_root(),
+                workspace.project.path(),
+                &workspace.store(),
+                shared,
+            );
+            assert!(problems.is_empty(), "{problems:?}");
+            let resolved = sources.resolve().unwrap();
+            let mut names: Vec<_> = resolved.index().iter().map(|entry| entry.name()).collect();
+            names.sort_unstable();
+            assert_eq!(names, expected);
+        }
     }
 
     #[test]
@@ -918,6 +953,7 @@ mod tests {
             &workspace.user_root(),
             workspace.project.path(),
             &trust,
+            true,
         );
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(paths, [("deploy".to_owned(), project_path.clone())]);
@@ -1016,6 +1052,7 @@ mod tests {
             &workspace.user_root(),
             workspace.project.path(),
             &trust,
+            true,
         );
         assert_eq!(problems.len(), 2);
         for (name, smith, agents) in &expected {
@@ -1061,6 +1098,7 @@ mod tests {
             &workspace.user_root(),
             workspace.project.path(),
             &workspace.store(),
+            true,
         );
         assert!(problems.is_empty(), "{problems:?}");
         assert!(paths.is_empty());
@@ -1203,6 +1241,7 @@ mod tests {
                 &workspace.user_root(),
                 workspace.project.path(),
                 &workspace.store(),
+                true,
             );
             assert!(
                 sources.resolve().unwrap().index().is_empty(),

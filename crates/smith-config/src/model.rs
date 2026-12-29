@@ -30,10 +30,12 @@ use zeroize::Zeroize;
 
 mod fallback;
 mod models;
+mod skills;
 mod web;
 
 pub use fallback::{FallbackModelSection, ModelFallbackSection};
 pub use models::{ModelCacheSection, ModelSection};
+pub use skills::SkillsSection;
 pub use web::{WebFetchSection, WebSearchBackend, WebSearchMode, WebSearchSection};
 
 /// A plaintext value present in owner-only user configuration.
@@ -300,6 +302,9 @@ pub struct ConfigFile {
     /// Local cache-miss notice policy: `[cache]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<CacheSection>,
+    /// Skill folders: `[skills]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<SkillsSection>,
     /// User-owned automatic model-catalog refresh policy: `[model_sync]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_sync: Option<ModelSyncSection>,

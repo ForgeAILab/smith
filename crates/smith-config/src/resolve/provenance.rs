@@ -84,6 +84,7 @@ pub(super) const SETTINGS: &[(&str, ValueKind)] = &[
     ("background.max_children", ValueKind::Integer),
     ("background.max_monitors", ValueKind::Integer),
     ("cache.miss_notices", ValueKind::Flag),
+    ("skills.shared", ValueKind::Flag),
     ("model_sync.enabled", ValueKind::Flag),
     ("model_sync.interval_hours", ValueKind::Integer),
     ("context.cache.maintenance", ValueKind::Text),

@@ -96,10 +96,11 @@ impl SkillContext {
         base: SmithSkillSources,
         user_dir: &Path,
         project: &Path,
+        shared: bool,
     ) -> anyhow::Result<(SmithSkillSources, Self)> {
         let trust = TrustStore::open(user_dir).map_err(|error| anyhow::anyhow!("{error}"))?;
         let (sources, problems, workspace) =
-            smith_runtime::skills::discover_into(base, user_dir, project, &trust);
+            smith_runtime::skills::discover_into(base, user_dir, project, &trust, shared);
         Ok((
             sources,
             Self {

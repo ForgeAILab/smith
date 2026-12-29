@@ -281,6 +281,7 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
             smith_runtime::skills::SmithSkillSources::new(),
             &user,
             project,
+            true,
         )
         .unwrap();
         let commands =

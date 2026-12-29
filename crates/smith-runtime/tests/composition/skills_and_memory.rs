@@ -483,6 +483,7 @@ async fn tui_and_headless_discover_the_same_catalog() {
             &user_root,
             fixture.project.path(),
             &trust,
+            true,
         );
         assert!(problems.is_empty(), "{problems:?}");
         runtime.skills = skills;
@@ -537,6 +538,7 @@ async fn agents_skills_compose_with_smith_copies_without_duplicate_names() {
         &user_root,
         fixture.project.path(),
         &trust,
+        true,
     );
     assert_eq!(problems.len(), 2);
     assert!(
@@ -611,6 +613,7 @@ async fn a_malformed_skill_does_not_stop_a_session_starting() {
         &user_root,
         fixture.project.path(),
         &trust,
+        true,
     );
     runtime.skills = skills;
     assert_eq!(problems.len(), 1);
@@ -656,6 +659,7 @@ async fn headless_indexes_an_untrusted_project_skill_without_asking_anything() {
         &user_root,
         fixture.project.path(),
         &trust,
+        true,
     );
     assert!(problems.is_empty(), "{problems:?}");
     runtime.skills = skills;
@@ -680,4 +684,48 @@ async fn headless_indexes_an_untrusted_project_skill_without_asking_anything() {
     session.shutdown().await.expect("clean shutdown");
     let wire = serde_json::to_string(&provider.requests()[0].messages).unwrap();
     assert!(!wire.contains("DISCOVERED_BODY_MARKER"), "{wire}");
+}
+
+/// A long order shares everyday words with almost any description. One such
+/// match loaded a skill that forbids writing code, and the agent obeyed it.
+#[tokio::test]
+async fn shared_words_do_not_load_a_skill_but_its_name_does() {
+    const HANDOFF: &str = "---\ndescription: Delegates all code writing of approved work; only for real changes, not small edits\n---\n\nHANDOFF_BODY_MARKER\n";
+    for (prompt, loads) in [
+        (
+            "Do the approved work here: only real changes to the code, all small edits, not the writing.",
+            false,
+        ),
+        ("Use hand-off-writer for this.", true),
+    ] {
+        let fixture = Fixture::new(FAKE_CONFIG);
+        let user_root = fixture.home.path().join(".smith");
+        write_discovered_skill(
+            &fixture.home.path().join(".agents"),
+            "hand-off-writer",
+            HANDOFF,
+        );
+        let trust = smith_config::trust::TrustStore::open(&user_root).expect("a trust store");
+        let provider = Arc::new(FakeProvider::text_reply("done"));
+        let mut runtime = request(&fixture, HostSurface::Headless);
+        runtime.provider = Some(provider.clone());
+        runtime.skills = smith_runtime::skills::discover_into(
+            std::mem::take(&mut runtime.skills),
+            &user_root,
+            fixture.project.path(),
+            &trust,
+            true,
+        )
+        .0;
+        let smith = factory::build_request(runtime).await.expect("a runtime");
+        let session = smith
+            .runtime()
+            .start_session(StartSession::new())
+            .await
+            .expect("a session");
+        session.run(UserInput::text(prompt)).await.expect("a turn");
+        session.shutdown().await.expect("clean shutdown");
+        let wire = serde_json::to_string(&provider.requests()[0].messages).unwrap();
+        assert_eq!(wire.contains("HANDOFF_BODY_MARKER"), loads, "{prompt}");
+    }
 }

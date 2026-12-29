@@ -126,6 +126,7 @@ dialect = "openai-effort"
             smith_runtime::skills::SmithSkillSources::new(),
             &self.home.path().join(".smith"),
             self.project.path(),
+            true,
         )
         .expect("skills");
         let provider = Arc::new(FakeProvider::new(

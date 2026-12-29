@@ -1283,6 +1283,7 @@ reserve, or estimated-count slack.
 | `approval.mode` | `"ask"` | Fail closed until a decision exists |
 | `approval.auto` | `[]` | Versioned prepared-call grants; user-controlled configuration only |
 | `background.exit_policy` | `"error"` | Refuse to orphan active work |
+| `skills.shared` | `true` | Read the skill folders shared with other agents, `~/.agents/skills` and `<project>/.agents/skills` |
 | `background.max_children` | `4` | Concurrent child capacity |
 | `reasoning.enabled` | provider/model default | Explicit thinking state when supported |
 | `reasoning.effort` | provider/model default | Exact advertised effort when supported |

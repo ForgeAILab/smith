@@ -471,6 +471,7 @@ async fn plugins_command_reviews_on_off_then_applies_at_boundary_or_rolls_back()
         smith_runtime::skills::SmithSkillSources::new(),
         &fixture.user,
         &fixture.project,
+        true,
     )
     .unwrap();
     let context = crate::local_command::file_commands::CommandContext::discover(

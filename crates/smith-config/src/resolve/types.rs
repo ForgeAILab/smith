@@ -1183,6 +1183,8 @@ pub struct Resolution {
     /// Whether significant local cache-miss notices are enabled, with the
     /// winning layer retained for `config explain` consumers.
     pub cache_miss_notices: Sourced<bool>,
+    /// Whether `.agents/skills` folders are read.
+    pub shared_skills: Sourced<bool>,
 }
 
 /// The result of inspecting configuration before deciding whether setup is

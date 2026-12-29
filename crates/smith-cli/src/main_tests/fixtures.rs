@@ -244,6 +244,7 @@ async fn fixture_local_base() -> FixtureLocal {
         smith_runtime::skills::SmithSkillSources::new(),
         &home.path().join(".smith"),
         project.path(),
+        true,
     )
     .expect("skills");
     let host = Box::pin(fixture_local_host(
@@ -295,6 +296,7 @@ async fn fixture_local_populated() -> FixtureLocal {
         smith_runtime::built_in_skills::built_in_sources(),
         &home.path().join(".smith"),
         project.path(),
+        true,
     )
     .expect("populated skills");
     std::fs::write(project.path().join(".smith/config.toml"), format!(

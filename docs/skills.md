@@ -49,6 +49,13 @@ prefix directories, such as `chatcut-voice` declaring `name: voice`. The skill
 still registers as `chatcut-voice`; frontmatter cannot choose its name.
 
 None of these directories is created by Smith, and no location is configurable.
+To leave out the `.agents` folders, which other agents use too, set this in
+`~/.smith/config.toml`:
+
+```toml
+[skills]
+shared = false
+```
 
 ### The file
 
@@ -74,9 +81,10 @@ and length checks. Other keys and their indented lines are ignored and not
 retained. Every frontmatter line, including continuations and blanks, counts
 toward the line bound.
 
-Retrieval keywords are derived from the name and the description, so the
-description is what decides when a skill is offered. Write it as the task it
-answers, not as a title.
+Smith loads a skill by itself only when your message contains its full name.
+Otherwise the agent finds it with `registry.search`, by name and description, so
+write the description as the task it answers, not as a title. `/<name>` always
+loads it.
 
 ### Bounds
 

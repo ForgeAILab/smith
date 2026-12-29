@@ -553,6 +553,7 @@ async fn file_commands_production_loop_sends_expansion_and_never_sends_withheld_
             smith_runtime::skills::SmithSkillSources::new(),
             &fixture.user.path().join(".smith"),
             fixture.project.path(),
+            true,
         )
         .expect("skills");
         let provider = Arc::new(FakeProvider::new(

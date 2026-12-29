@@ -109,6 +109,20 @@ fn cache_miss_notices_default_to_enabled_and_keep_provenance() {
 }
 
 #[test]
+fn shared_skills_are_on_until_a_file_turns_them_off() {
+    let resolution = resolve_project(BASE_PROJECT_CONFIG).expect("a resolved run");
+    assert!(resolution.shared_skills.value);
+    assert_eq!(resolution.shared_skills.source.layer, Layer::BuiltIn);
+
+    let fixture = Fixture::new();
+    fixture.write_user("[skills]\nshared = false\n");
+    fixture.write_project(BASE_PROJECT_CONFIG);
+    let resolution = resolve(&fixture.request()).expect("a resolved run");
+    assert!(!resolution.shared_skills.value);
+    assert_eq!(resolution.shared_skills.source.layer, Layer::UserFile);
+}
+
+#[test]
 fn cache_miss_notices_can_be_disabled_by_a_profile() {
     let fixture = Fixture::new();
     fixture.write_project(&format!(

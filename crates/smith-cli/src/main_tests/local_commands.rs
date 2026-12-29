@@ -584,6 +584,7 @@ async fn informational_commands_append_inline_without_provider_history() {
         smith_runtime::skills::SmithSkillSources::new(),
         &home.path().join(".smith"),
         project.path(),
+        true,
     )
     .expect("a skill context");
     let commands = [

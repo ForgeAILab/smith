@@ -134,6 +134,7 @@ async fn list(host: &HostSession, fixture: &Fixture, action: ModulesAction) -> A
         smith_runtime::skills::SmithSkillSources::new(),
         &fixture.user_dir(),
         fixture.project.path(),
+        true,
     )
     .unwrap();
     let commands = crate::local_command::file_commands::CommandContext::discover(

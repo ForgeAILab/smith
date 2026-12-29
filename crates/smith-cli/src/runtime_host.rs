@@ -270,6 +270,7 @@ async fn start_host_with_modules(
         plugins.skills(std::mem::take(&mut runtime.skills))?,
         &resolution.layout.user_dir,
         &project,
+        resolution.shared_skills.value,
     )
     .context("discovering skills")?;
     runtime.skills = skills;

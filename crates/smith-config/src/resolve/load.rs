@@ -7,6 +7,7 @@ use crate::model::{
     AgentModeSection, AgentPosture, ApprovalMode, ApprovalSection, BackgroundExit,
     BackgroundSection, CacheSection, ChildAgentSection, ConfigFile, ContextCacheSection,
     ContextSection, KIND_COMMAND_JSONL, LimitsSection, ModelSyncSection, PersistenceSection,
+    SkillsSection,
 };
 use agent_runtime_core::store::Secret;
 
@@ -150,11 +151,13 @@ pub fn resolve(request: &ResolveRequest) -> Result<Resolution, ConfigError> {
         super::vision::image_capable_profiles(&config.agent, &global, request.catalog.as_deref())?;
     config.unknown_plugins = unknown_plugins;
     let cache_miss_notices = required_flag(&provenance, "cache.miss_notices")?;
+    let shared_skills = required_flag(&provenance, "skills.shared")?;
     Ok(Resolution {
         layout,
         config,
         provenance,
         cache_miss_notices,
+        shared_skills,
     })
 }
 
@@ -566,6 +569,7 @@ pub(super) fn built_in_defaults(user_dir: &Path) -> ConfigFile {
         cache: Some(CacheSection {
             miss_notices: Some(true),
         }),
+        skills: Some(SkillsSection { shared: Some(true) }),
         model_sync: Some(ModelSyncSection {
             enabled: Some(true),
             interval_hours: Some(24),

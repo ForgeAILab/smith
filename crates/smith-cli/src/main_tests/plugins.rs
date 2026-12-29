@@ -148,6 +148,7 @@ impl Fixture {
             plugins.skills(SmithSkillSources::new()).unwrap(),
             &self.user,
             &self.project,
+            true,
         )
         .unwrap();
         let profile = PluginProfile {
