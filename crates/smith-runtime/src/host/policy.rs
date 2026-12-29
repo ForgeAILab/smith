@@ -5,7 +5,7 @@ pub(super) fn reject_project_granted_authority(
     project_root: &Path,
 ) -> Result<(), HostSessionError> {
     if config.approval.mode.value == ApprovalMode::AllowAll
-        && controlled_by_project(&config.approval.mode.source, project_root)
+        && controlled_by_project(&config.approval.mode.source, project_root, config)
     {
         return Err(HostSessionError::ProjectGrantedAuthority {
             setting: "approval.mode",
@@ -14,7 +14,7 @@ pub(super) fn reject_project_granted_authority(
     }
     if let Some(auto_approve) = &config.approval.auto_approve
         && !auto_approve.value.is_empty()
-        && controlled_by_project(&auto_approve.source, project_root)
+        && controlled_by_project(&auto_approve.source, project_root, config)
     {
         return Err(HostSessionError::ProjectGrantedAuthority {
             setting: "approval.auto_approve",
@@ -25,7 +25,7 @@ pub(super) fn reject_project_granted_authority(
         .approval
         .auto
         .iter()
-        .find(|rule| controlled_by_project(&rule.source, project_root))
+        .find(|rule| controlled_by_project(&rule.source, project_root, config))
     {
         return Err(HostSessionError::ProjectGrantedAuthority {
             setting: "approval.auto",
@@ -50,7 +50,7 @@ pub(super) fn reject_project_controlled_persistence(
             &config.persistence.journal_events.source,
         ),
     ] {
-        if controlled_by_project(source, project_root) {
+        if controlled_by_project(source, project_root, config) {
             return Err(HostSessionError::ProjectControlledPersistence {
                 setting,
                 provenance: source.clone(),
@@ -76,7 +76,7 @@ pub(super) fn reject_project_controlled_persistence(
         ),
     ] {
         if let Some(source) = value
-            && controlled_by_project(source, project_root)
+            && controlled_by_project(source, project_root, config)
         {
             return Err(HostSessionError::ProjectControlledPersistence {
                 setting,
@@ -87,19 +87,23 @@ pub(super) fn reject_project_controlled_persistence(
     Ok(())
 }
 
-fn controlled_by_project(source: &Source, project_root: &Path) -> bool {
-    let project_root = project_root
-        .canonicalize()
-        .unwrap_or_else(|_| project_root.to_path_buf());
-    let project_config = project_root.join(".smith");
-    matches!(source.layer, Layer::ProjectFile | Layer::ProjectLocalFile)
-        || source.file.as_ref().is_some_and(|file| {
-            file.starts_with(&project_config)
-                || file
-                    .canonicalize()
-                    .unwrap_or_else(|_| file.clone())
-                    .starts_with(&project_config)
-        })
+/// Whether a repository supplied the value: as a project layer, or because the
+/// user's file is really one of the repository's, for example through a link.
+fn controlled_by_project(source: &Source, project_root: &Path, config: &ResolvedConfig) -> bool {
+    if matches!(source.layer, Layer::ProjectFile | Layer::ProjectLocalFile) {
+        return true;
+    }
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let project_config = canonical(project_root).join(".smith");
+    // In the home folder both names mean the user's own directory, which is
+    // not loaded as a project layer. Compared as written: a user directory
+    // that links into a repository stays the repository's.
+    if config.user_dir == project_config {
+        return false;
+    }
+    source.file.as_ref().is_some_and(|file| {
+        file.starts_with(&project_config) || canonical(file).starts_with(&project_config)
+    })
 }
 
 /// Lists saved sessions for `project_root`, newest first.
