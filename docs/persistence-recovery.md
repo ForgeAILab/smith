@@ -17,6 +17,9 @@ The default root is user state, never the project workspace:
 ```text
 ~/.smith/sessions/<project-id>/
   <session-id>.snapshot.json
+  <session-id>.pictures/
+    <sha256>
+    <sha256>.sealed
   <session-id>.jsonl
   <session-id>.changes.jsonl
   <session-id>.checkpoint.bin
@@ -39,6 +42,17 @@ usage ledger, monotonic identity counters, ordered manifests, and compatible
 versioned extension state. Smith saves after each completed turn and during
 orderly shutdown. The outer Smith snapshot schema is checked before the payload
 is parsed.
+
+Image-bearing records use schema 2. Earlier Smith builds disable those entries
+in the picker and refuse an explicit resume. This build also reads inline
+schema 1 records and migrates their pictures on save. Text-only records stay
+at schema 1. Keep the session's `.pictures/` directory with its records:
+Smith writes each data URL once per session and protection level. Ordinary
+pictures are filtered before hashing. Exact checkpoint pictures are sealed
+separately with the checkpoint key, not exposed through ordinary references.
+Missing or damaged pictures become text placeholders. This does **not** make
+a damaged checkpoint envelope recoverable. Each child owns its own directory;
+saving loaded history under another session ID creates an independent copy.
 
 For a root session, redaction-safe extension state also contains a bounded
 durable-child catalog: stable child and child-session IDs, parent ownership,

@@ -19,6 +19,7 @@ pub const MAX_IMAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Checked from the header before allocating decoded pixels.
 pub const MAX_IMAGE_PIXELS: u64 = 100_000_000;
 const TILE_SIDE: u32 = 32;
+const TRY_JPEG_ABOVE: usize = 150 * 1024;
 
 /// Provider family of the active main model. ChatGPT uses `OpenAi`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,7 +297,7 @@ pub fn image_fits(bytes: &[u8], limits: &ImageLimits) -> bool {
             .is_none_or(|max| max.fits(bytes.len()))
 }
 
-/// Fits a base64 image data URL, preserving an already fitting URL verbatim.
+/// Fit images that entered history outside file preparation (e.g. generated PNGs).
 pub fn prepare_image_data_url(
     data_url: &str,
     limits: &ImageLimits,
@@ -315,7 +316,8 @@ pub fn prepare_image_data_url(
     let bytes = STANDARD
         .decode(data)
         .map_err(|_| invalid_image("invalid base64 image data"))?;
-    if image_fits(&bytes, limits)
+    if bytes.len() <= TRY_JPEG_ABOVE
+        && image_fits(&bytes, limits)
         && image::guess_format(&bytes).is_ok_and(|format| format.to_mime_type() == mime)
     {
         return Ok(data_url.to_owned());
@@ -370,12 +372,22 @@ pub fn prepare_image(bytes: &[u8], limits: &ImageLimits) -> Result<PreparedImage
     } else {
         Cow::Owned(encode_image(&image, sent_format)?)
     };
-    if let Some(max) = limits.max_encoded_bytes {
-        if !max.fits(encoded.len()) && sent_format == ImageFormat::Png && !has_transparency(&image)
-        {
+    // Compare at the same resolution. A hard provider cap is the only
+    // reason to relax the twofold saving or shrink the image further.
+    let over_cap = limits
+        .max_encoded_bytes
+        .is_some_and(|max| !max.fits(encoded.len()));
+    if (encoded.len() > TRY_JPEG_ABOVE || (over_cap && sent_format == ImageFormat::Png))
+        && limits.formats.contains(&ImageFormat::Jpeg)
+        && !has_transparency(&image)
+    {
+        let jpeg = encode_image(&image, ImageFormat::Jpeg)?;
+        if jpeg.len() <= encoded.len() / 2 || (over_cap && sent_format == ImageFormat::Png) {
             sent_format = ImageFormat::Jpeg;
-            encoded = Cow::Owned(encode_image(&image, sent_format)?);
+            encoded = Cow::Owned(jpeg);
         }
+    }
+    if let Some(max) = limits.max_encoded_bytes {
         while !max.fits(encoded.len()) {
             let next = (
                 (image.width() * 3 / 4).max(1),
@@ -472,7 +484,11 @@ fn tile_count(width: u32, height: u32) -> u64 {
 }
 
 fn has_transparency(image: &DynamicImage) -> bool {
-    image.color().has_alpha() && image.to_rgba16().pixels().any(|pixel| pixel[3] != u16::MAX)
+    match image {
+        DynamicImage::ImageRgba8(buf) => buf.pixels().any(|p| p[3] != 255),
+        DynamicImage::ImageRgba16(buf) => buf.pixels().any(|p| p[3] != u16::MAX),
+        _ => image.color().has_alpha() && image.to_rgba16().pixels().any(|p| p[3] != u16::MAX),
+    }
 }
 
 fn encode_image(image: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, ImageInputError> {

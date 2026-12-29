@@ -241,7 +241,7 @@ impl SessionStore for RedactingSessionStore {
                     pause.release.notified().await;
                 }
             }
-            store.save_open(&snapshot).await
+            store.save_open(snapshot).await
         })
         .await
         .map_err(|error| RuntimeError::internal(format!("snapshot writer failed: {error}")))?
@@ -249,8 +249,7 @@ impl SessionStore for RedactingSessionStore {
 }
 
 impl RedactingSessionStore {
-    async fn save_open(&self, snapshot: &SessionSnapshot) -> Result<(), RuntimeError> {
-        let mut snapshot = snapshot.clone();
+    async fn save_open(&self, mut snapshot: SessionSnapshot) -> Result<(), RuntimeError> {
         if self.reasoning.is_empty() {
             snapshot.extension_state.remove(SESSION_STATE_NAMESPACE);
         } else {
@@ -322,7 +321,7 @@ impl RedactingSessionStore {
                 ));
             }
         };
-        let result = self.inner.save(&redacted).await;
+        let result = self.inner.save_owned(redacted).await;
         if let Some((slot, prepared, projection)) = prepared_capsule {
             if result.is_ok() {
                 let _ = slot.commit_persisted(&prepared);

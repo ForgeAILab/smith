@@ -127,7 +127,7 @@ fn resume_picker_bounds_unicode_prompts_and_inflects_turns() {
 fn resume_picker_keeps_legacy_sessions_selectable_with_unknown_metadata() {
     let mut sessions = session_list_fixture();
     let mut legacy = sessions.remove(1);
-    legacy.schema_version = SNAPSHOT_SCHEMA_VERSION;
+    legacy.schema_version = 1;
     let entries =
         crate::resources::session_resource_entries_with_updated(vec![legacy], None, |_| {
             panic!("legacy listing has no timestamp")

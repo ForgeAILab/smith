@@ -570,6 +570,14 @@ async fn model_switch_projects_images_and_restores_them_when_switching_back() {
         host.shutdown()
             .await
             .expect("save before the next model switch");
+        let path = host
+            .paths()
+            .unwrap()
+            .snapshot(session_id.as_ref().unwrap())
+            .unwrap();
+        let saved = std::fs::read_to_string(path).unwrap();
+        assert!(!saved.contains(IMAGE));
+        assert!(saved.contains("smith-picture:sha256:"));
     }
 }
 

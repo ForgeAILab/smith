@@ -46,12 +46,25 @@ fn planner_sizes_inline_images_by_provider_and_windowed_images_as_placeholders()
     model_profile.input_modalities = vec![Modality::Text, Modality::Image];
     let output_budget = effective_output_budget(&config, &model_profile).expect("output budget");
     let policy = context_policy(&config, &model_profile.limits, &output_budget);
-    assert_eq!(policy.image_window, Some(ImageWindow::new(1)));
+    assert_eq!(
+        policy.image_window,
+        Some(ImageWindow {
+            inline: 1,
+            high: Some(60),
+            max_bytes: Some(12_000_000)
+        })
+    );
 
     let sizer = crate::image_sizing::SmithRequestSizer::for_provider_and_model(
         KIND_ANTHROPIC_MESSAGES,
         "claude-sonnet-4-7",
     );
+    // Exercise the same byte trigger with small fixtures.
+    let window = policy.image_window.unwrap();
+    let policy = policy.with_image_window(ImageWindow {
+        max_bytes: Some(2 * data_url.len()),
+        ..window
+    });
     let planner = ContextPlanner::new(&model_profile, &sizer, policy);
 
     let make_image_fragment = |id: &str, sequence: u64| {
@@ -78,7 +91,7 @@ fn planner_sizes_inline_images_by_provider_and_windowed_images_as_placeholders()
     assert_eq!(one_image_plan.input_tokens(), 2_695);
     assert_eq!(one_image_plan.sizer_revision(), &sizer.revision());
 
-    // With inline_images = 1, the older screenshot is projected to a text
+    // At the byte trigger, the older screenshot is projected to a text
     // placeholder (~17 tokens) before sizing while the newer screenshot stays
     // inline at 2,691 tokens.
     let two_image_plan = planner
@@ -92,4 +105,48 @@ fn planner_sizes_inline_images_by_provider_and_windowed_images_as_placeholders()
         (15..40).contains(&delta),
         "windowed-out image should be sized as a short text placeholder, got delta {delta}"
     );
+}
+
+#[test]
+fn default_window_preserves_prefix_until_sixty_then_every_forty_images() {
+    use agent_runtime::context::{
+        CharRatioSizer, ContextFragment, ContextPlanner, FragmentContent, FragmentKind,
+        FragmentSource,
+    };
+    use agent_runtime::registry::RegistryRevision;
+    use agent_runtime_core::content::ContentPart;
+    let config = resolved_config();
+    let mut model = profile(ModelLimits::new(128_000, 124_000, 4_096));
+    model.input_modalities.push(Modality::Image);
+    let budget = effective_output_budget(&config, &model).unwrap();
+    let policy = context_policy(&config, &model.limits, &budget);
+    let sizer = CharRatioSizer::default();
+    let planner = ContextPlanner::new(&model, &sizer, policy);
+    let plan = |n: u64| {
+        planner
+            .plan(
+                (0..n)
+                    .map(|i| {
+                        ContextFragment::new(
+                            format!("history:{i}"),
+                            FragmentKind::History,
+                            FragmentSource::History,
+                            RegistryRevision::new("v1"),
+                            FragmentContent::Message(Message::assistant(vec![
+                                ContentPart::Image {
+                                    url: format!("https://example.org/{i}.png"),
+                                    detail: None,
+                                },
+                            ])),
+                        )
+                        .with_sequence(i)
+                    })
+                    .collect(),
+            )
+            .unwrap()
+    };
+    assert_eq!(plan(59).image_projection_report().window, 0);
+    assert_eq!(plan(60).image_projection_report().window, 40);
+    assert_eq!(plan(60).messages(), &plan(99).messages()[..60]);
+    assert_eq!(plan(100).image_projection_report().window, 80);
 }

@@ -891,3 +891,39 @@ fn a_background_task_started_without_a_terminal_marker_is_reported_and_never_dup
         "the persisted recovery marker must prevent duplicate interruption"
     );
 }
+
+#[tokio::test]
+async fn picture_sidecars_are_written_after_the_session_key_filter() {
+    use agent_runtime_core::content::{ContentPart, Message};
+    let fixture = ShellShortcutFixture::new(true).await;
+    let host = &fixture.host;
+    let store = host.snapshot_store.as_ref().unwrap();
+    let mut snapshot = host.snapshot();
+    snapshot
+        .history
+        .push(Message::assistant(vec![ContentPart::Image {
+            url: "data:image/png;base64,TOP_SECRET_COMMAND".into(),
+            detail: Some("TOP_SECRET_COMMAND".into()),
+        }]));
+    store.save(&snapshot).await.unwrap();
+    let paths = host.paths().unwrap();
+    let json = std::fs::read_to_string(paths.snapshot(&snapshot.id).unwrap()).unwrap();
+    assert!(!json.contains("TOP_SECRET_COMMAND"));
+    assert!(json.contains("smith-picture:sha256:"));
+    let dir = paths.pictures(&snapshot.id).unwrap();
+    let file = std::fs::read_dir(dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let content = std::fs::read_to_string(file).unwrap();
+    assert!(!content.contains("TOP_SECRET_COMMAND"));
+    let resumed = store.load(&snapshot.id).await.unwrap().unwrap();
+    assert!(
+        !serde_json::to_string(&resumed)
+            .unwrap()
+            .contains("TOP_SECRET_COMMAND")
+    );
+    host.shutdown().await.unwrap();
+}

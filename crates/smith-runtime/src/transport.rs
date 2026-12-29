@@ -133,6 +133,7 @@ pub struct ReqwestTransport {
     /// failed connection a lost one: an address that never worked is more
     /// likely mistyped, or a local server that is not running.
     has_answered: AtomicBool,
+    max_body_bytes: Option<usize>,
 }
 
 // Hand-written rather than derived: `reqwest::Client`'s own `Debug` renders the
@@ -176,7 +177,13 @@ impl ReqwestTransport {
             client,
             config,
             has_answered: AtomicBool::new(false),
+            max_body_bytes: None,
         })
+    }
+
+    pub(crate) fn with_body_limit(mut self, limit: Option<usize>) -> Self {
+        self.max_body_bytes = limit;
+        self
     }
 
     /// The configuration this transport was built with.
@@ -204,6 +211,15 @@ impl ReqwestTransport {
     /// window on one and not the other would make rotation depend on which
     /// method an adapter happened to call.
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, ProviderError> {
+        if self
+            .max_body_bytes
+            .is_some_and(|max| request.body.len() >= max)
+        {
+            return Err(ProviderError::new(
+                ProviderErrorKind::BadRequest,
+                "request exceeds the provider size limit; use fewer or smaller pictures",
+            ));
+        }
         // Parsed here rather than inside `reqwest` so that a malformed URL fails
         // with a message this module controls; `reqwest`'s would echo it back.
         let url = Url::parse(&request.url).map_err(|_| {
@@ -783,6 +799,22 @@ fn truncate_chars(value: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn image_request_limit_checks_the_whole_wire_body_before_sending() {
+        let transport = ReqwestTransport::new(TransportConfig::default())
+            .unwrap()
+            .with_body_limit(Some(20));
+        let err = transport
+            .send(HttpRequest {
+                url: String::new(),
+                headers: vec![],
+                body: vec![0; 20],
+            })
+            .await
+            .err()
+            .unwrap();
+        assert!(err.message.contains("provider size limit"));
+    }
 
     const TOKEN: &str = "sk-live-4kQm2ZpX8vRt7nLb1cWs9aYe";
 

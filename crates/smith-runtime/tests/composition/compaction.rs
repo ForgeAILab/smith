@@ -143,7 +143,7 @@ async fn configured_image_window_projects_old_history_and_exempts_new_user_image
         url: IMAGE.into(),
         detail: Some("high".into()),
     };
-    let history = (0..4)
+    let history = (0..60)
         .map(|index| {
             let mut message = Message::user(format!("earlier screenshot {index}"));
             message.content.push(image());
@@ -174,7 +174,7 @@ async fn configured_image_window_projects_old_history_and_exempts_new_user_image
     );
     assert_eq!(
         wire.matches("not included in this request]").count(),
-        2,
+        58,
         "{wire}"
     );
     assert_eq!(
@@ -182,7 +182,7 @@ async fn configured_image_window_projects_old_history_and_exempts_new_user_image
             .expect("canonical history")
             .matches(IMAGE)
             .count(),
-        5
+        61
     );
     session.shutdown().await.expect("clean shutdown");
 }

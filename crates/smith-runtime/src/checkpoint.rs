@@ -13,6 +13,8 @@
 //! editing its header, using another key, or corrupting ciphertext therefore
 //! produces the same non-secret protected-state diagnostic.
 
+mod pictures;
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -36,7 +38,7 @@ use crate::resume_capsule::{RESUME_CAPSULE_STATE_NAMESPACE, ResumeCapsuleSlot};
 use crate::session::SessionPaths;
 
 /// Version of Smith's encrypted outer envelope.
-pub const PROTECTED_CHECKPOINT_SCHEMA_VERSION: u32 = 1;
+pub const PROTECTED_CHECKPOINT_SCHEMA_VERSION: u32 = 2;
 
 /// Fixed operating-system credential-service address for the per-user key.
 pub const CHECKPOINT_KEY_SERVICE: &str = "dev.smith-agent.checkpoints";
@@ -475,6 +477,7 @@ impl SmithCheckpointStore {
     async fn load_latest_inner(
         &self,
         session: &SessionId,
+        comparing: Option<&TurnCheckpoint>,
     ) -> Result<Option<TurnCheckpoint>, RuntimeError> {
         let path = self.paths.checkpoint(session)?;
         let Some(envelope) = read_private(&path).await? else {
@@ -497,23 +500,31 @@ impl SmithCheckpointStore {
                 )
                 .map_err(|_| protected_state_error())?,
         );
-        let checkpoint: TurnCheckpoint =
+        let mut checkpoint: TurnCheckpoint =
             serde_json::from_slice(&plaintext).map_err(|_| protected_state_error())?;
-        checkpoint.validate()?;
         if checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION
             || checkpoint.session != *session
             || checkpoint.turn.as_str() != parsed.turn
         {
             return Err(protected_state_error());
         }
+        if parsed.schema == PROTECTED_CHECKPOINT_SCHEMA_VERSION {
+            self.restore_pictures(&mut checkpoint, comparing).await?;
+        }
+        checkpoint.validate()?;
         Ok(Some(checkpoint))
     }
 
-    fn seal(&self, checkpoint: &TurnCheckpoint) -> Result<Vec<u8>, RuntimeError> {
+    fn seal(&self, checkpoint: &TurnCheckpoint, version: u32) -> Result<Vec<u8>, RuntimeError> {
         let plaintext =
             Zeroizing::new(serde_json::to_vec(checkpoint).map_err(|_| protected_state_error())?);
         let nonce = XNonce::try_generate().map_err(|_| CheckpointProtectionError::unavailable())?;
-        let header = encode_header(&checkpoint.session, checkpoint.turn.as_str(), &nonce)?;
+        let header = encode_header(
+            &checkpoint.session,
+            checkpoint.turn.as_str(),
+            &nonce,
+            version,
+        )?;
         let aad = authenticated_data(self.paths.project().as_str(), &header);
         let ciphertext = self
             .key
@@ -588,7 +599,7 @@ impl CheckpointStore for SmithCheckpointStore {
         &self,
         session: &SessionId,
     ) -> Result<Option<TurnCheckpoint>, RuntimeError> {
-        self.load_latest_inner(session).await
+        self.load_latest_inner(session, None).await
     }
 
     async fn save(&self, checkpoint: &TurnCheckpoint) -> Result<(), RuntimeError> {
@@ -596,7 +607,10 @@ impl CheckpointStore for SmithCheckpointStore {
         let _guard = self.save_gate.lock().await;
         let lock_path = self.paths.checkpoint_lock(&checkpoint.session)?;
         let _writer_lease = acquire_private_lock(&lock_path).await?;
-        if let Some(existing) = self.load_latest_inner(&checkpoint.session).await? {
+        if let Some(existing) = self
+            .load_latest_inner(&checkpoint.session, Some(checkpoint))
+            .await?
+        {
             match compare_checkpoint(&existing, checkpoint)? {
                 SaveDecision::AlreadyStored => return Ok(()),
                 SaveDecision::Replace => {}
@@ -616,7 +630,7 @@ impl CheckpointStore for SmithCheckpointStore {
         }
 
         let path = self.paths.checkpoint(&checkpoint.session)?;
-        let envelope = self.seal(checkpoint)?;
+        let envelope = self.seal_with_pictures(checkpoint).await?;
         write_private_atomically(&path, &envelope).await
     }
 }
@@ -674,7 +688,12 @@ fn compare_checkpoint(
     }
 }
 
-fn encode_header(session: &SessionId, turn: &str, nonce: &XNonce) -> Result<Vec<u8>, RuntimeError> {
+fn encode_header(
+    session: &SessionId,
+    turn: &str,
+    nonce: &XNonce,
+    version: u32,
+) -> Result<Vec<u8>, RuntimeError> {
     let session = session.as_str().as_bytes();
     let turn = turn.as_bytes();
     if session.len() > MAX_ID_BYTES || turn.len() > MAX_ID_BYTES {
@@ -697,7 +716,7 @@ fn encode_header(session: &SessionId, turn: &str, nonce: &XNonce) -> Result<Vec<
     })?;
     let mut header = Vec::with_capacity(FIXED_HEADER_BYTES + session.len() + turn.len());
     header.extend_from_slice(MAGIC);
-    header.extend_from_slice(&PROTECTED_CHECKPOINT_SCHEMA_VERSION.to_be_bytes());
+    header.extend_from_slice(&version.to_be_bytes());
     header.push(ALGORITHM_XCHACHA20_POLY1305);
     header.extend_from_slice(&session_len.to_be_bytes());
     header.extend_from_slice(&turn_len.to_be_bytes());
@@ -708,6 +727,7 @@ fn encode_header(session: &SessionId, turn: &str, nonce: &XNonce) -> Result<Vec<
 }
 
 struct ParsedEnvelope<'a> {
+    schema: u32,
     header: &'a [u8],
     session: &'a str,
     turn: &'a str,
@@ -725,12 +745,12 @@ fn parse_envelope(envelope: &[u8]) -> Result<ParsedEnvelope<'_>, RuntimeError> {
             .try_into()
             .map_err(|_| protected_state_error())?,
     );
-    if schema != PROTECTED_CHECKPOINT_SCHEMA_VERSION {
+    if !matches!(schema, 1 | PROTECTED_CHECKPOINT_SCHEMA_VERSION) {
         return Err(RuntimeError::new(
             ErrorKind::Serialization,
             format!(
                 "protected checkpoint envelope uses schema version {schema}; \
-                 this build reads version {PROTECTED_CHECKPOINT_SCHEMA_VERSION}"
+                 this build reads version 1 or {PROTECTED_CHECKPOINT_SCHEMA_VERSION}"
             ),
         ));
     }
@@ -772,6 +792,7 @@ fn parse_envelope(envelope: &[u8]) -> Result<ParsedEnvelope<'_>, RuntimeError> {
         .try_into()
         .map_err(|_| protected_state_error())?;
     Ok(ParsedEnvelope {
+        schema,
         header: &envelope[..header_end],
         session,
         turn,
@@ -1044,42 +1065,8 @@ mod tests {
         assert!(!debug.contains("070707"));
     }
 
-    #[tokio::test]
-    async fn checkpoint_larger_than_32_mib_round_trips_after_reopening() {
-        let root = tempfile::tempdir().unwrap();
-        let writer = store(root.path(), "project-a", [7; KEY_BYTES]).await;
-        let session = SessionId::new("session-a");
-        let input = UserInput::text("continue");
-        let mut snapshot = snapshot(&session);
-        snapshot
-            .history
-            .push(Message::assistant(vec![ContentPart::Image {
-                url: format!("data:image/png;base64,{}", "A".repeat(33 * 1024 * 1024)),
-                detail: Some("high".into()),
-            }]));
-        snapshot.history.push(input.clone().into_message());
-        let checkpoint = TurnCheckpoint::accepted(
-            TurnId::new("turn-a"),
-            input,
-            snapshot,
-            1,
-            Deadline::never(),
-            1,
-            7,
-            Timestamp::ZERO,
-        )
-        .unwrap();
-
-        writer.save(&checkpoint).await.unwrap();
-        let path = writer.paths().checkpoint(&checkpoint.session).unwrap();
-        assert!(tokio::fs::metadata(path).await.unwrap().len() > 32 * 1024 * 1024);
-        drop(writer);
-
-        let reopened = store(root.path(), "project-a", [7; KEY_BYTES]).await;
-        let restored = reopened.load_latest(&checkpoint.session).await.unwrap();
-        assert!(restored.as_ref() == Some(&checkpoint));
-        reopened.save(&checkpoint).await.unwrap();
-    }
+    #[path = "picture_tests.rs"]
+    mod picture_tests;
 
     #[tokio::test]
     async fn configured_hex_key_round_trips_without_platform_storage() {
@@ -1156,8 +1143,8 @@ mod tests {
         let store = store(root.path(), "project-a", [8; KEY_BYTES]).await;
         let checkpoint = accepted("session-a", "turn-a");
 
-        let first = store.seal(&checkpoint).unwrap();
-        let second = store.seal(&checkpoint).unwrap();
+        let first = store.seal(&checkpoint, 1).unwrap();
+        let second = store.seal(&checkpoint, 1).unwrap();
 
         assert_ne!(first, second);
         assert_ne!(
@@ -1235,12 +1222,12 @@ mod tests {
         store.save(&checkpoint).await.unwrap();
         let path = store.paths().checkpoint(&checkpoint.session).unwrap();
         let mut bytes = tokio::fs::read(&path).await.unwrap();
-        bytes[MAGIC.len()..MAGIC.len() + 4].copy_from_slice(&2u32.to_be_bytes());
+        bytes[MAGIC.len()..MAGIC.len() + 4].copy_from_slice(&3u32.to_be_bytes());
         tokio::fs::write(path, bytes).await.unwrap();
 
         let error = store.load_latest(&checkpoint.session).await.unwrap_err();
         assert_eq!(error.kind, ErrorKind::Serialization);
-        assert!(error.message.contains("schema version 2"));
+        assert!(error.message.contains("schema version 3"));
     }
 
     #[tokio::test]

@@ -34,6 +34,8 @@
 //! Resume wiring and rebuilding a snapshot from a crashed journal are
 //! deliberately not here; they are separate tasks that build on this contract.
 
+pub(crate) mod pictures;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -58,7 +60,9 @@ use crate::private_storage::{
 /// Bumped whenever the stored envelope changes shape in a way an older build
 /// cannot read. It is deliberately independent of the runtime's own snapshot
 /// type: Smith controls the file format, Agent Runtime controls the payload.
-pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 2;
+// Keep sessions without external images readable by older Smith builds.
+const INLINE_SCHEMA: u32 = 1;
 
 /// Schema version of bounded metadata used by session pickers.
 pub const LISTING_SCHEMA_VERSION: u32 = 1;
@@ -185,6 +189,11 @@ impl SessionPaths {
             .join(format!("{}{SNAPSHOT_SUFFIX}", session.as_str())))
     }
 
+    pub(crate) fn pictures(&self, session: &SessionId) -> Result<PathBuf, RuntimeError> {
+        safe_component(session.as_str(), "session id")?;
+        Ok(self.directory.join(format!("{session}.pictures")))
+    }
+
     /// The protected latest-turn checkpoint for `session`.
     pub fn checkpoint(&self, session: &SessionId) -> Result<PathBuf, RuntimeError> {
         safe_component(session.as_str(), "session id")?;
@@ -239,6 +248,13 @@ impl SessionPaths {
                     format!("removing session file {}: {error}", path.display()),
                 ));
             }
+        }
+        // Do not remove pictures still needed by a record we failed to remove.
+        if failure.is_none()
+            && let Err(error) = tokio::fs::remove_dir_all(self.pictures(session)?).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(io_error(format!("removing session pictures: {error}")));
         }
         match failure {
             Some(error) => Err(error),
@@ -392,6 +408,11 @@ pub struct SessionListing {
 }
 
 impl SessionListing {
+    /// Whether this build can read the snapshot, including inline v1 history.
+    pub fn is_supported(&self) -> bool {
+        matches!(self.schema_version, INLINE_SCHEMA | SNAPSHOT_SCHEMA_VERSION)
+    }
+
     /// Keeps legacy listings available when metadata cannot prove emptiness.
     /// A preview preserves failed prompts with no completed turns; completed
     /// turns preserve image-only prompts whose preview has no text.
@@ -520,7 +541,8 @@ impl FileSessionStore {
                     continue;
                 }
             };
-            let (updated, metadata) = if version == SNAPSHOT_SCHEMA_VERSION {
+            let (updated, metadata) = if matches!(version, INLINE_SCHEMA | SNAPSHOT_SCHEMA_VERSION)
+            {
                 serde_json::from_slice::<StoredIdentity>(&bytes)
                     .ok()
                     .map_or((None, None), |identity| {
@@ -618,12 +640,12 @@ impl SessionStore for FileSessionStore {
                 )
             })?
             .schema_version;
-        if version != SNAPSHOT_SCHEMA_VERSION {
+        if !matches!(version, INLINE_SCHEMA | SNAPSHOT_SCHEMA_VERSION) {
             return Err(RuntimeError::new(
                 ErrorKind::Serialization,
                 format!(
                     "session `{id}` was written with snapshot schema version {version}; \
-                     this build reads version {SNAPSHOT_SCHEMA_VERSION}"
+                     this build reads version 1 or {SNAPSHOT_SCHEMA_VERSION}"
                 ),
             )
             .with_metadata(
@@ -644,18 +666,40 @@ impl SessionStore for FileSessionStore {
             )
         })?;
         retain_redaction_safe_extension_state(&mut stored.snapshot);
+        if version == SNAPSHOT_SCHEMA_VERSION {
+            pictures::Pictures::new(&self.paths, id, None)?
+                .restore(pictures::history(&mut stored.snapshot.history))
+                .await;
+        }
         Ok(Some(stored.snapshot))
     }
 
     async fn save(&self, snapshot: &SessionSnapshot) -> Result<(), RuntimeError> {
+        self.save_owned(snapshot.clone()).await
+    }
+}
+
+impl FileSessionStore {
+    pub(crate) async fn save_owned(
+        &self,
+        mut snapshot: SessionSnapshot,
+    ) -> Result<(), RuntimeError> {
         let path = self.paths.snapshot(&snapshot.id)?;
         self.paths.ensure_directory().await?;
-        let mut snapshot = snapshot.clone();
         retain_redaction_safe_extension_state(&mut snapshot);
         let session_id = snapshot.id.clone();
 
+        let parts = pictures::history(&mut snapshot.history);
+        let schema_version = if parts.is_empty() {
+            INLINE_SCHEMA
+        } else {
+            pictures::Pictures::new(&self.paths, &session_id, None)?
+                .save(parts)
+                .await?;
+            SNAPSHOT_SCHEMA_VERSION
+        };
         let stored = StoredSnapshot {
-            schema_version: SNAPSHOT_SCHEMA_VERSION,
+            schema_version,
             listing: Some(listing_metadata(&snapshot)),
             snapshot,
         };

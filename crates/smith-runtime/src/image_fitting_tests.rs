@@ -175,7 +175,7 @@ fn image_fitting_cache_evicts_lru_and_bounds_output_bytes() {
         cache.insert([n as u8; 32], Ok("x".into()));
     }
     assert!(cache.get(&[0; 32]).is_some());
-    cache.insert([32; 32], Ok("x".into()));
+    cache.insert([CACHE_ENTRIES as u8; 32], Ok("x".into()));
     assert!(cache.get(&[1; 32]).is_none());
     assert!(cache.get(&[0; 32]).is_some());
     assert_eq!(cache.entries.len(), CACHE_ENTRIES);
@@ -295,4 +295,47 @@ fn image_fitting_tile_resizing_is_byte_idempotent_across_provider_families() {
             "a cold preparation changed bytes for {family:?}"
         );
     }
+}
+
+#[test]
+fn hard_image_limits_cover_new_user_and_nested_tool_pictures() {
+    for (family, zai, count, bytes) in [
+        (ImageProvider::Anthropic, false, 100, 30_000_000),
+        (ImageProvider::Gemini, false, 3600, 18_000_000),
+        (ImageProvider::Other, true, 150, usize::MAX),
+        (ImageProvider::OpenAi, false, usize::MAX, usize::MAX),
+    ] {
+        let mut budget = ImageBudget::for_route(family, zai);
+        assert_eq!((budget.count, budget.bytes), (count, bytes));
+        if count == usize::MAX {
+            continue;
+        }
+        budget.retain_newest(&mut vec![image("new"); count - 1]);
+        let mut history = vec![
+            image("old"),
+            ContentPart::ToolResult(ToolResultBlock {
+                call_id: ToolCallId::new("read"),
+                name: "read".into(),
+                content: vec![image("newer")],
+                is_error: false,
+            }),
+        ];
+        budget.retain_newest(&mut history);
+        assert!(
+            history[0]
+                .as_text()
+                .unwrap()
+                .contains("provider request limit")
+        );
+        assert_eq!(budget.count, 0);
+    }
+    let mut budget = ImageBudget {
+        count: 100,
+        bytes: 5,
+    };
+    let mut history = vec![image("old"), image("newer")];
+    budget.retain_newest(&mut history);
+    assert!(history[0].as_text().is_some());
+    assert_eq!(history[1], image("newer"));
+    assert!(ImageLimits::for_provider(ImageProvider::Anthropic).max_long_edge <= 3000);
 }

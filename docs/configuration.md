@@ -536,7 +536,7 @@ effort = "high"
 
 [profiles.work.context]
 tool_output_inline_bytes = 8192
-inline_images = 10
+inline_images = 20
 output_reserve = 4096
 reasoning_reserve = 0
 max_estimated_slack = 256
@@ -1355,7 +1355,7 @@ reserve, or estimated-count slack.
 | Key | Built-in default | Meaning |
 | --- | ---: | --- |
 | `context.tool_output_inline_bytes` | `8192` | Default offload threshold for serialized tool results, range 256–1048576 bytes |
-| `context.inline_images` | `10` | Recent-image window size, range 1–100 |
+| `context.inline_images` | `20` | Recent images retained at each window advance, range 1–100 |
 | `context.reasoning_reserve` | `0` | Continuation/reasoning reserve |
 | `context.capability_budget` | derived | Tokens activated tool schemas and skill instructions share |
 | `context.compaction_high_watermark_percent` | `85` | Pressure trigger |
@@ -1400,14 +1400,19 @@ reply; like `read` and `web_fetch`, it stays inline up to
 shows the beginning of the result with the artifact reference and an
 `artifact.read` continuation offset.
 
-`[context] inline_images` independently sets the recent
-image window, default 10, range 1–100. The window advances in batches, retaining
-between that count and twice that count minus one; images in the newest user
-message are always included and do not count toward the window. A text-only
-model receives image placeholders. Both settings support profile overrides
+`[context] inline_images` sets how many historical pictures stay at each
+advance (default 20, range 1–100). History grows to 60 pictures or 12 MB of
+encoded image URLs, then returns to that count. The newest user message is
+outside the window. Provider limits still apply to the entire request. A
+text-only model receives image placeholders. Both settings support profile overrides
 and the usual configuration layers; `smith config explain context.inline_images`
 shows the winning source and overridden values. Out-of-range values fail at
 load time.
+
+For opaque pictures over 150 KiB Smith tries JPEG quality 85 at the same
+resolution. It uses the JPEG only if it at least halves the upload. Existing
+provider format, pixel and byte limits still apply. Smith never overwrites
+the original.
 
 The compaction low watermark must be below the high watermark. Reserves must
 leave a positive input budget. Numeric limits are validated before any provider

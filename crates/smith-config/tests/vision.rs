@@ -853,7 +853,7 @@ fn vision_and_modalities_round_trip_and_reject_wrong_vocabulary_or_types() {
 fn inline_images_defaults_bounds_and_environment_provenance() {
     let fixture = Fixture::new("", "", "");
     let defaults = fixture.resolve().unwrap();
-    assert_eq!(defaults.config.context.inline_images.value, 10);
+    assert_eq!(defaults.config.context.inline_images.value, 20);
     assert_eq!(
         defaults.config.context.inline_images.source.layer,
         Layer::BuiltIn

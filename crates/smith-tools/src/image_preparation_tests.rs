@@ -377,3 +377,36 @@ fn impossible_limits_fail_instead_of_looping() {
         Err(ImageInputError::CannotFitLimits)
     ));
 }
+
+#[test]
+fn large_opaque_images_use_jpeg_only_for_a_twofold_saving() {
+    let source = noise(400, 300, false);
+    let png = encode_image(&source, ImageFormat::Png).unwrap();
+    let expected = encode_image(&source, ImageFormat::Jpeg).unwrap();
+    let prepared = prepare_image(&png, &limits()).unwrap();
+    assert_eq!(prepared.sent.format, ImageFormat::Jpeg);
+    assert_eq!((prepared.sent.width, prepared.sent.height), (400, 300));
+    assert!(expected.len() <= png.len() / 2);
+    assert_eq!(payload(&prepared), expected);
+    let url = format!("data:image/png;base64,{}", STANDARD.encode(&png));
+    assert_eq!(
+        prepare_image_data_url(&url, &limits()).unwrap(),
+        prepared.data_url
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("original.png");
+    std::fs::write(&path, &png).unwrap();
+    assert_eq!(
+        prepare_image_path(&path, &limits()).unwrap().data_url,
+        prepared.data_url
+    );
+    assert_eq!(std::fs::read(path).unwrap(), png);
+
+    let mut transparent = source.to_rgba8();
+    transparent.get_pixel_mut(399, 299)[3] = 128;
+    let png = encode_image(&transparent.into(), ImageFormat::Png).unwrap();
+    assert!(!prepare_image(&png, &limits()).unwrap().changed);
+    let jpeg = encode_image(&noise(600, 400, false), ImageFormat::Jpeg).unwrap();
+    assert!(jpeg.len() > TRY_JPEG_ABOVE);
+    assert!(!prepare_image(&jpeg, &limits()).unwrap().changed);
+}

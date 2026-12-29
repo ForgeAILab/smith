@@ -141,9 +141,9 @@ pub(super) fn construct_runtime(
         )?,
     };
     let provider = Arc::new(
-        crate::image_fitting::ImageFittingProvider::new(
+        crate::image_fitting::ImageFittingProvider::for_provider(
             provider,
-            crate::factory::image_limits_for_provider_kind(&request.config.provider.kind.value),
+            &request.config.provider,
         )
         .with_secrets(request.secrets()),
     ) as Arc<dyn Provider>;

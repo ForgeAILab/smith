@@ -292,9 +292,9 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
             None,
         )?;
         let provider = Arc::new(
-            crate::image_fitting::ImageFittingProvider::new(
+            crate::image_fitting::ImageFittingProvider::for_provider(
                 provider,
-                crate::factory::image_limits_for_provider_kind(&provider_kind),
+                &route_request.config.provider,
             )
             .with_secrets(request.secrets()),
         ) as Arc<dyn Provider>;

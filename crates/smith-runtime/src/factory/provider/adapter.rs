@@ -448,7 +448,13 @@ pub(super) fn construct(
         }
         Adapter::AnthropicMessages => {
             let transport = ReqwestTransport::new(request.transport.clone())
-                .map_err(FactoryError::Transport)?;
+                .map_err(FactoryError::Transport)?
+                .with_body_limit(
+                    profile
+                        .input_modalities
+                        .contains(&Modality::Image)
+                        .then_some(crate::image_fitting::ANTHROPIC_BODY),
+                );
             let endpoint = endpoint.unwrap_or_default();
             let block_binding = anthropic_block_binding(&endpoint);
             let mid_conversation_system = anthropic_mid_conversation_system(&endpoint);
@@ -620,7 +626,13 @@ pub(super) fn construct(
         }
         Adapter::GeminiInteractions => {
             let transport = ReqwestTransport::new(request.transport.clone())
-                .map_err(FactoryError::Transport)?;
+                .map_err(FactoryError::Transport)?
+                .with_body_limit(
+                    profile
+                        .input_modalities
+                        .contains(&Modality::Image)
+                        .then_some(crate::image_fitting::GEMINI_BODY),
+                );
             let secret = secret.ok_or_else(|| {
                 FactoryError::Runtime(RuntimeError::config(
                     "native Gemini provider credential is not configured",

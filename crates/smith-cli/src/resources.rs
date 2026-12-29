@@ -1058,7 +1058,7 @@ pub(super) fn session_resource_entries_with_updated(
             let entry = ResourceEntry::new(&id, preview, &id)
                 .description(format!("{updated} · {turns} · {provider}/{model}"))
                 .active(active);
-            if session.schema_version == SNAPSHOT_SCHEMA_VERSION {
+            if session.is_supported() {
                 entry
             } else {
                 entry.disabled(format!(

@@ -210,7 +210,7 @@ fn context(output_reserve: Option<u32>, reasoning_reserve: u32) -> ResolvedConte
     ResolvedContext {
         compaction_model: None,
         compaction_instructions: None,
-        inline_images: sourced(10),
+        inline_images: sourced(20),
         tool_output_inline_bytes: sourced(8 * 1024),
         output_reserve: output_reserve.map(sourced),
         reasoning_reserve: sourced(reasoning_reserve),
@@ -1325,7 +1325,11 @@ fn context_policy_uses_the_resolved_image_window() {
     let budget = effective_output_budget(&config, &profile).expect("output budget");
     assert_eq!(
         context_policy(&config, &profile.limits, &budget).image_window,
-        Some(agent_runtime::context::ImageWindow::new(3)),
+        Some(agent_runtime::context::ImageWindow {
+            inline: 3,
+            high: Some(60),
+            max_bytes: Some(12_000_000)
+        }),
     );
 }
 
