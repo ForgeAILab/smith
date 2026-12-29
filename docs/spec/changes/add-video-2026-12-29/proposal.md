@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-29T06:35:08Z
-updated_at: 2026-12-29T06:38:39Z
+updated_at: 2026-12-29T06:56:35Z
 ---
 
 # Proposal: Let the agent watch and hear a video
@@ -34,6 +34,11 @@ What was measured on 2026-12-29:
 - **A tool for every model that sees pictures.** `video_view` returns frames with
   their times, and sound when the model can hear. This is what a ChatGPT login,
   Claude, Gemini, and others get.
+- **It is a read.** Plan mode, read-only profiles and read-only subagents have it,
+  with the approval rules of `read`. The owner asked for this on 2026-12-29.
+- **Frames come as sheets.** Smith keeps only the 10 newest pictures of a
+  conversation in a request, so 40 single frames would lose 30. A sheet of up to 12
+  frames is one picture, and the text beside it gives the time of each frame.
 - agent-runtime learns to carry sound in messages and tool results.
 
 ## Not Included
@@ -48,4 +53,5 @@ What was measured on 2026-12-29:
 
 - Affected specs: `tool-execution`; in agent-runtime
   `provider-adapters` and `context-management`.
-- Order: sound in agent-runtime, then the tool.
+- Order: the tool with pictures, then sound, which needs a new content part in
+  agent-runtime.
