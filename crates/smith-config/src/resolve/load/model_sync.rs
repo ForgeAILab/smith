@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::model::KIND_OPENAI_COMPATIBLE;
+use crate::catalog::supports_model_listing;
 use crate::resolve::provenance::{CONFIG_FILE, Layer, Provenance, SettingValue, Source, Sourced};
 use crate::resolve::provider::{nearest, required_flag, required_u32, resolve_provider};
 use crate::resolve::types::{
@@ -74,7 +74,7 @@ fn same_endpoint_authority(authorized: &ResolvedProvider, effective: &ResolvedPr
             .and_then(|value| crate::catalog::normalized_endpoint(&value.value))
     };
     let authorized_endpoint = endpoint(authorized);
-    authorized.kind.value == KIND_OPENAI_COMPATIBLE
+    supports_model_listing(&authorized.kind.value, authorized_endpoint.as_deref())
         && effective.kind.value == authorized.kind.value
         && authorized_endpoint.is_some()
         && endpoint(effective) == authorized_endpoint

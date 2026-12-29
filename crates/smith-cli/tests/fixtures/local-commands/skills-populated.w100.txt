@@ -21,7 +21,8 @@ ration". https://api.openai.com/v1.
   smith.configuration.local-video · active · Smith configuration reference, section "Local video". M
 ention a video or attach @clip.mp4 to name it without sending the file.
   smith.configuration.model-discovery-and-daily-synchronization · active · Smith configuration refer
-ence, section "Model discovery and daily synchronization". authenticated /models listing.
+ence, section "Model discovery and daily synchronization". metadata through GET <base_url>/models
+with the same bearer key.
   smith.configuration.model-limits-and-reasoning-controls · active · Smith configuration reference,
 section "Model limits and reasoning controls". embedded metadata, or a validated endpoint-bound cata
 log.

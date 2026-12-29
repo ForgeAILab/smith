@@ -1,6 +1,6 @@
 use super::{
-    ConfigFile, CredentialRef, KIND_OPENAI_COMPATIBLE, ModelSection, ProviderSection,
-    ResolveModelLimits, ResolvedModelLimits, SetupContext,
+    ConfigFile, CredentialRef, ModelSection, ProviderSection, ResolveModelLimits,
+    ResolvedModelLimits, SetupContext,
 };
 
 /// Resolves explicit fields over the exact bound endpoint/catalog snapshot.
@@ -318,9 +318,10 @@ pub(super) async fn configured_probe_target(
     let Some(section) = configured_provider_section(context, provider) else {
         return (None, None);
     };
-    if section.kind.as_deref() != Some(KIND_OPENAI_COMPATIBLE) {
-        // Only the OpenAI-compatible listing is probed: other adapters speak
-        // different listing protocols Smith has not reviewed.
+    if !smith_config::catalog::supports_model_listing(
+        section.kind.as_deref().unwrap_or_default(),
+        section.base_url.as_deref(),
+    ) {
         return (None, None);
     }
     let endpoint = section.base_url.clone();

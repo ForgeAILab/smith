@@ -119,6 +119,10 @@ identities remain exact and their bytes are read when the queued turn starts.
 Slash commands, shell shortcuts, child operations, approvals, and
 questionnaires are never queued implicitly.
 
+In chat, drag to copy visible text, including in `/connect`. Masked keys stay
+masked. Standalone setup and the `--resume` picker use your terminal's normal
+selection and copy controls.
+
 Use `PageUp` / `PageDown` or the mouse wheel to scroll through a session.
 Press `Ctrl+L` or `Ctrl+End` to jump to the bottom and follow new output
 without changing your draft. The footer shows `Ctrl+L bottom` while scrolled
@@ -274,14 +278,19 @@ process supervision. This is not direct support for autonomous coding CLIs
 such as Codex app-server. See [Local command model providers](docs/configuration.md#local-command-model-providers)
 for configuration, protocol, and trust requirements.
 
-Before committing, setup shows the secret-free change and exact destination,
-then performs a local factory preflight. A failed preflight restores the exact
-prior config bytes and any Keychain value it replaced. Runtime credential
-reads have a 30-second startup boundary, so a hidden or unanswered platform
+Before committing, setup shows the secret-free change and exact destination.
+It warns before replacing existing values. A failed local preflight restores
+the prior config and Keychain value, except for the key-only case below.
+Runtime credential reads have a 30-second startup boundary, so an unanswered
 unlock prompt fails with an `env:<VAR>` recovery hint instead of hanging.
+
 `smith setup credential --provider <name>` changes only that existing
 provider's credential source; it does not rewrite its endpoint, models,
-limits, profiles, or default.
+limits, profiles, or default. When replacing a key here or in `/connect`, a
+storage or read-back failure still rolls back the edit. Other preflight failures
+produce a warning and leave the key saved. Smith immediately tries to refresh
+that provider's model list. If the model is missing, choose another with
+`/model` or run `smith setup add-model --provider <name>`.
 
 The same credential funnel is available at an idle TUI boundary with
 `/connect [PROVIDER]`; omitting the name opens a searchable provider picker.
@@ -479,7 +488,7 @@ stale snapshot schedules a bounded credential-free refresh from exactly
 is atomic, and a successful refresh is visible only to a later host rebuild.
 Deleting the cache safely restores the embedded seed.
 
-Custom OpenAI-compatible providers also discover models through their own
+Custom `openai-compatible` and `openai-responses` providers also use their own
 authenticated `GET <base_url>/models` listing. Smith caches validated IDs,
 limits, modalities, capabilities, and any published prices under
 `~/.smith/cache/provider-models-v1/`. Metadata stays scoped to the provider,

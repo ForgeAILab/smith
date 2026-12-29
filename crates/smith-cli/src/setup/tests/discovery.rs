@@ -151,7 +151,7 @@ async fn cached_model_selection_creates_no_toml_metadata_and_readd_has_no_collis
                 Ok(())
             })
             .await,
-            ApplyOutcome::Completed
+            ApplyOutcome::Completed(None)
         ));
     }
     let file = ConfigFile::parse(
@@ -190,7 +190,7 @@ async fn unchanged_explicit_output_has_no_collision_but_deliberate_override_is_r
             Ok(())
         })
         .await,
-        ApplyOutcome::Completed
+        ApplyOutcome::Completed(None)
     ));
     limits.max_output_tokens = 32_768;
     let result = apply_submission_with(&context, submit(limits), false, &enroller, || async {
@@ -411,7 +411,7 @@ async fn unchanged_project_local_limits_do_not_replace_lower_user_values() {
         || async { Ok(()) },
     )
     .await;
-    assert!(matches!(outcome, ApplyOutcome::Completed));
+    assert!(matches!(outcome, ApplyOutcome::Completed(None)));
     assert_eq!(
         std::fs::read_to_string(path).expect("user config"),
         before,

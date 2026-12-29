@@ -1299,9 +1299,10 @@ layer lower; a flag on the same run wins.
 
 ## Model discovery and daily synchronization
 
-Custom OpenAI-compatible endpoints can supply cached metadata through their
-authenticated `/models` listing. `smith setup add-model --provider NAME` offers
-discovered IDs and uses their published limits before asking for manual input.
+Custom `openai-compatible` and `openai-responses` endpoints can supply cached
+metadata through `GET <base_url>/models` with the same bearer key.
+`smith setup add-model --provider NAME` offers discovered IDs and uses their
+published limits before asking for manual input.
 Incomplete advertisements ask only for missing context, retaining any known
 input/output ceilings. An unchanged cached choice needs no generated model
 table; explicit overrides retain precedence.

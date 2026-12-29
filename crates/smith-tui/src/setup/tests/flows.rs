@@ -646,7 +646,7 @@ fn narrow_validation_keeps_field_error_and_navigation_visible() {
 }
 
 #[test]
-fn credential_replacement_is_a_plain_question_until_confirmed() {
+fn credential_replacement_warns_until_confirmed_and_failures_stay_errors() {
     let mut app = setup_app(
         SetupMode::Credential {
             provider: "router".into(),
@@ -669,18 +669,22 @@ fn credential_replacement_is_a_plain_question_until_confirmed() {
     let theme = Theme::new();
     let buffer = render_setup_buffer(&app, 100, 24, theme);
     let screen = setup_screen(&buffer);
-    let prompt = "Replace the saved credential? Press Enter again to confirm or Esc to go back.";
+    let prompt =
+        "warning: Replace the saved credential? Press Enter again to confirm or Esc to go back.";
     assert!(app.error.is_none());
     assert!(!screen.contains("error:") && !screen.contains("sk-render-never"));
     let row = screen
         .lines()
         .position(|line| line.contains(prompt))
         .expect("replacement prompt");
-    assert_eq!(buffer[(2, row as u16)].symbol(), "R");
-    assert_ne!(
-        Some(buffer[(2, row as u16)].fg),
-        theme.style(Tone::Danger).fg
-    );
+    assert_eq!(buffer[(2, row as u16)].symbol(), "w");
+    for x in [2, 11] {
+        assert_eq!(
+            Some(buffer[(x, row as u16)].fg),
+            theme.style(Tone::Warning).fg
+        );
+    }
+    assert!(render_setup(&app, 100, 24).contains(prompt));
     assert!(matches!(
         app.on_key(key(KeyCode::Enter)),
         SetupEffect::Submit {
@@ -862,7 +866,7 @@ fn a_connection_collision_is_a_numbered_choice() {
     assert_eq!(app.step, Step::Review);
     let rendered = render_embedded(&app, 100, 30);
     assert!(
-        rendered.contains("Replace the listed values?"),
+        rendered.contains("warning: Replace the listed values?"),
         "{rendered}"
     );
     assert!(

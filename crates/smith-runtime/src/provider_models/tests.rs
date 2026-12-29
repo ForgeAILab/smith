@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use smith_config::model::KIND_OPENAI_COMPATIBLE;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;

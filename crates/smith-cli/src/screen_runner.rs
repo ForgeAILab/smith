@@ -85,20 +85,32 @@ enum Surface<'a> {
     Standalone(Terminal),
     Embedded {
         terminal: &'a mut Terminal,
-        app: &'a App,
+        app: &'a mut App,
     },
     #[cfg(test)]
     Testing {
         terminal: &'a mut ratatui::Terminal<ratatui::backend::TestBackend>,
-        app: Option<&'a App>,
+        app: Option<&'a mut App>,
+        copied: Option<String>,
         repaints: usize,
     },
+}
+
+impl Surface<'_> {
+    fn app(&mut self) -> Option<&mut App> {
+        match self {
+            Self::Standalone(_) => None,
+            Self::Embedded { app, .. } => Some(app),
+            #[cfg(test)]
+            Self::Testing { app, .. } => app.as_deref_mut(),
+        }
+    }
 }
 
 impl ScreenSession<'static> {
     /// Enters once; the terminal guard also restores on errors, cancellation, or panic.
     pub(crate) fn enter(no_color: bool, no_motion: bool) -> Result<Self> {
-        let terminal = terminal::enter()?;
+        let terminal = terminal::enter(terminal::Mode::Standalone)?;
         Ok(Self::new(
             Surface::Standalone(terminal),
             terminal_events(),
@@ -119,6 +131,7 @@ impl<'a> ScreenSession<'a> {
                 terminal,
                 app: None,
                 repaints: 0,
+                copied: None,
             },
             Box::new(events),
             true,
@@ -129,7 +142,7 @@ impl<'a> ScreenSession<'a> {
     /// Borrows the idle session's terminal and backdrop without changing terminal modes.
     pub(crate) fn embedded(
         terminal: &'a mut Terminal,
-        app: &'a App,
+        app: &'a mut App,
         events: &'a mut TerminalEvents,
         no_color: bool,
         no_motion: bool,
@@ -161,8 +174,15 @@ impl<'a> ScreenSession<'a> {
 
     /// Draws an effect's busy state without accepting input during external work.
     pub(crate) fn draw<S: Screen>(&mut self, screen: &S) -> std::io::Result<()> {
+        self.draw_frame(screen, false)
+    }
+
+    fn draw_frame<S: Screen>(&mut self, screen: &S, copy: bool) -> std::io::Result<()> {
         let key = screen.step_key();
         if self.last_drawn_key != Some(key) {
+            if let Some(app) = self.surface.app() {
+                app.selection = None;
+            }
             match &mut self.surface {
                 Surface::Standalone(terminal) => terminal.repaint()?,
                 Surface::Embedded { terminal, .. } => terminal.repaint()?,
@@ -183,24 +203,42 @@ impl<'a> ScreenSession<'a> {
             }
         }
         let theme = self.theme;
-        let result = match &mut self.surface {
-            Surface::Standalone(terminal) => terminal
-                .draw(|frame| draw_screen(frame, screen, theme, None))
-                .map(|_| ()),
-            Surface::Embedded { terminal, app } => terminal
-                .draw(|frame| draw_screen(frame, screen, theme, Some(app)))
-                .map(|_| ()),
-            #[cfg(test)]
-            Surface::Testing { terminal, app, .. } => terminal
-                .draw(|frame| draw_screen(frame, screen, theme, *app))
-                .map(|_| ())
-                // TestBackend cannot fail; keep its result compatible with I/O backends.
-                .map_err(|never| match never {}),
+        let mut selected = None;
+        let mut draw = |frame: &mut ratatui::Frame<'_>, app: Option<&App>| {
+            if let Some(app) = app {
+                smith_tui::render::draw_with_screen(frame, app, screen, theme);
+                if copy {
+                    selected = smith_tui::selected_text(frame, app);
+                }
+            } else {
+                screen.draw(frame, frame.area(), theme);
+            }
         };
-        if result.is_ok() {
-            self.last_drawn_key = Some(key);
+        match &mut self.surface {
+            Surface::Standalone(terminal) => {
+                terminal.draw(|frame| draw(frame, None))?;
+            }
+            Surface::Embedded { terminal, app } => {
+                terminal.draw(|frame| draw(frame, Some(app)))?;
+                if let Some(text) = selected {
+                    crate::submission::copy_selection_to_clipboard(app, &text);
+                }
+            }
+            #[cfg(test)]
+            Surface::Testing {
+                terminal,
+                app,
+                copied,
+                ..
+            } => {
+                terminal.draw(|frame| draw(frame, app.as_deref())).unwrap();
+                if selected.is_some() {
+                    *copied = selected;
+                }
+            }
         }
-        result
+        self.last_drawn_key = Some(key);
+        Ok(())
     }
 
     /// Runs an input-only screen without requiring a dummy completion future at call sites.
@@ -269,8 +307,10 @@ impl<'a> ScreenSession<'a> {
             }
         };
         tokio::pin!(completion);
+        let mut copy = false;
         loop {
-            let draw = self.draw(screen);
+            let draw = self.draw_frame(screen, copy);
+            copy = false;
             match context.draw {
                 Some(message) => draw.context(message)?,
                 None => draw?,
@@ -282,6 +322,16 @@ impl<'a> ScreenSession<'a> {
                         return Ok(ScreenResult::InputEnded);
                     };
                     match event.context(context.input)? {
+                        TermEvent::Mouse(mouse) => {
+                            // Only borrow chat's left-button selection, not transcript scrolling.
+                            use crossterm::event::MouseEventKind::{Down, Drag, Up};
+                            if matches!(mouse.kind, Down(_) | Drag(_) | Up(_))
+                                && let Some(app) = self.surface.app()
+                            {
+                                copy = matches!(app.on_mouse(mouse), smith_tui::MouseOutcome::CopySelection);
+                            }
+                            continue;
+                        }
                         TermEvent::Key(key) => ScreenEvent::Key(key),
                         TermEvent::Paste(text) => ScreenEvent::Paste(text),
                         TermEvent::Resize(width, height) => ScreenEvent::Resize(width, height),
@@ -295,6 +345,11 @@ impl<'a> ScreenSession<'a> {
                     }
                 } => ScreenEvent::Tick,
             };
+            if !matches!(event, ScreenEvent::Tick)
+                && let Some(app) = self.surface.app()
+            {
+                app.selection = None;
+            }
             match screen.on_event(event) {
                 Step::Pending => {}
                 Step::Outcome(outcome) => return Ok(ScreenResult::Outcome(outcome)),
@@ -366,20 +421,6 @@ impl<S: Screen> Screen for Working<'_, S> {
     }
     fn tick_interval(&self) -> Option<Duration> {
         Some(Duration::from_millis(250))
-    }
-}
-
-fn draw_screen<S: Screen>(
-    frame: &mut ratatui::Frame<'_>,
-    screen: &S,
-    theme: Theme,
-    app: Option<&App>,
-) {
-    match app {
-        Some(app) => {
-            smith_tui::render::draw_with_screen(frame, app, screen, theme);
-        }
-        None => screen.draw(frame, frame.area(), theme),
     }
 }
 
@@ -456,14 +497,15 @@ mod tests {
         let mut app = App::new("gpt-5.3", "~/work/api");
         app.transcript.push_user("retained transcript");
         app.composer.insert_str("retained draft");
-        for backdrop in [None, Some(&app)] {
+        for embedded in [false, true] {
             let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32))
                 .expect("terminal");
             let mut session = ScreenSession {
                 surface: Surface::Testing {
                     terminal: &mut terminal,
-                    app: backdrop,
+                    app: embedded.then_some(&mut app),
                     repaints: 0,
+                    copied: None,
                 },
                 events: input(Vec::new()),
                 tick: None,
@@ -494,7 +536,7 @@ mod tests {
             if let Surface::Testing { terminal, .. } = &session.surface {
                 let text = screen_text(terminal);
                 assert!(text.contains("step 2 update 8"), "{text}");
-                if backdrop.is_some() {
+                if embedded {
                     assert!(text.contains("retained transcript"), "{text}");
                     assert!(text.contains("retained draft"), "{text}");
                 }
@@ -553,8 +595,9 @@ mod tests {
                 let mut session = ScreenSession {
                     surface: Surface::Testing {
                         terminal: &mut terminal,
-                        app: Some(&app),
+                        app: Some(&mut app),
                         repaints: 0,
+                        copied: None,
                     },
                     events: input(vec![
                         KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE),
@@ -614,15 +657,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn embedded_drag_copies_setup_text_and_only_the_visible_key_mask() {
+        use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind::*};
+        let mut app = App::new("gpt-5.3", "project");
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
+        let mut setup = SetupApp::new(
+            SetupMode::Credential {
+                provider: "router".into(),
+            },
+            vec![],
+            vec![],
+            crate::setup::glm_quick_start(),
+            vec![],
+            crate::setup::setup_prompts(),
+        )
+        .with_title("Connect router");
+        let mouse = |kind, column, row| {
+            Event::Mouse(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let events = [
+            Event::Key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE)),
+            Event::Paste("test-key".into()),
+            mouse(Down(Left), 0, 0),
+            mouse(Drag(Left), 90, 29),
+            mouse(Up(Left), 99, 31),
+        ];
+        let mut session = ScreenSession::new(
+            Surface::Testing {
+                terminal: &mut terminal,
+                app: Some(&mut app),
+                copied: None,
+                repaints: 0,
+            },
+            Box::new(futures_util::stream::iter(events.map(Ok))),
+            true,
+            true,
+        );
+        session
+            .run(
+                &mut setup,
+                ScreenContext {
+                    draw: None,
+                    input: "test",
+                },
+            )
+            .await
+            .unwrap();
+        let Surface::Testing {
+            copied: Some(text),
+            terminal,
+            ..
+        } = &session.surface
+        else {
+            panic!("no clipboard write")
+        };
+        assert!(text.contains("Connect router"), "{text}");
+        assert!(text.contains("••••••••"), "{text}");
+        assert!(!text.contains("test-key"));
+        let mask = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .find(|cell| cell.symbol() == "•")
+            .unwrap();
+        assert!(
+            mask.modifier
+                .contains(session.theme.selection().add_modifier)
+        );
+    }
+
+    #[tokio::test]
     async fn embedded_xai_escape_drops_the_poll_future() {
-        let app = App::new("gpt-5.3", "~/work/api");
+        let mut app = App::new("gpt-5.3", "~/work/api");
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(44, 16)).expect("terminal");
         let mut session = ScreenSession {
             surface: Surface::Testing {
                 terminal: &mut terminal,
-                app: Some(&app),
+                app: Some(&mut app),
                 repaints: 0,
+                copied: None,
             },
             events: input(vec![KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)]),
             tick: None,
@@ -713,8 +834,9 @@ mod input_handoff_tests {
             let mut session = ScreenSession::new(
                 Surface::Testing {
                     terminal: &mut terminal,
-                    app: Some(&app),
+                    app: Some(&mut app),
                     repaints: 0,
+                    copied: None,
                 },
                 Box::new(&mut input),
                 true,

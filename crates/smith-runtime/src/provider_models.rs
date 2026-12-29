@@ -13,8 +13,8 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use smith_config::catalog::supports_model_listing;
 use smith_config::catalog::{CatalogProvider, EndpointCatalog, PartialCatalogLimits};
-use smith_config::model::KIND_OPENAI_COMPATIBLE;
 use url::Url;
 
 mod normalizing;
@@ -120,7 +120,7 @@ struct Binding {
 
 impl Binding {
     fn new(target: &ProviderModelTarget) -> Result<Self, String> {
-        if target.kind != KIND_OPENAI_COMPATIBLE {
+        if !supports_model_listing(&target.kind, Some(&target.base_url)) {
             return Err("this provider adapter has no model-listing reader".to_owned());
         }
         if !normalizing::valid_text(&target.name, 256)

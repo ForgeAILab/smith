@@ -18,6 +18,7 @@ use agent_runtime_core::store::Secret;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use smith_config::credential::{CredentialEnrollmentBackend, KeychainError};
 
+mod credentials;
 mod discovery;
 
 fn setup_key(code: KeyCode) -> KeyEvent {
@@ -373,7 +374,7 @@ async fn anthropic_gateway_setup_publishes_a_provider_and_rolls_back_on_failure(
             || async { Ok(()) }
         )
         .await,
-        ApplyOutcome::Completed
+        ApplyOutcome::Completed(None)
     ));
     let written = ConfigFile::parse(
         &std::fs::read_to_string(user_dir.join("config.toml")).expect("published config"),
@@ -1081,7 +1082,7 @@ async fn denied_keychain_enrollment_writes_nothing_and_offers_environment_auth()
 
 #[cfg(unix)]
 #[tokio::test]
-async fn inline_migration_bypasses_keychain_and_failed_preflight_restores_exact_bytes() {
+async fn inline_migration_bypasses_keychain_and_failed_readback_restores_exact_bytes() {
     let root = tempfile::tempdir().expect("root");
     let project = tempfile::tempdir().expect("project");
     let user_dir = root.path().join(".smith");
@@ -1110,7 +1111,7 @@ credential = "keychain:smith/zai"
         },
         true,
         &enroller,
-        || async { Err(("synthetic inline preflight failure".to_owned(), false)) },
+        || async { Err(("credential read-back failed".to_owned(), true)) },
     )
     .await;
     let message = match outcome {
@@ -1154,7 +1155,7 @@ async fn fresh_inline_setup_commits_owner_only_without_keychain_enrollment() {
         || async { Ok(()) },
     )
     .await;
-    assert!(matches!(outcome, ApplyOutcome::Completed));
+    assert!(matches!(outcome, ApplyOutcome::Completed(None)));
     let path = user_dir.join("config.toml");
     let config = std::fs::read_to_string(&path).expect("inline config");
     assert!(config.contains(&format!("api_key = \"{secret}\"")));
@@ -1213,7 +1214,7 @@ async fn additive_provider_and_model_transactions_preserve_existing_defaults() {
         assert!(matches!(
             apply_submission_with(&context, submission, false, &enroller, || async { Ok(()) },)
                 .await,
-            ApplyOutcome::Completed
+            ApplyOutcome::Completed(None)
         ));
     }
 

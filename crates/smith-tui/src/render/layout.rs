@@ -208,6 +208,7 @@ pub fn draw_with_screen<S: Screen>(
     } else {
         draw_identity_footer_with_hint(frame, hint, app, theme, keys);
     }
+    paint_selection(frame, app, theme);
     inline
 }
 

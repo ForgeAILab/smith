@@ -1,8 +1,8 @@
 //! Guided setup orchestration and guarded terminal lifecycle.
 //!
 //! `smith-tui` owns pure state/rendering. This module performs the reviewed
-//! user-config and credential effects, rolls both back on failed preflight,
-//! and never starts a session or sends a provider request.
+//! user-config and credential effects, preflight and bounded model discovery.
+//! It never starts a session or sends an inference request.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, IsTerminal, Write};
@@ -48,7 +48,7 @@ use crate::screen_runner::{EffectCancellation, ScreenContext, ScreenResult, Scre
 /// Result of running a setup surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SetupOutcome {
-    /// Reviewed effects committed and preflight passed.
+    /// Reviewed effects committed, possibly with a credential-only warning.
     Completed,
     /// User cancelled; nothing was committed.
     Cancelled,
@@ -453,7 +453,8 @@ pub(crate) async fn run_surface(
                     .await?
                 {
                     ApplyOutcome::Cancelled => return Ok(SurfaceOutcome::cancelled()),
-                    ApplyOutcome::Completed => {
+                    ApplyOutcome::Completed(warning) => {
+                        messages.extend(warning);
                         return Ok(SurfaceOutcome {
                             outcome: SetupOutcome::Completed,
                             messages,
@@ -479,7 +480,7 @@ pub(crate) async fn run_surface(
 
 enum ApplyOutcome {
     Cancelled,
-    Completed,
+    Completed(Option<String>),
     Collision(String),
     Failed {
         message: String,

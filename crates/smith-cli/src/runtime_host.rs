@@ -952,7 +952,7 @@ async fn run_interactive_hosts(
         let current_session = host.session().id().as_str().to_owned();
         wasm_session_id = Some(current_session.clone());
         if terminal.is_none() {
-            match terminal::enter() {
+            match terminal::enter(terminal::Mode::Chat) {
                 Ok(entered) => *terminal = Some(entered),
                 Err(error) => {
                     let _ = crate::exit_deadline::shutdown_host(&host).await;
@@ -1082,7 +1082,7 @@ async fn run_interactive_hosts(
                     let result = {
                         let mut session = crate::screen_runner::ScreenSession::embedded(
                             terminal,
-                            &retained.app,
+                            &mut retained.app,
                             keys.as_mut(),
                             args.no_color,
                             args.no_motion,

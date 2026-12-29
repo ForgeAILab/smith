@@ -11,7 +11,7 @@ use futures_util::{StreamExt, stream};
 use sha2::{Digest, Sha256};
 use smith_config::catalog::{CatalogSnapshot, EndpointCatalog, catalog_provider_for};
 use smith_config::credential::{CredentialRef, CredentialResolver};
-use smith_config::model::{ConfigFile, KIND_OPENAI_COMPATIBLE};
+use smith_config::model::ConfigFile;
 use smith_config::resolve::{ResolvedProvider, resolve_user_model_sync, resolve_user_provider};
 use smith_runtime::model_catalog::CatalogLoader;
 use smith_runtime::provider_models::{
@@ -187,10 +187,14 @@ fn available_reference(reference: &CredentialRef) -> bool {
     )
 }
 
+fn supports_listing(provider: &ResolvedProvider) -> bool {
+    smith_config::catalog::supports_model_listing(
+        &provider.kind.value,
+        provider.base_url.as_ref().map(|url| url.value.as_str()),
+    )
+}
+
 fn target(provider: ResolvedProvider, bearer: Option<Secret>) -> Option<ProviderModelTarget> {
-    if provider.kind.value != KIND_OPENAI_COMPATIBLE {
-        return None;
-    }
     let base_url = provider.base_url.as_ref()?.value.clone();
     let mut scope = Sha256::new();
     if let Some(reference) = provider.credential() {
@@ -230,7 +234,7 @@ fn available_target(user_dir: &Path, name: &str) -> Result<Option<ProviderModelT
         user_dir,
         resolve_user_provider(user_dir, name).map_err(|error| anyhow::anyhow!("{error}"))?,
     );
-    if provider.kind.value != KIND_OPENAI_COMPATIBLE {
+    if !supports_listing(&provider) {
         return Ok(None);
     }
     let bearer = match (&provider.api_key, provider.credential()) {
@@ -256,7 +260,7 @@ fn available_target(user_dir: &Path, name: &str) -> Result<Option<ProviderModelT
 
 /// An unresponsive OS credential backend must not pin Tokio runtime shutdown.
 /// Its dedicated OS thread can finish independently after the async budget.
-async fn bounded_credential_lookup<F>(lookup: F, budget: Duration) -> Result<Secret>
+pub(super) async fn bounded_credential_lookup<F>(lookup: F, budget: Duration) -> Result<Secret>
 where
     F: FnOnce() -> std::result::Result<Secret, smith_config::credential::CredentialError>
         + Send
@@ -281,7 +285,7 @@ async fn explicit_target(user_dir: &Path, name: &str) -> Result<Option<ProviderM
         user_dir,
         resolve_user_provider(user_dir, name).map_err(|error| anyhow::anyhow!("{error}"))?,
     );
-    if provider.kind.value != KIND_OPENAI_COMPATIBLE {
+    if !supports_listing(&provider) {
         return Ok(None);
     }
     let bearer = match (&provider.api_key, provider.credential()) {
@@ -464,6 +468,10 @@ pub(super) async fn sync_one_provider(
     let outcome = refresh(user_dir, &target, age, force)
         .await
         .map_err(anyhow::Error::msg)?;
+    // A forced check must not mistake last-good data for the new key's offers.
+    if force && outcome.status == SyncStatus::Failed {
+        anyhow::bail!("{}", outcome.detail.as_deref().unwrap_or("listing failed"));
+    }
     Ok(outcome.catalog)
 }
 
@@ -619,7 +627,7 @@ async fn jobs(
             provider.base_url.as_ref().map(|value| value.value.as_str()),
         )
         .is_some();
-        if provider.kind.value != KIND_OPENAI_COMPATIBLE {
+        if !supports_listing(&provider) {
             reports.push(SourceReport {
                 name,
                 status: "skipped (listing adapter unavailable)",
@@ -942,6 +950,31 @@ mod integration_tests {
     }
 
     #[tokio::test]
+    async fn sync_schedules_custom_responses_but_not_builtin_endpoints() {
+        let home = tempfile::tempdir().unwrap();
+        let user_dir = home.path().join(".smith");
+        std::fs::create_dir(&user_dir).unwrap();
+        std::fs::write(
+            user_dir.join("config.toml"),
+            r#"
+[providers.custom]
+kind = "openai-responses"
+base_url = "http://127.0.0.1:9/v1"
+[providers.builtin]
+kind = "openai-responses"
+base_url = "https://api.openai.com/v1"
+"#,
+        )
+        .unwrap();
+        for explicit in [true, false] {
+            let (pending, reports) = jobs(&user_dir, None, explicit).await.unwrap();
+            assert!(matches!(&pending[..], [Job::Endpoint(target)] if target.name == "custom"));
+            assert_eq!(reports.len(), 1);
+            assert_eq!(reports[0].name, "builtin");
+        }
+    }
+
+    #[tokio::test]
     async fn background_collects_inactive_configured_sources_without_unlocking() {
         let home = tempfile::tempdir().unwrap();
         let user_dir = home.path().join(".smith");
@@ -1012,6 +1045,7 @@ mod integration_tests {
 mod scope_regressions {
     use super::*;
     use smith_config::catalog::CatalogProvider;
+    use smith_config::model::KIND_OPENAI_COMPATIBLE;
     use smith_config::resolve::{Overrides, ResolveRequest, resolve};
 
     fn snapshot() -> Arc<CatalogSnapshot> {

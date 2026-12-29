@@ -115,8 +115,15 @@ impl Drop for Terminal {
     }
 }
 
+/// Only chat handles drags; pre-session screens leave selection to the terminal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Standalone,
+    Chat,
+}
+
 /// Enters raw mode and the alternate screen, installing a restoring panic hook.
-pub(crate) fn enter() -> Result<Terminal> {
+pub(crate) fn enter(mode: Mode) -> Result<Terminal> {
     enable_raw_mode()?;
     // In raw mode, so the reply is read rather than echoed. A terminal that
     // does not answer within crossterm's timeout counts as unsupported.
@@ -124,12 +131,7 @@ pub(crate) fn enter() -> Result<Terminal> {
         .get_or_init(|| crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false));
     // Marked before writing, so a failure partway through still pops.
     KEYBOARD_PUSHED.store(keyboard, Ordering::SeqCst);
-    // Bracketed paste turns a paste into one `Event::Paste` instead of a
-    // storm of key events. Mouse reporting stays off: it is terminal-wide, so
-    // enabling it to collect wheel events also swallows the drag the terminal
-    // needs for native selection and copy. Keyboard scrolling covers the
-    // transcript instead.
-    if let Err(error) = enter_screen(&mut stdout(), keyboard) {
+    if let Err(error) = enter_screen(&mut stdout(), keyboard, mode) {
         let _ = leave_screen(&mut stdout(), take_keyboard_pop());
         let _ = disable_raw_mode();
         return Err(error.into());
@@ -224,7 +226,7 @@ const DISABLE_MOUSE: &str = "\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l";
 /// `keyboard` pushes the enhancement flags after the alternate screen is
 /// entered: kitty-protocol terminals keep one flag stack per screen, so the
 /// push lands on the screen Smith owns.
-fn enter_screen(writer: &mut impl Write, keyboard: bool) -> std::io::Result<()> {
+fn enter_screen(writer: &mut impl Write, keyboard: bool, mode: Mode) -> std::io::Result<()> {
     execute!(writer, EnterAlternateScreen, EnableBracketedPaste)?;
     if keyboard {
         execute!(writer, PushKeyboardEnhancementFlags(KEYBOARD_FLAGS))?;
@@ -232,7 +234,9 @@ fn enter_screen(writer: &mut impl Write, keyboard: bool) -> std::io::Result<()> 
     // Selection is Smith's own once these are on: the terminal hands us the
     // left-button press instead of starting a native drag. See
     // `smith_tui::selection`, which paints the highlight and yields the text.
-    write!(writer, "{ENABLE_MOUSE}")?;
+    if mode == Mode::Chat {
+        write!(writer, "{ENABLE_MOUSE}")?;
+    }
     writer.flush()
 }
 
@@ -320,7 +324,7 @@ mod tests {
     fn terminal_screen_modes_enable_and_restore_button_and_drag_reporting() {
         for keyboard in [false, true] {
             let mut entered = Vec::new();
-            enter_screen(&mut entered, keyboard).expect("enter sequences");
+            enter_screen(&mut entered, keyboard, Mode::Chat).expect("enter sequences");
             let entered = String::from_utf8(entered).expect("ANSI is UTF-8");
             assert!(entered.contains("\u{1b}[?1049h"), "{entered:?}");
             assert!(entered.contains("\u{1b}[?2004h"), "{entered:?}");
@@ -342,9 +346,29 @@ mod tests {
     }
 
     #[test]
+    fn standalone_selection_is_native_until_chat_and_restored_afterwards() {
+        for keyboard in [false, true] {
+            let mut screen = Vec::new();
+            enter_screen(&mut screen, keyboard, Mode::Standalone).unwrap();
+            leave_screen(&mut screen, keyboard).unwrap();
+            let output = String::from_utf8(screen).unwrap();
+            assert!(output.contains("?2004h"));
+            for code in [1000, 1002, 1003, 1006] {
+                assert!(!output.contains(&format!("?{code}h")));
+                assert!(output.contains(&format!("?{code}l")));
+            }
+            let mut chat = Vec::new();
+            enter_screen(&mut chat, keyboard, Mode::Chat).unwrap();
+            leave_screen(&mut chat, keyboard).unwrap();
+            let output = String::from_utf8(chat).unwrap();
+            assert!(output.find(ENABLE_MOUSE).unwrap() < output.find(DISABLE_MOUSE).unwrap());
+        }
+    }
+
+    #[test]
     fn all_motion_reporting_stays_off() {
         let mut entered = Vec::new();
-        enter_screen(&mut entered, true).expect("enter sequences");
+        enter_screen(&mut entered, true, Mode::Chat).expect("enter sequences");
         let entered = String::from_utf8(entered).expect("ANSI is UTF-8");
         // `1003` would report a bare hover; nothing in Smith consumes one.
         assert!(!entered.contains("?1003h"), "{entered:?}");
@@ -356,7 +380,7 @@ mod tests {
     #[test]
     fn keyboard_flags_are_pushed_on_the_alternate_screen_and_popped_before_leaving_it() {
         let mut entered = Vec::new();
-        enter_screen(&mut entered, true).expect("enter sequences");
+        enter_screen(&mut entered, true, Mode::Chat).expect("enter sequences");
         let entered = String::from_utf8(entered).expect("ANSI is UTF-8");
         // Disambiguation only: no release/repeat (2), alternate keys (4), or
         // all-keys-as-escapes (8) flags.
@@ -381,7 +405,7 @@ mod tests {
     #[test]
     fn an_unsupported_terminal_gets_neither_push_nor_pop() {
         let mut written = Vec::new();
-        enter_screen(&mut written, false).expect("enter sequences");
+        enter_screen(&mut written, false, Mode::Standalone).expect("enter sequences");
         leave_screen(&mut written, false).expect("leave sequences");
         let written = String::from_utf8(written).expect("ANSI is UTF-8");
         assert!(!written.contains("\u{1b}[>"), "{written:?}");

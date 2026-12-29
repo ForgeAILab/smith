@@ -205,6 +205,8 @@ max_output_tokens = 4096
                 .env("HOME", self.home.path())
                 .env("PATH", "/usr/bin:/bin")
                 .env("TERM", "xterm-256color")
+                // Keep post-save discovery for built-in HTTPS providers offline.
+                .env("HTTPS_PROXY", "http://127.0.0.1:9")
                 .env("TUI_TEST_BIN", env!("CARGO_BIN_EXE_smith"))
                 .env("ZAI_API_KEY", "test-only-no-network-key")
                 .env("OPENROUTER_API_KEY", "test-only-no-network-key"),
@@ -506,6 +508,9 @@ expect {
         "screen: {screen}\nstderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let (setup, chat) = screen.split_once("\x1b[?1049l").expect("setup restored");
+    assert!(!setup.contains("?1002h"));
+    assert!(chat.contains("?1002h") && chat.contains("?1002l"));
     assert!(screen.contains("zai/glm-5.3"), "{screen}");
     assert!(
         !screen.contains("Setup cancelled · nothing was written"),
@@ -650,6 +655,8 @@ expect {{
         "screen: {screen}\nstderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert!(!screen.contains("?1002h"));
+    assert!(screen.contains("warning:"), "{screen}");
     assert!(screen.contains("api_key"), "{screen}");
     assert!(screen.contains("[redacted]"), "{screen}");
     assert!(screen.contains("plaintext"), "{screen}");

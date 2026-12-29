@@ -916,7 +916,7 @@ pub(super) fn unquote_segment(segment: &str) -> String {
 ///
 /// The threshold grows with the length of the word so that `mdel` suggests
 /// `model` without a twenty-character key suggesting every other one.
-pub(super) fn nearest<'a>(candidate: &str, known: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub fn nearest<'a>(candidate: &str, known: impl Iterator<Item = &'a str>) -> Vec<String> {
     let budget = (candidate.chars().count() / 3).max(1);
     let mut scored: Vec<(usize, &str)> = known
         .map(|name| (distance(candidate, name), name))

@@ -45,8 +45,9 @@ mp4` to name it without sending the file.
   smith.configuration.model-discovery-and-da
 ily-synchronization · active · Smith configu
 ration reference, section "Model discovery a
-nd daily synchronization". authenticated `/m
-odels` listing.
+nd daily synchronization". metadata through
+GET <base_url>/models with the same bearer
+ key.
   smith.configuration.model-limits-and-reaso
 ning-controls · active · Smith configuration
  reference, section "Model limits and reason

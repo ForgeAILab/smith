@@ -160,8 +160,9 @@ Every listed entry starts its flow; an entry that cannot proceed says why.
 Labels and review text are derived from the values that will be written.
 `Esc` (or `Shift+Tab`) goes back one step with the previous non-secret
 provider name, endpoint, and model available for editing and the previous
-choice re-selected. Returning to a field invalidates any pending collision
-approval so changed values pass through review again. Secret input is never
+choice re-selected. A replacement prompt starts with `warning:` in the theme
+warning color; failures use `error:`. Returning to a field invalidates pending
+collision approval so changed values pass through review again. Secret input is never
 restored. `Esc` on the first step and `Ctrl+C` on any step cancel without
 writes and print `Setup cancelled · nothing was written`. ChatGPT sign-in
 chosen in setup is a setup step, so `Esc` returns to setup. A denied
@@ -170,9 +171,11 @@ option still available.
 
 Publication is transactional. Smith enrolls the reviewed credential, writes a
 same-directory atomic user-config edit, then exercises the shared runtime
-factory's derivation-only preflight. Failure restores the exact prior config
-bytes and prior credential. Preflight sends no provider request and constructs
-no session state. Only a successful automatic first-run continues into the
+factory's local preflight. Failure restores the exact prior config bytes and
+prior credential, except that a credential-only edit survives unrelated failures
+once the key can be read back. Smith warns with the reason and how to choose a
+model. After saving, a bounded provider listing refresh can warn but cannot
+undo the edit. Only a successful automatic first-run continues into the
 ordinary coding surface; explicit `smith setup` commands exit after success.
 
 `/connect` runs the same steps inside a session. The transcript, composer, and
@@ -351,12 +354,12 @@ switch) uses one box: title, an optional warning, a body that scrolls
 to its end with the arrow and page keys, `y` to accept, and `n` or Esc to
 cancel. Enter chooses neither.
 
-Smith enables button and drag reporting (`1000`/`1002`, SGR-encoded) and owns
-pointer selection itself. This is forced: mouse reporting is terminal-wide and
-all-or-nothing on the button, so asking for wheel notches also takes away the
-drag the terminal needs for its own selection, and no terminal protocol offers a
-wheel-only mode. Rather than trade one away, Smith paints the selection and
-writes it to the clipboard on release.
+Standalone setup and the `--resume` picker leave drags to the terminal. Only
+chat enables button and drag reporting (`1000`/`1002`, SGR-encoded) and owns
+pointer selection, including in `/connect`. A drag copies the rendered mask,
+never the underlying key. Mouse reporting is terminal-wide: receiving wheel
+notches also takes the drag away from the terminal. Smith paints the selection
+and writes it to the clipboard on release.
 
 Selection is screen-space — a rectangle of *rendered cells*, read back out of
 the frame buffer at copy time rather than mapped through word wrap and scroll

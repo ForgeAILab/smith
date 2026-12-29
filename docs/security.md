@@ -132,8 +132,10 @@ checked against each prepared invocation and fail closed on expansion.
 Preferred credentials are opaque Keychain/Secret Service or environment
 references. Plaintext `api_key` is an explicit no-prompt user-config option
 only; the file must be a regular, non-symlinked, current-user-owned mode-0600
-file. Setup masks input, renders `[redacted]`, and atomically restores config
-and credential state on failed preflight.
+file. Setup masks input and renders `[redacted]`. Failed preflight restores
+config and credential state unless the only edit was a credential and the
+failure was unrelated to storing or reading it. A model-listing failure after
+commit never rolls back a saved key.
 
 Resolved secret types do not implement revealing display/debug/serialization.
 Authorization-bearing header configuration is refused. Known secret literals

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::{
     ApplyOutcome, ConfigFile, ConfigReadiness, CredentialEnroller, CredentialEnrollmentError,
     CredentialRef, EffectCancellation, EnrollmentReceipt, FactoryError, HostSurface, Path,
@@ -5,13 +7,14 @@ use super::{
     prepare_user_config_edit, setup_keychain_reference, setup_plan,
 };
 
+const CANCELLED: &str = "Setup cancelled · nothing was written";
+
 pub(super) async fn apply_submission(
     context: &SetupContext,
     submission: SetupSubmission,
     allow_collisions: bool,
     cancellation: &EffectCancellation,
 ) -> ApplyOutcome {
-    const CANCELLED: &str = "Setup cancelled · nothing was written";
     if cancellation.requested() {
         return ApplyOutcome::Cancelled;
     }
@@ -31,10 +34,32 @@ pub(super) async fn apply_submission(
     if cancellation.requested() {
         return ApplyOutcome::Cancelled;
     }
+    let refresh = match &submission {
+        SetupSubmission::ChangeCredential { provider, .. } => {
+            Some((provider.clone(), context.selection.model.clone()))
+        }
+        SetupSubmission::AddProvider {
+            provider, model, ..
+        } => Some((provider.clone(), Some(model.clone()))),
+        SetupSubmission::QuickGlm { .. } => Some((
+            super::GLM_PROVIDER.into(),
+            Some(super::GLM_5_3.model.into()),
+        )),
+        _ => None,
+    };
+    let credential_only = matches!(submission, SetupSubmission::ChangeCredential { .. });
     let enroller = CredentialEnroller::new();
     let outcome =
         apply_submission_with(context, submission, allow_collisions, &enroller, || async {
-            let result = preflight(context).await;
+            let mut result = preflight(context).await;
+            // Model validation can fail before the factory ever reads a reference.
+            if credential_only
+                && matches!(result, Err((_, false)))
+                && let Some((provider, _)) = &refresh
+                && let Err(error) = verify_credential(&context.user_dir, provider).await
+            {
+                result = Err((error.to_string(), true));
+            }
             if cancellation.requested() {
                 Err((CANCELLED.to_owned(), false))
             } else {
@@ -42,10 +67,63 @@ pub(super) async fn apply_submission(
             }
         })
         .await;
-    match outcome {
-        ApplyOutcome::Failed { message, .. } if message == CANCELLED => ApplyOutcome::Cancelled,
-        outcome => outcome,
+    match (outcome, refresh) {
+        (ApplyOutcome::Failed { message, .. }, _) if message == CANCELLED => {
+            ApplyOutcome::Cancelled
+        }
+        (ApplyOutcome::Completed(reason), Some((provider, model))) => {
+            // Past the commit point: neither a timeout nor a rejected listing can roll back a key.
+            let listing = refresh_models(&context.user_dir, &provider, model.as_deref()).await;
+            let reasons = reason.into_iter().chain(listing).collect::<Vec<_>>();
+            ApplyOutcome::Completed((!reasons.is_empty()).then(|| {
+                format!(
+                    "warning: credential saved for {provider}. {}. \
+                 Choose a model with /model or run smith setup add-model --provider {provider}.",
+                    reasons.join(". ")
+                )
+            }))
+        }
+        (outcome, _) => outcome,
     }
+}
+
+async fn verify_credential(user_dir: &Path, provider: &str) -> Result<()> {
+    let file = std::fs::read_to_string(user_dir.join("config.toml"))?;
+    let section = ConfigFile::parse(&file)
+        .ok()
+        .and_then(|mut file| file.providers.remove(provider))
+        .ok_or_else(|| anyhow::anyhow!("could not read back the saved credential"))?;
+    if section.api_key.is_some_and(|key| !key.is_empty()) {
+        return Ok(());
+    }
+    let reference = CredentialRef::parse(section.credential.as_deref().unwrap_or_default())?;
+    let resolver = smith_config::credential::CredentialResolver::new(user_dir);
+    crate::model_sync::bounded_credential_lookup(
+        move || resolver.resolve_blocking(&reference),
+        Duration::from_secs(30),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn refresh_models(user_dir: &Path, provider: &str, model: Option<&str>) -> Option<String> {
+    let refresh = crate::model_sync::sync_one_provider(user_dir, provider, true);
+    let fresh = match tokio::time::timeout(Duration::from_secs(2), refresh).await {
+        Err(_) => return Some("Model refresh timed out".into()),
+        Ok(Err(error)) => return Some(format!("Model refresh failed: {error}")),
+        Ok(Ok(catalog)) => catalog?,
+    };
+    let model = model?;
+    let offered = &fresh.catalog.models;
+    if offered.contains_key(model) {
+        return None;
+    }
+    let mut message = format!("The configured model `{model}` is not in the refreshed list");
+    let similar = smith_config::resolve::nearest(model, offered.keys().map(String::as_str));
+    if !similar.is_empty() {
+        message.push_str(&format!(". Similar models: {}", similar.join(", ")));
+    }
+    Some(message)
 }
 
 /// A new default joins the user's profile cycle instead of replacing it.
@@ -86,6 +164,7 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<(), (String, bool)>>,
 {
+    let credential_only = matches!(submission, SetupSubmission::ChangeCredential { .. });
     let explicit_model = match &submission {
         SetupSubmission::AddModel {
             provider,
@@ -187,7 +266,11 @@ where
     match run_preflight().await {
         Ok(()) => {
             committed.accept();
-            ApplyOutcome::Completed
+            ApplyOutcome::Completed(None)
+        }
+        Err((message, false)) if credential_only && message != CANCELLED => {
+            committed.accept();
+            ApplyOutcome::Completed(Some(message))
         }
         Err((message, authentication)) => {
             let rollback = committed.rollback();
@@ -281,6 +364,12 @@ fn append_cleanup(mut message: String, cleanup: Option<impl std::fmt::Display>) 
 async fn preflight(context: &SetupContext) -> Result<(), (String, bool)> {
     let request = crate::plugins::with_known_plugins(
         ResolveRequest::for_project(&context.project)
+            .with_home_dir(
+                context
+                    .user_dir
+                    .parent()
+                    .expect("setup has a user directory"),
+            )
             .with_catalog(context.catalog.clone())
             .with_known_modules(crate::modules::known_modules())
             .with_env(std::env::vars())

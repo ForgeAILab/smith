@@ -22,5 +22,6 @@ pub use load::{
 };
 pub use plugins::{PluginSelection, resolve_plugin_selection};
 pub use provenance::*;
+pub use provider::nearest;
 pub use types::*;
 pub use vision::image_input;

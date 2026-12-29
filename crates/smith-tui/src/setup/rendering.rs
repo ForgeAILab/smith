@@ -357,7 +357,13 @@ fn setup_content_rows(app: &SetupApp, width: u16, theme: Theme) -> Vec<Line<'sta
             "Replace the listed values? Press Enter again to confirm or Esc to go back."
         };
         lines.push(Line::default());
-        lines.extend(indented_words(prompt, width, 2, Tone::Default, theme));
+        lines.extend(indented_words(
+            &format!("warning: {prompt}"),
+            width,
+            2,
+            Tone::Warning,
+            theme,
+        ));
     }
     crate::render::wrap::wrap_lines(&lines, width)
 }

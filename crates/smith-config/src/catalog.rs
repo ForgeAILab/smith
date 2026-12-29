@@ -445,6 +445,19 @@ pub enum CatalogModality {
     Document,
 }
 
+/// Which deployments speak the bearer-authenticated OpenAI `/models` protocol.
+/// Responses discovery is for custom endpoints, not built-in deployments or logins.
+pub fn supports_model_listing(kind: &str, base_url: Option<&str>) -> bool {
+    kind == KIND_OPENAI_COMPATIBLE
+        || kind == KIND_OPENAI_RESPONSES
+            && base_url.and_then(normalized_endpoint).is_some_and(|url| {
+                !matches!(
+                    url.as_str(),
+                    OPENAI_ENDPOINT | XAI_CATALOG_ENDPOINT | crate::setup::CHATGPT_ENDPOINT
+                )
+            })
+}
+
 /// Returns the supported Models.dev provider for an exact normalized binding.
 ///
 /// The local provider name is deliberately absent: aliases remain local, and
