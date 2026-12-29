@@ -776,7 +776,7 @@ expect {
 }
 send -- "\r"
 expect {
-    # The collision review scrolls; its warning is below the first viewport.
+    # The collision review scrolls; its confirmation is below the first viewport.
     -exact "existing values to replace:" {}
     timeout { exit 124 }
     eof { exit 125 }

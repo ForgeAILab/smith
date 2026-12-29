@@ -305,7 +305,7 @@ fn embedded_review_scrolls_inside_the_session_pane() {
             assert!(text.contains(expected), "{text}");
         }
         // The merged review now follows its collision preview with Writes and
-        // the warning. Its last preview row must be reachable within the pane.
+        // the confirmation. Its last preview row must be reachable within the pane.
         assert!(saw_review_end, "{text}");
         let scroll = review.review_scroll.get();
         assert_eq!(scroll.offset, scroll.limit);
@@ -570,7 +570,7 @@ fn setup_review_scrolls_to_the_last_wrapped_row_with_fixed_footer_keys() {
                 let initial_scroll = app.review_scroll.get();
                 assert!(initial_scroll.limit > 0, "{initial}");
                 assert!(initial.contains("↑↓/PgUp/PgDn review · 1/"), "{initial}");
-                let error = app.error.clone();
+                assert!(app.error.is_none());
                 app.on_key(key(down));
                 let expected = if down == KeyCode::Down {
                     1
@@ -593,7 +593,7 @@ fn setup_review_scrolls_to_the_last_wrapped_row_with_fixed_footer_keys() {
                 let last = render_setup(&app, width, height);
                 let scroll = app.review_scroll.get();
                 assert_eq!(scroll.offset, scroll.limit);
-                assert_eq!(app.error, error, "scrolling must preserve merge warnings");
+                assert!(app.error.is_none());
                 assert!(
                     last.split_whitespace()
                         .collect::<Vec<_>>()
@@ -603,7 +603,9 @@ fn setup_review_scrolls_to_the_last_wrapped_row_with_fixed_footer_keys() {
                 );
                 if collisions {
                     assert!(last.contains("merge-final"), "{last}");
-                    assert!(last.contains("only those values."), "{last}");
+                    let prompt = last.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(prompt.contains("Replace the listed values? Press Enter again to confirm or Esc to go back."), "{last}");
+                    assert!(!last.contains("error:"), "{last}");
                 }
                 assert!(last.contains(&format!("{}/{}", scroll.limit + 1, scroll.limit + 1)));
                 app.on_key(key(KeyCode::PageUp));

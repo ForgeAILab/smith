@@ -20,6 +20,11 @@ prompts, so tell the user to run it.
 | A model on a custom endpoint | `smith setup add-model --provider <name>` |
 | New or rotated key | `smith setup credential --provider <name>` |
 
+If setup would replace a saved credential or other values, it shows the
+changes and asks for confirmation. Press Enter again to replace the listed
+values or Esc to go back without writing. In `/connect`, choose **Replace
+these values** or **Go back** instead.
+
 `/connect` and `/disconnect` work only while Smith is idle. They keep the
 session going.
 

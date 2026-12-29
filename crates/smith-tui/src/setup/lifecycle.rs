@@ -210,14 +210,7 @@ impl SetupApp {
         self.collision_preview = Some(bound(preview.into(), 8_192));
         self.review_scroll.set(ReviewScroll::default());
         self.allow_collisions = true;
-        self.error = Some(
-            if self.is_connection() {
-                "Existing values differ. Review the additional lines, then choose Replace these values to replace only those values."
-            } else {
-                "Existing values differ. Review the additional lines, then press Enter again to replace only those values."
-            }
-            .into(),
-        );
+        self.error = None;
         self.step = Step::Review;
         self.configure_picker();
     }

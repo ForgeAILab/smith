@@ -399,6 +399,8 @@ read-only children, with the same path approvals as `read`.
 
 - `{"path":"clip.mp4"}` gives duration, display dimensions, whether there is
   a sound track, and an overview of 12 frames. Sound is not sent.
+- `{"path":"clip.mp4","fps":1,"size":160}` surveys a 16:9 clip at one frame
+  per second. One minute fits on two sheets and three minutes on four.
 - `{"path":"clip.mp4","start":5,"end":7,"fps":10,"size":480}` takes a
   closer look from 5 seconds up to, but not including, 7. Without `fps`,
   the overview spans the requested range. `size` is the longer side of
@@ -414,12 +416,12 @@ Smith lists the strongest 40 in time order and notes any omissions. If the
 scan hits its 15-second or 65,536-frame limit, use the reported time to
 continue the scan.
 
-Each image holds up to 12 frames in reading order. The accompanying text
-lists their actual timestamps; short or low-rate clips can have fewer
-frames. Larger frames may need more sheets to fit the serving provider.
-A call returns at most four sheets (48 frames); use the reported `start`
-for the next call if the result stops early. For a timeout, ask for a
-shorter range.
+The text lists actual timestamps in reading order, left to right then down.
+At the default `size` or larger, each sheet holds up to 12 frames. Smaller
+frames fit up to 48 per sheet within a 1536-pixel long edge, including in
+an overview. Short clips and provider limits can reduce these counts. A
+call returns at most four sheets (192 frames). Use the reported `start` to
+continue if the result stops early. For a timeout, ask for a shorter range.
 
 ## Vision model for text-only agents
 

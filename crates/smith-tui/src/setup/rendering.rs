@@ -348,6 +348,16 @@ fn setup_content_rows(app: &SetupApp, width: u16, theme: Theme) -> Vec<Line<'sta
             Tone::Danger,
             theme,
         ));
+    } else if app.step == Step::Review && app.collision_preview.is_some() {
+        let prompt = if app.review_picker().is_some() {
+            "Replace the listed values?"
+        } else if app.action == Some(SetupAction::ChangeCredential) {
+            "Replace the saved credential? Press Enter again to confirm or Esc to go back."
+        } else {
+            "Replace the listed values? Press Enter again to confirm or Esc to go back."
+        };
+        lines.push(Line::default());
+        lines.extend(indented_words(prompt, width, 2, Tone::Default, theme));
     }
     crate::render::wrap::wrap_lines(&lines, width)
 }

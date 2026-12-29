@@ -646,6 +646,59 @@ fn narrow_validation_keeps_field_error_and_navigation_visible() {
 }
 
 #[test]
+fn credential_replacement_is_a_plain_question_until_confirmed() {
+    let mut app = setup_app(
+        SetupMode::Credential {
+            provider: "router".into(),
+        },
+        Vec::new(),
+        Vec::new(),
+    );
+    choose(&mut app, "keychain");
+    app.on_paste("sk-render-never");
+    app.on_key(key(KeyCode::Enter));
+    assert!(!render_setup(&app, 100, 24).contains("Replace the saved credential?"));
+    assert!(matches!(
+        app.on_key(key(KeyCode::Enter)),
+        SetupEffect::Submit {
+            allow_collisions: false,
+            ..
+        }
+    ));
+    app.review_collisions("~ credential: [redacted] -> [redacted]");
+    let theme = Theme::new();
+    let buffer = render_setup_buffer(&app, 100, 24, theme);
+    let screen = setup_screen(&buffer);
+    let prompt = "Replace the saved credential? Press Enter again to confirm or Esc to go back.";
+    assert!(app.error.is_none());
+    assert!(!screen.contains("error:") && !screen.contains("sk-render-never"));
+    let row = screen
+        .lines()
+        .position(|line| line.contains(prompt))
+        .expect("replacement prompt");
+    assert_eq!(buffer[(2, row as u16)].symbol(), "R");
+    assert_ne!(
+        Some(buffer[(2, row as u16)].fg),
+        theme.style(Tone::Danger).fg
+    );
+    assert!(matches!(
+        app.on_key(key(KeyCode::Enter)),
+        SetupEffect::Submit {
+            allow_collisions: true,
+            ..
+        }
+    ));
+    assert!(!render_setup(&app, 100, 24).contains(prompt));
+    app.fail("Could not save the settings", false);
+    let failed = render_setup(&app, 100, 24);
+    assert!(
+        failed.contains("error: Could not save the settings"),
+        "{failed}"
+    );
+    assert!(!failed.contains(prompt));
+}
+
+#[test]
 fn masked_input_and_collision_retry_remain_secret_free() {
     let secret = "sk-render-never";
     let mut masked = setup_app(SetupMode::FirstRun, Vec::new(), Vec::new());
@@ -808,6 +861,14 @@ fn a_connection_collision_is_a_numbered_choice() {
     app.review_collisions("~ default_profile: \"code\" -> \"gemini\"");
     assert_eq!(app.step, Step::Review);
     let rendered = render_embedded(&app, 100, 30);
+    assert!(
+        rendered.contains("Replace the listed values?"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("error:") && !rendered.contains("Press Enter again"),
+        "{rendered}"
+    );
     assert!(rendered.contains("1. Replace these values"), "{rendered}");
     assert!(rendered.contains("2. Go back"), "{rendered}");
     assert!(rendered.contains("default_profile"), "{rendered}");
@@ -839,7 +900,7 @@ fn a_connection_collision_is_a_numbered_choice() {
         }
     ));
     let saving = render_embedded(&app, 100, 30);
-    assert!(!saving.contains("Existing values differ"), "{saving}");
+    assert!(!saving.contains("Replace the listed values?"), "{saving}");
     assert!(!saving.contains("Replace these values"), "{saving}");
 }
 
