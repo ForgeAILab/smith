@@ -10,6 +10,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Tests only: an unoptimized build gives single functions frames of up to
+  # 600 KB, and a session start nests several. The optimized program needs
+  # less than 256 KiB.
+  RUST_MIN_STACK: 8388608
 
 jobs:
   smith:

@@ -296,14 +296,14 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         vision_accounting.clone(),
     ))
     .await?;
-    let child_profile_routes = provider::prepare_child_profile_routes(
+    let child_profile_routes = Box::pin(provider::prepare_child_profile_routes(
         &request,
         prompt.project_instructions.as_ref(),
         session_history.clone(),
         vision_accounting.clone(),
-    )
+    ))
     .await?;
-    let advisor_route = provider::prepare_advisor_route(&request).await?;
+    let advisor_route = Box::pin(provider::prepare_advisor_route(&request)).await?;
     // Built from the exact same routes `SmithChildFactory.profile_routes`
     // resolves below, so the model-facing `agent` tool can never advertise or
     // accept a profile name the factory would fail to route.

@@ -1080,7 +1080,9 @@ pub use provider::{request_credential_env_vars, resolved_credential_env_vars};
 )]
 pub async fn build_request(request: RuntimeRequest) -> Result<SmithRuntime, FactoryError> {
     let harness = crate::harness::resolve(crate::harness::HarnessSpec::trusted(request))?;
-    build(harness).await
+    // A session start nests its largest futures. Boxed, they do not have to
+    // fit on the 2 MiB stack of a worker or test thread in a debug build.
+    Box::pin(build(harness)).await
 }
 
 #[cfg(test)]

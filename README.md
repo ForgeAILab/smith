@@ -198,7 +198,7 @@ cargo run -p smith-cli -- setup                   # guided provider/model setup
 cargo run -p smith-cli -- -p "explain this repo" # one headless turn
 cargo run -p smith-cli -- sessions list
 cargo run -p smith-cli -- config explain model
-cargo test --workspace
+RUST_MIN_STACK=8388608 cargo test --workspace   # debug builds need deep stacks
 cargo clippy --workspace --all-targets
 ```
 

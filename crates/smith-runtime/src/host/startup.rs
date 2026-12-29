@@ -260,7 +260,7 @@ pub async fn start_with_modules(
         crate::harness::HarnessSpec::with_module,
     );
     let harness = crate::harness::resolve(spec).map_err(FactoryError::from)?;
-    let runtime = crate::factory::build(harness).await?;
+    let runtime = Box::pin(crate::factory::build(harness)).await?;
 
     // Probe existence before creating the lifecycle lock file. The reads are
     // atomic and side-effect free; an arbitrary missing resume id must not
