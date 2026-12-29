@@ -18,6 +18,17 @@ One call SHALL stay within fixed limits for pictures, bytes and seconds of sound
 When the requested range exceeds them, the result SHALL say which part it covers and
 how to ask for the rest.
 
+Independently of sheet sampling, Smith SHALL scan every frame of the requested
+range (the whole clip by default), streaming at 160×90 without retaining the
+frames. For each adjacent pair the score SHALL be the largest absolute change
+in any RGB channel mean across corresponding 10×10 blocks. A sudden change
+requires a score of at least 6 on a 0–255 scale and at least three times the
+median neighboring score within one second on either side, plus 3. Detections
+less than 0.1 seconds apart MAY be merged. Times MUST come from the actual
+frame timestamps. The scan SHALL stop within 15 seconds. The tool description
+SHALL direct the model to take an overview, then inspect short ranges around
+listed changes or events the user asked about.
+
 #### Scenario: Overview, then a closer look
 
 - **GIVEN** a three-minute clip
@@ -26,6 +37,22 @@ how to ask for the rest.
   over the whole clip on one sheet, each with its time
 - **AND** a second call for two seconds at 10 frames per second returns 20 frames on
   two sheets
+
+#### Scenario: Find a brief event between samples
+
+- **GIVEN** a clip with steady motion, captions, a brief flash and a change of color
+- **WHEN** the agent asks for an overview or a range
+- **THEN** it gets one `Sudden changes (s):` line with absolute times to two decimals
+  for abrupt events, including those between sampled frames, but not steady motion
+- **AND** when no changes stand out, the line is omitted
+
+#### Scenario: Limit the change report
+
+- **GIVEN** more than 40 sudden changes in the requested range
+- **WHEN** the agent calls `video_view`
+- **THEN** only the strongest 40 are listed, in time order, with notice of omissions
+- **AND** if the scan stops early the result gives the time reached, without
+  discarding the sheets
 
 #### Scenario: Plan mode
 

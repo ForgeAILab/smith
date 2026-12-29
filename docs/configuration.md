@@ -404,6 +404,16 @@ read-only children, with the same path approvals as `read`.
   the overview spans the requested range. `size` is the longer side of
   one frame in pixels (default 320, range 1–2048).
 
+Start with the overview, then inspect short ranges around the listed changes
+or the event you care about. `Sudden changes (s)` lists likely cuts, new
+captions, flashes or color changes at their absolute times. It scans every
+frame in the requested range, even between samples or beyond the sheet limit.
+These are leads, not a complete event list: gradual or very small changes may
+not stand out from nearby motion. If none stand out, there is no change line.
+Smith lists the strongest 40 in time order and notes any omissions. If the
+scan hits its 15-second or 65,536-frame limit, use the reported time to
+continue the scan.
+
 Each image holds up to 12 frames in reading order. The accompanying text
 lists their actual timestamps; short or low-rate clips can have fewer
 frames. Larger frames may need more sheets to fit the serving provider.

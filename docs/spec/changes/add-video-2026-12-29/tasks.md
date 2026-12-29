@@ -10,6 +10,8 @@ completed_at:
 - [x] 1.2 `video_view` in the read-only tool set, with limits for frames, bytes and time
 - [x] 1.3 Finding it: keywords, the refusal of `read`, `@clip.mp4`
 - [x] 1.4 The tool row, docs, and tests
+- [x] 1.5 List sudden visual changes from a bounded, all-frame color scan; guide
+  follow-up ranges, test the detector and measure a three-minute 1080p overview
 
 ## 2. Sound
 

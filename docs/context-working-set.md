@@ -39,7 +39,8 @@ only the text after that first tab, including any spaces or tabs that follow it.
 `video_view` packs up to 12 timestamped frames into one image. Each sheet
 counts as **one** image in `context.inline_images`, so a default overview
 uses one slot and even a 48-frame result uses at most four. Higher `size`
-values can cost more image tokens and fit fewer frames per sheet.
+values can cost more image tokens and fit fewer frames per sheet. The sudden
+change scan adds up to 40 timestamps as text, not additional images.
 
 Automatic child deliveries and `agent wait` use a 4 KiB report cut-off,
 bounded by `context.tool_output_inline_bytes` or

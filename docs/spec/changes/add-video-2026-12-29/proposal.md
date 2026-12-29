@@ -26,6 +26,11 @@ What was measured on 2026-12-29:
 - Codex does the same with a plugin that uploads the file to OpenAI. It works from
   Smith too, but its README marks it as internal, so Smith does not use it.
 
+A later live test asked for every caption and unusual event in three minutes.
+GPT-6.3 and 6.1 timed out after 45 and 23 calls respectively. The shell workflow
+first measured where the picture changed. Give the model those times directly
+so it can inspect short ranges instead of stepping through the whole video.
+
 ## What Changes
 
 - **One cutter.** Smith cuts frames and sound out of a local video with the
@@ -39,6 +44,9 @@ What was measured on 2026-12-29:
 - **Frames come as sheets.** Smith keeps only the 10 newest pictures of a
   conversation in a request, so 40 single frames would lose 30. A sheet of up to 12
   frames is one picture, and the text beside it gives the time of each frame.
+- **Notice short events.** Scan the requested range locally for sudden changes in
+  small blocks of color. Return up to 40 timestamps, not more images. The scan
+  has its own 15-second deadline and reports how far it got if cut short.
 - agent-runtime learns to carry sound in messages and tool results.
 
 ## Not Included

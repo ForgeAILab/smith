@@ -78,6 +78,28 @@ fn seconds(time: f64) -> String {
         .to_owned()
 }
 
+fn append_changes(text: &mut String, changes: &video::Changes) {
+    if !changes.times.is_empty() {
+        let times = changes
+            .times
+            .iter()
+            .map(|t| format!("{t:.2}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(&format!("\nSudden changes (s): {times}"));
+        if changes.total > changes.times.len() {
+            text.push_str(&format!(
+                " (strongest {} of {})",
+                changes.times.len(),
+                changes.total
+            ));
+        }
+    }
+    if let Some(until) = changes.stopped_at {
+        text.push_str(&format!("\nChanges searched only through {until:.2}s."));
+    }
+}
+
 fn outcome(path: String, overview: Overview, start: f64) -> ToolOutcome {
     let clip = overview.clip;
     let sound = if clip.sound {
@@ -86,11 +108,13 @@ fn outcome(path: String, overview: Overview, start: f64) -> ToolOutcome {
         "no"
     };
     let mut text = format!(
-        "{}s · {}×{} · sound: {sound}\nFrame times (s), left to right then down:",
+        "{}s · {}×{} · sound: {sound}",
         seconds(clip.duration),
         clip.width,
         clip.height
     );
+    append_changes(&mut text, &overview.changes);
+    text.push_str("\nFrame times (s), left to right then down:");
     let mut parts = Vec::new();
     for (i, sheet) in overview.sheets.into_iter().enumerate() {
         let times = sheet
@@ -112,7 +136,7 @@ fn outcome(path: String, overview: Overview, start: f64) -> ToolOutcome {
     }
     if let Some(next) = overview.resume {
         let next = seconds(next);
-        text.push_str(&format!("\nLimit reached: covered {}–{next}s. Continue with video_view start={next} and the same other options.", seconds(start)));
+        text.push_str(&format!("\nLimit reached: frames cover {}–{next}s. Continue with video_view start={next} and the same other options.", seconds(start)));
     }
     parts.push(ContentPart::text(text));
     ToolOutcome {
@@ -127,8 +151,8 @@ impl Tool for VideoViewTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             NAME,
-            "View local video. Start with path (12 frames), then a short start–end range \
-             (seconds) at higher fps. size: long edge in px.",
+            "Video: overview first, then short ranges around listed changes or requested events. \
+             start/end: seconds; size: long edge px.",
             json!({
                 "type": "object",
                 "properties": {
@@ -176,12 +200,27 @@ impl Tool for VideoViewTool {
         let display = display_path(ctx, &path);
         let workspace = project_workspace(ctx)?.clone();
         let work = async {
-            let file = tokio::task::spawn_blocking(move || workspace.open_read(&path))
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or("Cannot open video. Check the path and choose a readable local file.")?;
-            video::cut(file, options, self.image_limits.clone()).await
+            let (file, scan) = tokio::task::spawn_blocking(move || {
+                // dup/try_clone shares the seek position on macOS. Open both
+                // through the capability and reject a swap between the opens.
+                let file = workspace.open_read(&path).ok()?;
+                let scan = workspace.open_read(&path).ok()?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let a = file.metadata().ok()?;
+                    let b = scan.metadata().ok()?;
+                    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+                        return None;
+                    }
+                }
+                Some((file, scan))
+            })
+            .await
+            .ok()
+            .flatten()
+            .ok_or("Cannot open video. Check the path and choose a readable local file.")?;
+            video::cut(file, scan, options, self.image_limits.clone()).await
         };
         let ms = ctx
             .deadline
@@ -402,6 +441,85 @@ mod tests {
                 text.contains("sound: no") && text.ends_with(expected),
                 "{text}"
             );
+        }
+    }
+
+    #[test]
+    fn change_report_omits_empty_lists_and_distinguishes_limits() {
+        let mut text = String::new();
+        let mut changes = video::Changes {
+            times: vec![],
+            total: 0,
+            stopped_at: None,
+        };
+        append_changes(&mut text, &changes);
+        assert!(text.is_empty());
+        changes.times = (0..40).map(|n| f64::from(n) + 0.1251).collect();
+        changes.total = 42;
+        changes.stopped_at = Some(50.3451);
+        append_changes(&mut text, &changes);
+        assert_eq!(text.trim().lines().count(), 2);
+        assert!(text.contains("Sudden changes (s): 0.13, 1.13"));
+        assert!(
+            text.ends_with("39.13 (strongest 40 of 42)\nChanges searched only through 50.35s.")
+        );
+    }
+
+    #[tokio::test]
+    async fn lavfi_finds_brief_events_not_constant_motion() {
+        if !installed() {
+            return;
+        }
+        let (dir, ctx) = project();
+        // Draw HI without depending on fonts or the optional drawtext filter.
+        // A square moves two pixels per frame and changes between colors of
+        // nearly identical luma (dark red and blue). A VFR gap before the
+        // ten-frame flash shifts it 100 ms later than its frame index suggests.
+        let filter = "[0][1]overlay=x='abs(mod(n*2,280)-140)':y=60,\
+            drawbox=x=20:y=10:w=10:h=30:t=fill:c=white:enable='between(n,30,59)',\
+            drawbox=x=30:y=20:w=10:h=10:t=fill:c=white:enable='between(n,30,59)',\
+            drawbox=x=40:y=10:w=10:h=30:t=fill:c=white:enable='between(n,30,59)',\
+            drawbox=x=60:y=10:w=10:h=30:t=fill:c=white:enable='between(n,30,59)',\
+            drawbox=c=white:t=fill:enable='between(n,90,99)',\
+            setpts='PTS+if(gte(N,75),3,0)'";
+        let status = Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error"])
+            .args(["-f", "lavfi", "-i", "color=gray:s=160x90:r=30:d=6"])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "color=0x610000:s=20x20:r=30:d=6,drawbox=c=blue:t=fill:enable='gte(n,135)'",
+            ])
+            .args([
+                "-filter_complex",
+                filter,
+                "-fps_mode",
+                "vfr",
+                "-c:v",
+                "ffv1",
+            ])
+            .arg(dir.path().join("events.mkv"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        for (args, expected) in [
+            (
+                json!({"path":"events.mkv"}),
+                Some("Sudden changes (s): 1.00, 2.00, 3.10, 3.43, 4.60"),
+            ),
+            // The sheets stop after 48 frames. The scan still reaches 4.6 s.
+            (
+                json!({"path":"events.mkv", "start":2.5, "end":5, "fps":30}),
+                Some("Sudden changes (s): 3.10, 3.43, 4.60"),
+            ),
+            (json!({"path":"events.mkv", "end":0.9}), None),
+        ] {
+            let view = call(&crate::read_only(), NAME, args, &ctx).await.unwrap();
+            let text = text_of(&view);
+            assert!(!view.is_error && !text.contains("searched only"), "{text}");
+            let line = text.lines().find(|line| line.starts_with("Sudden changes"));
+            assert_eq!(line, expected, "{text}");
         }
     }
 

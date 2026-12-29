@@ -52,11 +52,14 @@ invocation gets a process group, deadline, bounded output, and group
 cancellation.
 
 `video_view` is a filesystem read, not shell access. Smith runs the installed
-`ffprobe` and `ffmpeg` directly on the same read-only handle via `/dev/fd/0`.
+`ffprobe` and `ffmpeg` directly via `/dev/fd/0`. The sheet decoder and the
+change scan need independent seek positions. Smith opens both handles through
+the same workspace capability and checks that they refer to the same file.
 Only the file protocol and a fixed set of video containers are allowed, not
 playlists. Decoder output goes through bounded pipes, with a 60-second call
-limit and cancellation. Smith writes no frames to disk and sends the model
-only the prepared sheets and a text description, never the video file.
+limit and cancellation. The parallel change scan stops after 15 seconds and
+streams block means without retaining frames. Smith writes no frames to disk
+and sends the model only the prepared sheets and text, never the video file.
 
 An approval shows the exact resource, material arguments or patch, typed
 permissions, broad-authority warnings, fingerprint, and deadline. `y`/`a`

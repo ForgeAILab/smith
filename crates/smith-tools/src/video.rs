@@ -5,11 +5,12 @@ use std::fs::File;
 use std::io::Seek;
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
 use image::{GenericImage, ImageBuffer, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+use tokio::process::{Child, Command};
 
 use crate::image_preparation::{fitted_dimensions, image_fits};
 use crate::{ImageLimits, prepare_image};
@@ -25,7 +26,8 @@ const MAX_RAW: usize = 108 * 1024 * 1024; // four 3072² RGB sheets
 const MAX_JPEG: usize = 3_500_000;
 const MAX_SHEETS: usize = 4;
 const PER_SHEET: usize = 12;
-const US: f64 = 1_000_000.0;
+const SECOND: u64 = 1_000_000;
+const US: f64 = SECOND as f64;
 const BROKEN: &str = "Cannot decode video. Check the file or export it as a self-contained MP4.";
 const SMALLER: &str = "Video exceeds image limits. Retry with a smaller size.";
 const INSTALL: &str = "Missing ffmpeg or ffprobe. Install FFmpeg (brew install ffmpeg or apt install ffmpeg) on PATH.";
@@ -74,6 +76,7 @@ pub(crate) struct Overview {
     pub clip: Clip,
     pub sheets: Vec<Sheet>,
     pub resume: Option<f64>,
+    pub changes: Changes,
 }
 
 async fn bounded(pipe: impl AsyncRead + Unpin, max: usize) -> Result<Vec<u8>> {
@@ -88,13 +91,7 @@ async fn bounded(pipe: impl AsyncRead + Unpin, max: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-async fn run(
-    file: File,
-    program: &str,
-    before: &[&str],
-    after: &[&str],
-    max: usize,
-) -> Result<(Vec<u8>, Vec<u8>)> {
+fn spawn(file: File, program: &str, before: &[&str], after: &[&str]) -> Result<Child> {
     // No inherited FFREPORT (would create a log), credentials or project-relative executables.
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::env::split_paths(&path).filter(|p| p.is_absolute()))
@@ -102,7 +99,7 @@ async fn run(
     if path.is_empty() {
         return Err(INSTALL);
     }
-    let mut child = Command::new(program)
+    Command::new(program)
         .env_clear()
         .env("PATH", path)
         .args(before)
@@ -122,7 +119,10 @@ async fn run(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| INSTALL)?;
+        .map_err(|_| INSTALL)
+}
+
+async fn run(mut child: Child, max: usize) -> Result<(Vec<u8>, Vec<u8>)> {
     // Drain both pipes concurrently. Any error, timeout or dropped call also
     // drops the child, even if the decoder has filled the other pipe.
     let (bytes, log, status) = tokio::try_join!(
@@ -228,20 +228,175 @@ impl Samples {
     }
 }
 
+// Both filters use AVTB, so the integer pts is an absolute microsecond time.
+fn timestamp(line: &str) -> Option<u64> {
+    line.strip_prefix("[Parsed_showinfo_")?
+        .split_once(" pts:")?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
 fn timestamps(log: &[u8]) -> Vec<f64> {
     String::from_utf8_lossy(log)
         .lines()
-        .filter(|line| line.starts_with("[Parsed_showinfo_"))
-        .filter_map(|line| {
-            line.split_once(" pts:")?
-                .1
-                .split_whitespace()
-                .next()?
-                .parse::<u64>()
-                .ok()
-        })
+        .filter_map(timestamp)
         .map(|pts| pts as f64 / US)
         .collect()
+}
+
+const MAX_CHANGES: usize = 40;
+const SCAN_FRAMES: usize = 65_536;
+const SCAN_TIME: Duration = Duration::from_secs(15);
+
+pub(crate) struct Changes {
+    pub times: Vec<f64>,
+    pub total: usize,
+    pub stopped_at: Option<f64>,
+}
+
+// Each of the three planes contains one mean per 10×10 block. Do not
+// average the differences across channels: equal-luma changes matter too.
+const BLOCKS: usize = 16 * 9 * 3;
+fn difference(previous: &[u8; BLOCKS], current: &[u8; BLOCKS]) -> u8 {
+    previous
+        .iter()
+        .zip(current)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0)
+}
+
+// Twice the median preserves the half step for even-sized neighborhoods.
+fn twice_median(counts: &[usize; 256], len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let mut seen = 0;
+    let mut lower = 0;
+    for (value, count) in counts.iter().enumerate() {
+        if seen <= (len - 1) / 2 {
+            lower = value;
+        }
+        seen += count;
+        if seen > len / 2 {
+            return lower + value;
+        }
+    }
+    unreachable!("histogram length mismatch")
+}
+
+fn detect(pts: &[u64], scores: &[u8], stopped_at: Option<f64>) -> Changes {
+    // Slide a histogram over real time, not frame indices. Even a burst of
+    // thousands of frames in a second costs constant work per frame.
+    let mut counts = [0; 256];
+    let (mut left, mut right) = (0, 0);
+    let mut peaks: Vec<(u64, u8)> = Vec::new();
+    for (&time, &score) in pts.iter().zip(scores) {
+        while right < pts.len() && pts[right] <= time.saturating_add(SECOND) {
+            counts[scores[right] as usize] += 1;
+            right += 1;
+        }
+        while pts[left] < time.saturating_sub(SECOND) {
+            counts[scores[left] as usize] -= 1;
+            left += 1;
+        }
+        if score < 6 {
+            continue;
+        }
+        counts[score as usize] -= 1;
+        let median_twice = twice_median(&counts, right - left - 1);
+        counts[score as usize] += 1;
+        if 2 * usize::from(score) < 3 * median_twice + 6 {
+            continue;
+        }
+        if let Some(last) = peaks.last_mut().filter(|last| time - last.0 < SECOND / 10) {
+            if score > last.1 {
+                *last = (time, score);
+            }
+        } else {
+            peaks.push((time, score));
+        }
+    }
+    let total = peaks.len();
+    if total > MAX_CHANGES {
+        peaks.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
+        peaks.truncate(MAX_CHANGES);
+        peaks.sort_unstable_by_key(|&(time, _)| time);
+    }
+    Changes {
+        times: peaks.into_iter().map(|(t, _)| t as f64 / US).collect(),
+        total,
+        stopped_at,
+    }
+}
+
+async fn scan(file: File, start: f64, end: f64, stream: u64) -> Result<Changes> {
+    // Area sampling avoids aliasing smooth motion into sudden jumps. A second
+    // exact 10:1 area reduction averages each block in planar RGB before the
+    // pipe. Keep only two 432-byte grids plus scalar scores and timestamps.
+    let filter = format!(
+        "settb=AVTB,trim=start_pts={:.0}:end_pts={:.0},\
+        scale=160:90:flags=area,format=gbrp,scale=16:9:flags=area,showinfo=checksum=0",
+        start * US,
+        end * US
+    );
+    let mut child = decoder(file, start, end, stream, &filter, SCAN_FRAMES + 1, "gbrp")?;
+    let mut frames = BufReader::new(child.stdout.take().ok_or(BROKEN)?);
+    let log = child.stderr.take().ok_or(BROKEN)?.take(32 * 1024 * 1024);
+    let mut lines = BufReader::new(log).lines();
+    let mut pts = Vec::new();
+    let mut scores = Vec::new();
+    // Read independently: stdout may buffer several grids while showinfo
+    // is already logging the next timestamp. Only use complete pairs.
+    let read = async {
+        tokio::try_join!(
+            async {
+                let (mut prev, mut next) = ([0; BLOCKS], [0; BLOCKS]);
+                for i in 0..=SCAN_FRAMES {
+                    if frames.fill_buf().await?.is_empty() {
+                        break;
+                    }
+                    frames.read_exact(&mut next).await?;
+                    if i != 0 {
+                        scores.push(difference(&prev, &next));
+                    }
+                    std::mem::swap(&mut prev, &mut next);
+                }
+                Ok::<_, std::io::Error>(())
+            },
+            async {
+                while let Some(line) = lines.next_line().await? {
+                    if let Some(time) = timestamp(&line) {
+                        if pts.last().is_some_and(|&previous| time < previous)
+                            || pts.len() > SCAN_FRAMES
+                        {
+                            return Err(std::io::ErrorKind::InvalidData.into());
+                        }
+                        pts.push(time);
+                    }
+                }
+                Ok(())
+            },
+            child.wait()
+        )
+    };
+    let complete = matches!(tokio::time::timeout(SCAN_TIME, read).await, Ok(Ok((_, _, status))) if status.success());
+    drop(child); // kill_on_drop on timeout or a pipe error
+    Ok(finish_scan(start, &pts, &scores, complete))
+}
+
+fn finish_scan(start: f64, pts: &[u64], scores: &[u8], complete: bool) -> Changes {
+    // The first frame has no score. Read one extra to distinguish hitting
+    // the cap exactly at EOF from stopping with more frames to inspect.
+    let stopped = !complete || pts.len() > SCAN_FRAMES || scores.len() + 1 != pts.len();
+    let n = pts.len().min(scores.len() + 1).min(SCAN_FRAMES);
+    let paired = &pts[..n];
+    let until = stopped.then(|| paired.last().map_or(start, |t| *t as f64 / US));
+    let times = paired.get(1..).unwrap_or_default();
+    detect(times, &scores[..times.len()], until)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -330,18 +485,69 @@ fn sheets(
     Ok((sheets, times.get(offset).copied()))
 }
 
-pub(crate) async fn cut(mut file: File, request: Request, limits: ImageLimits) -> Result<Overview> {
+fn decoder(
+    file: File,
+    start: f64,
+    until: f64,
+    stream: u64,
+    filter: &str,
+    frames: usize,
+    format: &str,
+) -> Result<Child> {
+    spawn(
+        file,
+        "ffmpeg",
+        &[
+            "-nostdin",
+            "-hide_banner",
+            "-nostats",
+            "-copyts",
+            "-start_at_zero",
+            "-filter_threads",
+            "1",
+            "-threads",
+            "8",
+            "-ss",
+            &format!("{start:.6}"),
+            "-t",
+            &format!("{:.6}", until - start),
+        ],
+        &[
+            "-map",
+            &format!("0:{stream}"),
+            "-vf",
+            filter,
+            "-frames:v",
+            &frames.to_string(),
+            "-fps_mode",
+            "passthrough",
+            "-threads",
+            "1",
+            "-pix_fmt",
+            format,
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ],
+    )
+}
+
+pub(crate) async fn cut(
+    mut file: File,
+    scan_file: File,
+    request: Request,
+    limits: ImageLimits,
+) -> Result<Overview> {
     // ffprobe has no -nostdin option or interactive command reader.
     let fields = "format=duration:stream=index,codec_type,width,height,duration,avg_frame_rate:\
                   stream_disposition=attached_pic:stream_side_data=rotation";
-    let (data, _) = run(
+    let probe = spawn(
         file.try_clone().map_err(|_| BROKEN)?,
         "ffprobe",
         &["-v", "error", "-of", "json", "-show_entries", fields],
         &[],
-        MAX_LOG,
-    )
-    .await?;
+    )?;
+    let (data, _) = run(probe, MAX_LOG).await?;
     file.rewind().map_err(|_| BROKEN)?;
     let clip = metadata(&data)?;
     let scale = f64::from(request.size) / f64::from(clip.width.max(clip.height));
@@ -354,50 +560,32 @@ pub(crate) async fn cut(mut file: File, request: Request, limits: ImageLimits) -
         capacity
     };
     let samples = Samples::new(&clip, &request, capacity)?;
-    let (pixels, log) = run(
-        file,
-        "ffmpeg",
-        &[
-            "-nostdin",
-            "-hide_banner",
-            "-nostats",
-            "-copyts",
-            "-start_at_zero",
-            "-threads",
-            "2",
-            "-ss",
-            &format!("{:.6}", request.start),
-            "-t",
-            &format!("{:.6}", samples.until - request.start),
-        ],
-        &[
-            "-map",
-            &format!("0:{}", clip.stream),
-            "-vf",
+    let end = request.end.unwrap_or(clip.duration).min(clip.duration);
+    let frames = async {
+        let child = decoder(
+            file,
+            request.start,
+            samples.until,
+            clip.stream,
             &samples.filter(request.start, w, h),
-            "-frames:v",
-            &capacity.to_string(),
-            "-fps_mode",
-            "passthrough",
-            "-threads",
-            "1",
-            "-pix_fmt",
+            capacity,
             "rgb24",
-            "-f",
-            "rawvideo",
-            "pipe:1",
-        ],
-        MAX_RAW.min(capacity * (w * h * 3) as usize),
-    )
-    .await?;
-    let times = timestamps(&log);
-    let (sheets, next) = tokio::task::spawn_blocking(move || sheets(pixels, times, w, h, &limits))
-        .await
-        .map_err(|_| BROKEN)??;
+        )?;
+        let (pixels, log) = run(child, MAX_RAW.min(capacity * (w * h * 3) as usize)).await?;
+        let times = timestamps(&log);
+        tokio::task::spawn_blocking(move || sheets(pixels, times, w, h, &limits))
+            .await
+            .map_err(|_| BROKEN)?
+    };
+    // The change search covers the requested interval, not just the prefix
+    // that fits on the sheets. A failed cut drops both decoder futures.
+    let ((sheets, next), changes) =
+        tokio::try_join!(frames, scan(scan_file, request.start, end, clip.stream))?;
     Ok(Overview {
         clip,
         sheets,
         resume: next.or(samples.resume),
+        changes,
     })
 }
 
@@ -408,6 +596,57 @@ mod tests {
 
     fn clip() -> Clip {
         metadata(br#"{"streams":[{"index":2,"codec_type":"video","width":1920,"height":1080,"avg_frame_rate":"30/1","side_data_list":[{"rotation":-90}]},{"codec_type":"audio"}],"format":{"duration":"180.0"}}"#).unwrap()
+    }
+
+    #[test]
+    fn changes_use_the_largest_channel_delta_and_a_two_sided_time_window() {
+        let mut a = [100; BLOCKS];
+        let mut b = a;
+        a[144] = 255;
+        b[288] = 255;
+        assert_eq!(difference(&a, &b), 155);
+        let pts = [0, 200_000, 700_000, 800_000, 1_700_000];
+        // Other scores within ±1 s have median 2.5. 10 is below
+        // 3 * 2.5 + 3, but 11 passes. Reaching 6 is also mandatory.
+        assert!(detect(&pts, &[1, 2, 10, 3, 4], None).times.is_empty());
+        assert_eq!(detect(&pts, &[1, 2, 11, 3, 4], None).times, [0.7]);
+        assert!(detect(&pts, &[0, 0, 5, 0, 0], None).times.is_empty());
+        assert_eq!(detect(&pts, &[1, 1, 6, 1, 1], None).times, [0.7]);
+        assert!(detect(&pts, &[26; 5], None).times.is_empty());
+    }
+
+    #[test]
+    fn nearby_peaks_merge_before_keeping_the_strongest_in_time_order() {
+        let pts = [
+            0, 100_000, 150_000, 250_000, 300_000, 400_000, 500_000, 600_000,
+        ];
+        assert_eq!(
+            detect(&pts, &[0, 90, 100, 80, 0, 0, 0, 0], None).times,
+            [0.15, 0.25]
+        );
+        let pts: Vec<_> = (0..42).map(|i| i * SECOND * 2).collect();
+        let mut scores = vec![50; pts.len()];
+        scores[1] = 6;
+        scores[27] = 7;
+        scores[41] = 250;
+        let changes = detect(&pts, &scores, Some(82.0));
+        assert_eq!(changes.total, 42);
+        assert_eq!(changes.times.len(), 40);
+        assert_eq!(changes.times.last(), Some(&82.0));
+        assert!(changes.times.windows(2).all(|w| w[0] < w[1]));
+        assert!(!changes.times.contains(&2.0) && !changes.times.contains(&54.0));
+    }
+
+    #[test]
+    fn a_stopped_scan_keeps_only_timestamps_with_complete_frames() {
+        let pts = [10_000_000, 10_015_000, 10_320_000, 10_400_000, 10_910_000];
+        let partial = finish_scan(10., &pts, &[0, 90, 0], false);
+        assert_eq!(partial.times, [10.32]);
+        assert_eq!(partial.stopped_at, Some(10.4));
+        assert_eq!(finish_scan(10., &[], &[], false).stopped_at, Some(10.));
+        let pts: Vec<_> = (0..=SCAN_FRAMES as u64).map(|n| n * 10_000).collect();
+        let capped = finish_scan(0., &pts, &vec![0; SCAN_FRAMES], true);
+        assert_eq!(capped.stopped_at, Some(655.35));
     }
 
     #[test]
