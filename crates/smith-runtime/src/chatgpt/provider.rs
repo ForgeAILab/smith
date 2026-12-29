@@ -249,6 +249,12 @@ impl<T: HttpTransport> ChatGptProvider<T> {
                     "the ChatGPT reasoning request has no effort",
                 )
             })?;
+            // Modes are Smith selections, not ChatGPT wire values.
+            let effort = match effort {
+                "ultra" => "xhigh",
+                "persistent" => "disabled",
+                other => other,
+            };
             object.insert(
                 "reasoning".into(),
                 json!({"effort": effort, "summary": "auto"}),

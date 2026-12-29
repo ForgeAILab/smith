@@ -886,6 +886,86 @@ async fn unchanged_rebind_suppresses_setup_notices_and_reports_cleared_override(
 }
 
 #[tokio::test]
+async fn chatgpt_effort_rebind_updates_picker_notice_footer_and_prompt() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.project.path().join(".smith/config.toml"),
+        r#"
+default_profile = "dev"
+[profiles.dev]
+provider = "chatgpt"
+model = "gpt-6.3-astra"
+[providers.chatgpt]
+kind = "chatgpt-responses"
+base_url = "https://chatgpt.com/backend-api/codex"
+credential = "authfile:chatgpt"
+"#,
+    )
+    .unwrap();
+    let (mut host, resources) = Box::pin(fixture.start(None, Overrides::default())).await;
+    let mut app = Box::pin(fixture.app(&host, &resources, None, None)).await;
+    let mut selection = Selection::default();
+    for (effort, description) in [
+        (
+            "persistent",
+            "Keeps working until the goal is met and checked",
+        ),
+        (
+            "ultra",
+            "Delegates independent work to subagents when allowed",
+        ),
+        ("high", "applies to every request in the next turn"),
+    ] {
+        let entry = app
+            .app
+            .resources
+            .efforts
+            .iter()
+            .find(|entry| entry.id == effort)
+            .unwrap();
+        assert_eq!(entry.description, description);
+        app.app.composer.replace(format!("/effort {effort}"));
+        let Some(Action::Reconfigure(SessionControl::Reconfigure(command))) = app
+            .app
+            .on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        else {
+            panic!("/effort {effort} should rebind");
+        };
+        let mut resume = None;
+        apply_palette_command(
+            &mut selection,
+            &mut resume,
+            host.session().id().as_str().to_owned(),
+            command,
+        );
+        Box::pin(host.shutdown()).await.unwrap();
+        let (next, resources) =
+            Box::pin(fixture.start(resume.map(SessionId::new), selection.session_overrides()))
+                .await;
+        host = next;
+        app = Box::pin(fixture.app(&host, &resources, Some(app), None)).await;
+        if effort != "high" {
+            assert_notice(
+                &app.app,
+                "reasoning",
+                &format!("{effort} · {description}. Esc stops the turn."),
+            );
+        }
+        assert_eq!(
+            app.app.status.reasoning_hint,
+            Some(format!("think on · effort {effort}"))
+        );
+        let prompt = &host.runtime().policy().system_prompt;
+        assert_eq!(
+            prompt.contains("smith.prompt.persistent"),
+            effort == "persistent"
+        );
+        assert_eq!(prompt.contains("smith.prompt.ultra"), effort == "ultra");
+    }
+    Box::pin(host.shutdown()).await.unwrap();
+}
+
+#[tokio::test]
 async fn reasoning_and_context_rebind_notices_describe_only_changed_values() {
     let fixture = Fixture::new();
     let (host, resources) = Box::pin(fixture.start(None, Overrides::default())).await;

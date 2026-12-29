@@ -167,6 +167,26 @@ impl PersistedReasoningOverride {
     }
 }
 
+/// Root-only behavior attached to a ChatGPT effort selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatGptMode {
+    /// Delegate independent work when the agent can delegate.
+    Ultra,
+    /// Follow the goal through verification.
+    Persistent,
+}
+
+impl ChatGptMode {
+    /// An identically named effort on another adapter is just a provider value.
+    pub fn for_effort(kind: &str, effort: &str) -> Option<Self> {
+        match (kind, effort) {
+            (smith_config::model::KIND_CHATGPT_RESPONSES, "ultra") => Some(Self::Ultra),
+            (smith_config::model::KIND_CHATGPT_RESPONSES, "persistent") => Some(Self::Persistent),
+            _ => None,
+        }
+    }
+}
+
 /// Whether the resolved dialect exposes an explicit thinking switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReasoningSwitch {
@@ -364,8 +384,8 @@ pub fn resolve_reasoning_policy(
         dialect,
         capability_source,
     } = if endpoint == Some(CHATGPT_ENDPOINT)
-        && trusted_model(&config.provider.name.value, &config.model.value)
-            .is_some_and(|record| record.provider == CHATGPT_PROVIDER)
+        && config.provider.name.value == CHATGPT_PROVIDER
+        && let Some(record) = trusted_model(CHATGPT_PROVIDER, &config.model.value)
     {
         // Fill only omitted fields so even a default-effort-only model block
         // overrides the trusted defaults without losing the exact dialect.
@@ -376,14 +396,10 @@ pub fn resolve_reasoning_policy(
                 .mandatory
                 .clone()
                 .or_else(|| Some(Sourced::new(true, source.clone()))),
-            efforts: metadata.efforts.clone().or_else(|| {
-                Some(Sourced::new(
-                    ["low", "medium", "high", "xhigh", "max", "ultra"]
-                        .map(str::to_owned)
-                        .to_vec(),
-                    source.clone(),
-                ))
-            }),
+            efforts: metadata
+                .efforts
+                .clone()
+                .or_else(|| Some(Sourced::new(record.chatgpt_efforts(), source.clone()))),
             default_enabled: metadata
                 .default_enabled
                 .clone()

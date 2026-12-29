@@ -267,7 +267,7 @@ fn advisor_guidance_tracks_root_tool_registration_eligibility() {
         let mut request = RuntimeRequest::new(resolved_config(), surface);
         let has_guidance = |request: &RuntimeRequest| {
             let mut loop_config = LoopConfig::new(ModelId::new("example-model"));
-            prepare_prompt_stage(request, &mut loop_config)
+            prepare_prompt_stage(request, &mut loop_config, None)
                 .expect("prompt stage")
                 .contributor
                 .fragments()

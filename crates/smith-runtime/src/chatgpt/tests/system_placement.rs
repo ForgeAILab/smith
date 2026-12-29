@@ -1,19 +1,48 @@
-//! Where the ChatGPT adapter puts system messages that follow the
-//! conversation: the closing run and the notes the runtime keeps in place.
+//! ChatGPT request bodies: effort modes and placement of system messages.
 
 use super::*;
 
-#[test]
-fn changing_tail_context_does_not_move_ahead_of_cached_chatgpt_history() {
-    let provider = ChatGptProvider::new(
+fn provider(model: &str) -> ChatGptProvider<ReplayTransport> {
+    ChatGptProvider::new(
         ReplayTransport::single(Vec::new()),
-        ChatGptProviderConfig::new("gpt-6-astra", Capabilities::basic_streaming(), "acct_test")
-            .unwrap(),
+        ChatGptProviderConfig::new(model, Capabilities::basic_streaming(), "acct_test").unwrap(),
         ProviderCredentialTarget::new("chatgpt").unwrap(),
         Arc::new(StaticProviderCredentialSource::new(Secret::new(
             "test-token",
         ))),
-    );
+    )
+}
+
+#[test]
+fn chatgpt_modes_change_only_the_payload_effort() {
+    let session = agent_runtime_core::ids::SessionId::new("mode-session");
+    for (model, selection, wire) in [
+        ("gpt-6.3-astra", "ultra", "xhigh"),
+        ("gpt-6.3-astra", "persistent", "disabled"),
+        ("gpt-5.6-terra", "ultra", "xhigh"),
+        ("gpt-5.6-sol", "xhigh", "xhigh"),
+        ("gpt-6.3-astra", "max", "max"),
+    ] {
+        let mut request = ProviderRequest::new(ModelId::new(model), vec![Message::user("go")]);
+        request.reasoning = Some(agent_runtime_core::provider::ReasoningConfig {
+            effort: Some(selection.into()),
+            max_tokens: None,
+        });
+        let (payload, _) = provider(model).build_payload(&request, &session).unwrap();
+        assert_eq!(
+            payload["reasoning"],
+            json!({"effort":wire, "summary":"auto"})
+        );
+        assert_eq!(
+            request.reasoning.unwrap().effort.as_deref(),
+            Some(selection)
+        );
+    }
+}
+
+#[test]
+fn changing_tail_context_does_not_move_ahead_of_cached_chatgpt_history() {
+    let provider = provider("gpt-6-astra");
     let session = agent_runtime_core::ids::SessionId::new("cache-tail-session");
     let mut request = ProviderRequest::new(
         ModelId::new("gpt-6-astra"),
@@ -54,15 +83,7 @@ fn changing_tail_context_does_not_move_ahead_of_cached_chatgpt_history() {
 
 #[test]
 fn a_kept_note_renders_the_same_item_closing_and_in_history() {
-    let provider = ChatGptProvider::new(
-        ReplayTransport::single(Vec::new()),
-        ChatGptProviderConfig::new("gpt-6-astra", Capabilities::basic_streaming(), "acct_test")
-            .unwrap(),
-        ProviderCredentialTarget::new("chatgpt").unwrap(),
-        Arc::new(StaticProviderCredentialSource::new(Secret::new(
-            "test-token",
-        ))),
-    );
+    let provider = provider("gpt-6-astra");
     let session = agent_runtime_core::ids::SessionId::new("kept-note-session");
     let note = || Message::system("About 2,000 input tokens remain.");
     let closing = ProviderRequest::new(

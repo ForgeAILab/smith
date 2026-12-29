@@ -741,12 +741,7 @@ pub(super) async fn connect_chatgpt_from_setup(
                 ModelSection {
                     reasoning: Some(ModelReasoningSection {
                         mandatory: Some(true),
-                        efforts: Some(
-                            ["low", "medium", "high", "xhigh", "max", "ultra"]
-                                .into_iter()
-                                .map(str::to_owned)
-                                .collect(),
-                        ),
+                        efforts: Some(CHATGPT_TERRA.chatgpt_efforts()),
                         default_enabled: Some(true),
                         default_effort: Some("medium".to_owned()),
                         dialect: Some(ReasoningDialect::OpenaiEffort),

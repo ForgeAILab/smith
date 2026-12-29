@@ -493,32 +493,61 @@ fn an_invocation_effort_is_never_what_the_startup_recovery_path_clears() {
 }
 
 #[test]
-fn a_child_profile_never_inherits_the_invocation_effort() {
-    // Mirrors what `start_host` composes for each child-enabled profile:
-    // the flag was chosen against the main binding, and a child profile
-    // may sit on one with no ladder at all.
-    let selection = Selection {
-        profile: Some("work".into()),
-        provider: Some("acme".into()),
-        model: Some("example-model".into()),
-        effort: Some("high".into()),
-        reasoning_effort: Some("low".into()),
-        reasoning_enabled: Some(true),
+fn child_and_advisor_resolve_their_own_effort_instead_of_the_parents_mode() {
+    use smith_config::model::ProfileUse;
+    use smith_config::resolve::{AdvisorTarget, Source, Sourced};
+
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir(project.path().join(".smith")).unwrap();
+    std::fs::write(
+        project.path().join(".smith/config.toml"),
+        r#"
+[profiles.review]
+provider = "chatgpt"
+model = "gpt-5.6-sol"
+use = ["main", "child"]
+[profiles.review.reasoning]
+effort = "low"
+[providers.chatgpt]
+kind = "chatgpt-responses"
+base_url = "https://chatgpt.com/backend-api/codex"
+credential = "authfile:chatgpt"
+"#,
+    )
+    .unwrap();
+    let parent = Selection {
+        effort: Some("persistent".into()),
+        reasoning_effort: Some("ultra".into()),
         ..Selection::default()
     };
-    let mut child = selection.clone();
-    child.profile = Some("explore".into());
-    child.provider = None;
-    child.model = None;
-    child.reasoning_enabled = None;
-    child.reasoning_effort = None;
-    child.effort = None;
-
-    assert_eq!(child.overrides().reasoning_effort, None);
-    assert_eq!(child.session_overrides().reasoning_effort, None);
-    assert_eq!(
-        selection.overrides().reasoning_effort.as_deref(),
-        Some("high"),
-        "the parent selection must be left intact"
-    );
+    for profile in [Some("review".to_owned()), None] {
+        let selection = crate::runtime_host::secondary_selection(&parent, profile.clone());
+        assert_eq!(selection.overrides().reasoning_effort, None);
+        assert_eq!(selection.session_overrides().reasoning_effort, None);
+        let request = ResolveRequest::new(project.path())
+            .with_home_dir(home.path())
+            .with_cli(selection.overrides())
+            .with_session(selection.session_overrides());
+        let route = if profile.is_some() {
+            request.with_profile_use(ProfileUse::Child)
+        } else {
+            request.with_advisor_route(Sourced::new(
+                AdvisorTarget::Profile("review".into()),
+                Source::session("advisor"),
+            ))
+        };
+        assert_eq!(
+            resolve(&route)
+                .unwrap()
+                .config
+                .reasoning
+                .effort
+                .unwrap()
+                .value,
+            "low"
+        );
+    }
+    assert_eq!(parent.reasoning_effort.as_deref(), Some("ultra"));
+    assert_eq!(parent.effort.as_deref(), Some("persistent"));
 }

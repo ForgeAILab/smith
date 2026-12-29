@@ -167,6 +167,23 @@ fn preflight_with_modules(
     Ok(request)
 }
 
+/// Child and advisor routes resolve their own binding. Neither the main
+/// profile's session choices nor its invocation flags belong to that route.
+pub(super) fn secondary_selection(selection: &Selection, profile: Option<String>) -> Selection {
+    Selection {
+        profile,
+        provider: None,
+        model: None,
+        reasoning_enabled: None,
+        reasoning_effort: None,
+        effort: None,
+        context_window: None,
+        context_window_reset: false,
+        context_window_flag: None,
+        ..selection.clone()
+    }
+}
+
 pub(super) async fn start_host(
     selection: &Selection,
     resume: Option<&str>,
@@ -317,23 +334,7 @@ async fn start_host_with_modules(
         .values()
         .filter(|profile| profile.supports(ProfileUse::Child) && !profile.legacy)
     {
-        let mut child_selection = selection.clone();
-        child_selection.profile = Some(profile.name.clone());
-        child_selection.provider = None;
-        child_selection.model = None;
-        // The session `/think`–`/effort` override belongs to the main
-        // binding the user chose it against. Forwarding it here would make a
-        // child profile on a non-controllable binding abort startup and clear
-        // the parent's valid override.
-        child_selection.reasoning_enabled = None;
-        child_selection.reasoning_effort = None;
-        child_selection.context_window = None;
-        child_selection.context_window_reset = false;
-        // `--effort` is chosen against the main binding for the same reason,
-        // and a child profile may sit on a binding with no effort ladder at
-        // all.
-        child_selection.effort = None;
-        child_selection.context_window_flag = None;
+        let child_selection = secondary_selection(selection, Some(profile.name.clone()));
         let child_request =
             resolution_request_with_catalog(&child_selection, Some(catalog.clone()))?;
         let child_resolution = resolve(&child_request.clone().with_profile_use(ProfileUse::Child))
@@ -378,22 +379,11 @@ async fn start_host_with_modules(
     if !matches!(surface, HostSurface::Child)
         && let Some(advisor) = &agents.profile.advisor
     {
-        // The advisor route selects its own profile or model; main-session
-        // overrides were selected against the main binding, so the reviewer
-        // uses its own reasoning and context limits.
-        let mut advisor_selection = selection.clone();
-        advisor_selection.profile = None;
+        let mut advisor_selection = secondary_selection(selection, None);
         // A CLI target carries only a model. Preserve the resolved provider
         // even when it came solely from the main profile we just cleared.
         advisor_selection.provider = matches!(advisor.value, AdvisorTarget::InstalledAgent { .. })
             .then(|| resolution.config.provider.name.value.clone());
-        advisor_selection.model = None;
-        advisor_selection.reasoning_enabled = None;
-        advisor_selection.reasoning_effort = None;
-        advisor_selection.context_window = None;
-        advisor_selection.context_window_reset = false;
-        advisor_selection.effort = None;
-        advisor_selection.context_window_flag = None;
         advisor_selection.advisor = None;
         let advisor_request =
             resolution_request_with_catalog(&advisor_selection, Some(catalog.clone()))?;

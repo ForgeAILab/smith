@@ -28,7 +28,7 @@
                  [PROVIDER]
   /think         Set thinking for the next turn
                  [on|off|default]
-  /effort        Set reasoning effort for the next turn
+  /effort        Choose effort or a supported ChatGPT mode (ultra, persistent)
                  [LEVEL|default]
   /advisor       Turn the advisor on or off, or choose it
                  [on|off|default|TARGET]

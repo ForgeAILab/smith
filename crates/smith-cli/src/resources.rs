@@ -13,6 +13,7 @@ use smith_config::inventory::{
 use smith_config::model::ProfileUse;
 use smith_config::resolve::ResolvedAgent;
 use smith_runtime::factory::AVAILABLE_ADAPTER_KINDS;
+use smith_runtime::reasoning::ChatGptMode;
 use smith_runtime::rotation::SharedPool;
 use smith_runtime::session::{SNAPSHOT_SCHEMA_VERSION, SessionListing};
 use smith_tui::app::LEGACY_AGENT_PROFILE_PREFIX;
@@ -41,6 +42,13 @@ pub(super) fn runtime_resources(
     let mut connections = connection_entries(&inventory.providers);
     let disconnections = disconnection_entries(&inventory.providers);
     append_connectable_connections(&mut connections);
+    let kind = inventory
+        .providers
+        .iter()
+        .find(|provider| provider.active)
+        .and_then(|provider| provider.kind.as_deref())
+        .unwrap_or_default();
+    let efforts = effort_entries(reasoning, kind, agents.profile.delegation.value);
     let providers = provider_entries(inventory.providers);
     let models = append_cli_agent_models(
         model_entries(inventory.models.clone(), context_window),
@@ -53,7 +61,6 @@ pub(super) fn runtime_resources(
     let main_profiles = main_profile_entries(agents, &profile_inventory);
 
     let thinking = thinking_entries(reasoning);
-    let efforts = effort_entries(reasoning);
 
     RuntimeResources {
         models,
@@ -748,8 +755,18 @@ fn thinking_entries(
     thinking
 }
 
+pub(super) fn mode_description(kind: &str, effort: &str, delegation: bool) -> Option<&'static str> {
+    Some(match ChatGptMode::for_effort(kind, effort)? {
+        ChatGptMode::Ultra if delegation => "Delegates independent work to subagents when allowed",
+        ChatGptMode::Ultra => "Delegation is off for this profile",
+        ChatGptMode::Persistent => "Keeps working until the goal is met and checked",
+    })
+}
+
 fn effort_entries(
     reasoning: &smith_runtime::reasoning::ReasoningRuntimePolicy,
+    kind: &str,
+    delegation: bool,
 ) -> Vec<ResourceEntry> {
     let capability_reason = || reasoning_capability_reason(reasoning);
     // A binding that sends its own default names it, so "default" never
@@ -770,7 +787,8 @@ fn effort_entries(
         ResourceEntry::new(
             effort.clone(),
             effort.clone(),
-            "applies to every request in the next turn",
+            mode_description(kind, effort, delegation)
+                .unwrap_or("applies to every request in the next turn"),
         )
         .active(reasoning.selected_effort.as_deref() == Some(effort.as_str()))
     }));

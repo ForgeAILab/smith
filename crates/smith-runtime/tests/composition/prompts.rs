@@ -170,3 +170,148 @@ async fn a_complete_prompt_override_ignores_project_instructions() {
     );
     session.shutdown().await.expect("a clean shutdown");
 }
+
+const CHATGPT_CONFIG: &str = r#"
+default_profile = "dev"
+[profiles.dev]
+provider = "chatgpt"
+model = "gpt-6.3-astra"
+[providers.chatgpt]
+kind = "chatgpt-responses"
+base_url = "https://chatgpt.com/backend-api/codex"
+credential = "authfile:chatgpt"
+"#;
+
+#[tokio::test]
+async fn saved_terra_ultra_selection_only_delegates_while_selected_and_allowed() {
+    // The exact effort list written by earlier logins is explicit metadata.
+    let fixture = Fixture::new(&format!(
+        r#"{}
+[models."chatgpt/gpt-5.6-terra".reasoning]
+mandatory = true
+efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
+default_enabled = true
+default_effort = "medium"
+dialect = "openai-effort"
+"#,
+        CHATGPT_CONFIG.replace("gpt-6.3-astra", "gpt-5.6-terra")
+    ));
+    for (effort, delegation, denied) in [
+        ("ultra", true, false),
+        ("high", true, false),
+        ("ultra", false, false),
+        ("ultra", true, true),
+    ] {
+        let fake = Arc::new(FakeProvider::text_reply("done"));
+        let mut req = request(&fixture, HostSurface::Terminal);
+        req.provider = Some(Arc::new(model_catalog::ReasoningCapable(fake.clone())));
+        req.approval = Some(Arc::new(agent_runtime_core::approval::DenyAll));
+        req.config.agent.profile.delegation.value = delegation;
+        if denied {
+            req.capability_denials.push("tool:agent".into());
+        }
+        req.config.reasoning.effort = Some(smith_config::resolve::Sourced::new(
+            effort.into(),
+            smith_config::resolve::Source::session("reasoning.effort"),
+        ));
+        let smith = factory::build_request(req).await.unwrap();
+        assert_eq!(smith.policy().reasoning.effective_effort(), effort);
+        assert_eq!(smith.delegation().is_some(), delegation);
+        let session = smith
+            .runtime()
+            .start_session(StartSession::new())
+            .await
+            .unwrap();
+        let outcome = session.run(UserInput::text("go")).await.unwrap();
+        assert!(!fake.requests().is_empty(), "{outcome:?}");
+        let request = &fake.requests()[0];
+        assert_eq!(
+            request.reasoning.as_ref().unwrap().effort.as_deref(),
+            Some(effort)
+        );
+        let prompt = request
+            .messages
+            .iter()
+            .map(|m| m.joined_text())
+            .collect::<String>();
+        assert_eq!(
+            prompt.contains("Delegation without being asked is on."),
+            delegation && !denied && effort == "ultra"
+        );
+        // The user's text says nothing about delegating, so only Ultra has the
+        // tool ready without a search.
+        assert_eq!(
+            request.tools.iter().any(|tool| tool.name == "agent"),
+            delegation && !denied && effort == "ultra"
+        );
+        assert!(!prompt.contains("Keep working until you meet the user's goal"));
+        session.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn persistent_keeps_one_instruction_across_shell_approval() {
+    use std::time::Duration;
+    let fixture = Fixture::new(&format!(
+        "{CHATGPT_CONFIG}\n[profiles.dev.reasoning]\neffort = \"persistent\"\n[approval]\nmode = \"ask\""
+    ));
+    let mut shell = tool_call_fragments(0, "shell-id", "shell", r#"{"command":"printf ok"}"#);
+    shell.push(ProviderStreamEvent::Finish {
+        reason: FinishReason::ToolCalls,
+    });
+    let fake = Arc::new(FakeProvider::new(
+        "gpt-6.3-astra",
+        Capabilities::basic_streaming(),
+        vec![
+            ScriptedStream::new(shell),
+            ScriptedStream::new(vec![
+                ProviderStreamEvent::TextDelta {
+                    text: "done".into(),
+                },
+                ProviderStreamEvent::Finish {
+                    reason: FinishReason::Stop,
+                },
+            ]),
+        ],
+    ));
+    let (approval, mut prompts) = smith_host::InteractiveApproval::new(1);
+    let mut req = request(&fixture, HostSurface::Terminal);
+    req.workspace = Some(Arc::new(
+        ProjectWorkspace::new(fixture.project.path()).unwrap(),
+    ));
+    req.provider = Some(Arc::new(model_catalog::ReasoningCapable(fake.clone())));
+    req.approval = Some(Arc::new(approval));
+    req.config.agent.profile.delegation.value = false;
+    let smith = factory::build_request(req).await.unwrap();
+    assert!(!smith.policy().agent_delegation);
+    let session = smith
+        .runtime()
+        .start_session(StartSession::new())
+        .await
+        .unwrap();
+    let mut run = tokio::spawn(async move { session.run(UserInput::text("check")).await });
+    let prompt = tokio::select! {
+        prompt = prompts.recv() => prompt.unwrap(),
+        result = &mut run => panic!("turn ended without asking: {result:?}"),
+        () = tokio::time::sleep(Duration::from_secs(5)) => panic!("missing approval request"),
+    };
+    assert_eq!(prompt.tool(), "shell");
+    assert_eq!(fake.requests().len(), 1);
+    prompt.deny("not approved");
+    run.await.unwrap().unwrap();
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let text = request
+            .messages
+            .iter()
+            .map(|m| m.joined_text())
+            .collect::<String>();
+        assert_eq!(
+            text.matches("Keep working until you meet the user's goal")
+                .count(),
+            1
+        );
+        assert!(!text.contains("Delegation without being asked"));
+    }
+}

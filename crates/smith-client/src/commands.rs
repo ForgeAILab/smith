@@ -573,7 +573,7 @@ command_registry! {
     Ui Effort(Option<String>) => CommandSpec {
         name: "effort",
         argument_hint: "[LEVEL|default]",
-        description: "Set reasoning effort for the next turn",
+        description: "Choose effort or a supported ChatGPT mode (ultra, persistent)",
         requires_idle: true,
         advanced: false,
         grammar: ArgumentGrammar::OptionalValue(|value| Ok(Command::Ui(UiCommand::Effort(value)))),

@@ -867,7 +867,9 @@ RUN OPTIONS:
       --agent <MODE>            Deprecated legacy root-mode override
       --provider <NAME>         Select a configured provider
       --model <MODEL>           Select a configured model
-      --effort <NAME>           Select a provider-advertised reasoning effort
+      --effort <NAME>           Select a reasoning effort or supported ChatGPT mode:
+                                ultra delegates independent work; persistent keeps
+                                working until the goal is met and checked
       --context-window <NAME>   Select a named model context window
       --approval <POLICY>       ask | deny | allow-all
       --yolo                    Alias for --approval allow-all

@@ -307,7 +307,15 @@ async fn agent_tool_refuses_an_unavailable_profile_and_creates_no_child() {
 /// registered on the tool: it inherits the parent's own route.
 #[tokio::test]
 async fn agent_tool_spawn_without_a_profile_still_inherits_the_parents_route() {
-    let pf = profile_fixture();
+    let mut pf = profile_fixture();
+    let config = &mut pf.root_config;
+    config.provider.name.value = "chatgpt".into();
+    config.provider.kind.value = smith_config::model::KIND_CHATGPT_RESPONSES.into();
+    config.model.value = "gpt-6.3-astra".into();
+    config.reasoning.effort = Some(smith_config::resolve::Sourced::new(
+        "ultra".into(),
+        smith_config::resolve::Source::session("reasoning.effort"),
+    ));
     let parent_provider = scripted(1, "root handled the inherited spawn");
     let smith = factory::build_request(root_request_with_review_profile(
         &pf,
@@ -360,6 +368,16 @@ async fn agent_tool_spawn_without_a_profile_still_inherits_the_parents_route() {
         parent_provider.requests().len(),
         1,
         "an absent profile argument must still consume the parent's own inherited route"
+    );
+
+    assert!(smith.policy().system_prompt.contains("smith.prompt.ultra"));
+    let request = &parent_provider.requests()[0];
+    assert!(request.reasoning.is_none());
+    assert!(
+        !request
+            .messages
+            .iter()
+            .any(|m| m.joined_text().contains("Delegation without being asked"))
     );
 
     session.shutdown().await.expect("a clean shutdown");

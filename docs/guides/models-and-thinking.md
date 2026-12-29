@@ -28,6 +28,24 @@ Some models always think, so `/think off` is refused for them. This applies
 to Z.AI GLM-5.x models, native Gemini models with a thinking ladder, and
 Anthropic routes declared as mandatory. Use `/effort` on those instead.
 
+## ChatGPT modes
+
+`/effort` lists the modes available for the selected model. They change how
+Smith works, not just how much the model thinks.
+
+- `/effort ultra` lets Smith delegate independent work to subagents without
+  being asked when that would help. It sends `xhigh`. The trusted GPT-5.6
+  Terra and Sol models and GPT-6 series Astra, Terra and Sol models offer it.
+  Luna models do not. A profile with delegation off stays that way.
+- `/effort persistent` keeps working until your goal is met and checked,
+  within the limits you set. Only GPT-6.3 Astra offers it. Smith sends
+  `disabled` for this mode; it does not turn off approvals.
+
+Press Esc to stop the current turn. Select another effort, such as
+`/effort high`, to leave a mode, or use `/effort default` to restore your
+configured choice. Neither mode changes permissions or passes to children
+or advisors.
+
 ## Make it the default
 
 For one run: `smith --effort high`, `smith --model <id>`, or

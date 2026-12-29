@@ -99,10 +99,13 @@ fn trusted_chatgpt_reasoning_defaults_need_no_model_block() {
         .expect("trusted ChatGPT records supply reasoning controls");
         assert_eq!(policy.support, ReasoningSupport::Controllable);
         assert_eq!(policy.switch, ReasoningSwitch::MandatoryOn);
-        assert_eq!(
-            policy.efforts,
-            ["low", "medium", "high", "xhigh", "max", "ultra"]
-        );
+        let mut expected = vec!["low", "medium", "high", "xhigh", "max"];
+        match record.model {
+            "gpt-6.3-astra" => expected.extend(["ultra", "persistent"]),
+            "gpt-6-luna" | "gpt-5.6-luna" => (),
+            _ => expected.push("ultra"),
+        }
+        assert_eq!(policy.efforts, expected, "{}", record.model);
         assert_eq!(policy.default_enabled, Some(true));
         assert_eq!(policy.default_effort.as_deref(), Some("medium"));
         assert_eq!(policy.effective_state(), "on");
@@ -112,6 +115,32 @@ fn trusted_chatgpt_reasoning_defaults_need_no_model_block() {
             policy
                 .capability_source
                 .contains("Smith trusted ChatGPT model binding")
+        );
+    }
+}
+
+#[test]
+fn chatgpt_rejects_unavailable_modes_before_io() {
+    for (model, effort) in [("gpt-6-luna", "ultra"), ("gpt-6.2-sol", "persistent")] {
+        let mut config = chatgpt_config(model, "");
+        config.reasoning.effort = Some(Sourced::new(
+            effort.into(),
+            Source::session("reasoning.effort"),
+        ));
+        let error = resolve_reasoning_policy(
+            &config,
+            &model_profile(ReasoningSupport::Fixed),
+            Some(CHATGPT_ENDPOINT),
+            None,
+        )
+        .expect_err("unadvertised mode");
+        assert!(
+            error.contains(&format!("`{effort}` is unavailable")),
+            "{error}"
+        );
+        assert!(
+            error.contains("supported values: low, medium, high, xhigh, max"),
+            "{error}"
         );
     }
 }

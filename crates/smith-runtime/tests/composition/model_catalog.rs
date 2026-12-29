@@ -236,7 +236,7 @@ mode = "allow-all"
 /// A fake that reports controllable reasoning, as the real Anthropic adapter
 /// does once Smith gives it the catalog-resolved profile.
 #[derive(Debug)]
-struct ReasoningCapable(Arc<FakeProvider>);
+pub(super) struct ReasoningCapable(pub(super) Arc<FakeProvider>);
 
 #[async_trait]
 impl Provider for ReasoningCapable {

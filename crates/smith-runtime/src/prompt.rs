@@ -33,6 +33,7 @@ use async_trait::async_trait;
 use smith_config::model::AgentPosture;
 
 use crate::project_instructions::ProjectInstructionsSnapshot;
+use crate::reasoning::ChatGptMode;
 
 /// Trusted, authority-narrowing agent profile selected for this run.
 #[derive(Clone, PartialEq, Eq)]
@@ -174,6 +175,21 @@ budget, such as about ten pages. Ask for its findings as concise text with one l
 sources it used, not a full dossier with a citation after every sentence. Leave bulky data \
 in tool artifacts; ask it to name those by id instead of pasting them.";
 
+const ULTRA: &str = "\
+Delegation without being asked is on. Hand independent parts of the work to subagents \
+when that saves time or improves the result. Do not work on a part you handed over. When \
+your own part is done, end your turn with one short line; do not think while you wait. \
+Their results start your next turn. The user's instructions take priority. Handle small \
+tasks yourself. Never let two agents edit the same files at once.";
+
+const PERSISTENT: &str = "\
+Keep working until you meet the user's goal and verify the result. Don't settle for the \
+first acceptable answer. If you get stuck, try another approach. Follow long-running \
+work through to the end. Before you finish, ask yourself what you would do if the user \
+said “keep going”. If it's useful and in scope, do it. Stay within the requested scope \
+and respect every limit the user set. Don't repeat work you've already verified. Stop \
+when more work would not improve the result.";
+
 const WEB_RESEARCH: &str = "\
 Check a claim that depends on the web against its primary source. Start from search \
 results; when web_fetch is available, fetch a page only when a snippet leaves the claim \
@@ -223,6 +239,8 @@ pub struct DynamicPromptContext {
     pub delegation: bool,
     /// Whether this root run registers the advisor tool.
     pub advisor: bool,
+    /// Mode selected for the root ChatGPT request, fixed until rebind.
+    pub chatgpt_mode: Option<ChatGptMode>,
     /// Activated, trusted skill instructions.
     pub activated_skills: Option<String>,
     /// Bounded memory selected by Smith policy.
@@ -247,6 +265,7 @@ impl fmt::Debug for DynamicPromptContext {
             .field("questionnaire", &self.questionnaire)
             .field("delegation", &self.delegation)
             .field("advisor", &self.advisor)
+            .field("chatgpt_mode", &self.chatgpt_mode)
             .field("has_activated_skills", &self.activated_skills.is_some())
             .field("has_memory", &self.memory.is_some())
             .field("has_project_context", &self.project_context.is_some())
@@ -307,7 +326,7 @@ impl SmithPromptContributor {
         Self::from_fragments(fragments)
     }
 
-    /// Replace root-only delegation and advisor guidance with the reporting
+    /// Replace root-only guidance with the reporting
     /// rule before fingerprinting either kind of child route.
     pub(crate) fn for_child(&self) -> Self {
         let mut fragments = self
@@ -316,7 +335,10 @@ impl SmithPromptContributor {
             .filter(|fragment| {
                 !matches!(
                     fragment.id.as_str(),
-                    "smith.prompt.advisor" | "smith.prompt.delegation"
+                    "smith.prompt.advisor"
+                        | "smith.prompt.delegation"
+                        | "smith.prompt.ultra"
+                        | "smith.prompt.persistent"
                 )
             })
             .cloned()
@@ -541,6 +563,18 @@ pub fn dynamic_fragments(context: &DynamicPromptContext) -> Vec<ContextFragment>
             "smith-prompt-advisor-1",
             context.advisor,
         ),
+        (
+            "ultra",
+            ULTRA,
+            "smith-prompt-ultra-1",
+            context.delegation && context.chatgpt_mode == Some(ChatGptMode::Ultra),
+        ),
+        (
+            "persistent",
+            PERSISTENT,
+            "smith-prompt-persistent-1",
+            context.chatgpt_mode == Some(ChatGptMode::Persistent),
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -559,8 +593,7 @@ pub fn dynamic_fragments(context: &DynamicPromptContext) -> Vec<ContextFragment>
             )
             .with_position(ContextPosition::new(ContextLane::Instructions, sequence))
             .with_priority(i32::try_from(sequence).unwrap_or(i32::MAX))
-            // Presence tracks tool registration, which is fixed for an
-            // activation epoch; content is a compile-time constant.
+            // Tool registration and effort are fixed for an activation epoch.
             .with_cache_class(CacheClass::Stable)
             .with_sensitivity(Sensitivity::Internal),
         );
@@ -618,7 +651,7 @@ pub fn dynamic_fragments(context: &DynamicPromptContext) -> Vec<ContextFragment>
 
 /// Sequence of the web-research section: after the variable block's
 /// capability sections, so its presence moves no other section.
-const WEB_RESEARCH_SEQUENCE: u64 = VARIABLE_BLOCK_SEQUENCE + 5;
+const WEB_RESEARCH_SEQUENCE: u64 = VARIABLE_BLOCK_SEQUENCE + 7;
 
 /// The web-research section [`SmithPromptContributor::with_web_research`] adds.
 pub fn web_research_fragment() -> ContextFragment {
@@ -961,6 +994,28 @@ mod tests {
                 .map(|fragment| fragment.id.to_string())
                 .collect::<Vec<_>>();
             assert_eq!(ids, vec![expected.to_owned()], "{label}");
+        }
+    }
+
+    #[test]
+    fn mode_sections_are_stable_exclusive_and_root_only() {
+        let mut context = fully_capable();
+        for (mode, name, body) in [
+            (ChatGptMode::Ultra, "ultra", ULTRA),
+            (ChatGptMode::Persistent, "persistent", PERSISTENT),
+        ] {
+            context.chatgpt_mode = Some(mode);
+            let root = SmithPromptContributor::new(&context);
+            let section = root.fragments().last().unwrap();
+            assert_eq!(section.id.as_str(), format!("smith.prompt.{name}"));
+            assert_eq!(section.revision.as_str(), format!("smith-prompt-{name}-1"));
+            assert_eq!(section.cache_class, CacheClass::Stable);
+            assert!(section.is_required());
+            assert!(section.position.sequence < WEB_RESEARCH_SEQUENCE);
+            assert!(render_fragments(root.fragments()).contains(body));
+            assert!(!render_fragments(root.for_child().fragments()).contains(body));
+            context.chatgpt_mode = None;
+            assert!(!legacy_system_prompt(&context).contains(body));
         }
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::reasoning::ChatGptMode;
 
 /// Validates setup through the same factory input derivation used by
 /// [`build`], without crossing the runtime-construction boundary.
@@ -38,6 +39,7 @@ pub async fn preflight(request: &RuntimeRequest) -> Result<FactoryPreflight, Fac
 pub(super) fn prepare_prompt_stage(
     request: &RuntimeRequest,
     loop_config: &mut LoopConfig,
+    chatgpt_mode: Option<ChatGptMode>,
 ) -> Result<PromptStage, FactoryError> {
     let agent_profile = &request.config.agent.profile;
     let project_instructions = request
@@ -45,6 +47,10 @@ pub(super) fn prepare_prompt_stage(
         .is_none()
         .then(|| request.project_instructions.clone())
         .flatten();
+    let limits = crate::capability_limits::CapabilityLimits::for_session(
+        &agent_profile.capabilities,
+        &request.capability_denials,
+    );
     let prompt_context = DynamicPromptContext {
         project_instructions: project_instructions.clone(),
         agent_profile: Some(AgentProfilePrompt {
@@ -58,8 +64,12 @@ pub(super) fn prepare_prompt_stage(
         }),
         todo_planning: capabilities::todo_planning_eligible(request),
         questionnaire: capabilities::questionnaire_eligible(request),
-        delegation: capabilities::delegation_eligible(request),
+        delegation: capabilities::delegation_eligible(request)
+            && limits.admits(&agent_runtime::registry::RegistryId::tool(
+                crate::delegation::AGENT_TOOL_NAME,
+            )),
         advisor: capabilities::advisor_eligible(request),
+        chatgpt_mode,
         ..DynamicPromptContext::default()
     };
     let contributor = match request.system_prompt.clone() {
@@ -72,10 +82,6 @@ pub(super) fn prepare_prompt_stage(
         contributor
     };
     let skills = request.skills.resolve().map_err(FactoryError::Runtime)?;
-    let limits = crate::capability_limits::CapabilityLimits::for_session(
-        &request.config.agent.profile.capabilities,
-        &request.capability_denials,
-    );
     for selected in &request.requested_skills {
         if request.config.harness.is_some() {
             return Err(FactoryError::Runtime(RuntimeError::config(
@@ -233,7 +239,12 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     let agent_posture = request.config.agent.active_posture();
     let agent_profile = request.config.agent.profile.clone();
     let agent_profile_name = agent_profile.name.clone();
-    let prompt = prepare_prompt_stage(&request, &mut loop_config)?;
+    let chatgpt_mode = loop_config
+        .reasoning
+        .as_ref()
+        .and_then(|reasoning| reasoning.effort.as_deref())
+        .and_then(|effort| ChatGptMode::for_effort(&provider_kind, effort));
+    let prompt = prepare_prompt_stage(&request, &mut loop_config, chatgpt_mode)?;
     let config = &request.config;
     let cache_endpoint_identity = provider::cache_endpoint_identity(
         &provider_name,
@@ -561,6 +572,16 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         .pinned_abilities(crate::capability_limits::pinned_core(
             &capabilities.abilities,
         ))
+        // Ultra asks for delegation from the start, so the tool must not need a
+        // search first.
+        .pinned_abilities(
+            (chatgpt_mode == Some(ChatGptMode::Ultra)
+                && capabilities
+                    .abilities
+                    .names()
+                    .contains(&crate::delegation::AGENT_TOOL_NAME))
+            .then(|| agent_runtime::registry::RegistryId::tool(crate::delegation::AGENT_TOOL_NAME)),
+        )
         .pinned_abilities(
             request
                 .requested_skills
@@ -704,6 +725,10 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     }
     let built = compose::runtime(builder).await?;
     let delegation = delegation::assemble(capabilities.delegation_slot.clone().map(|slot| {
+        // An unnamed child inherits this loop config, not a separately resolved profile.
+        if chatgpt_mode.is_some() {
+            loop_config.reasoning = None;
+        }
         SmithDelegation {
             wait_timers: capabilities.delegation_wait_timers.clone(),
             factory: Arc::new(SmithChildFactory {

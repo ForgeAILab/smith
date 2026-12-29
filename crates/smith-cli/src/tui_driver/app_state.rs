@@ -6,6 +6,20 @@ use super::{
     runtime_resources, update_accounts,
 };
 
+fn reasoning_notice(policy: &smith_runtime::factory::RuntimePolicy) -> String {
+    let effort = policy.reasoning.effective_effort();
+    if let Some(description) =
+        crate::resources::mode_description(&policy.provider_kind, effort, policy.agent_delegation)
+    {
+        return format!("{effort} · {description}. Esc stops the turn.");
+    }
+    format!(
+        "thinking {} · effort {effort} · {} · applies to the next turn",
+        policy.reasoning.effective_state(),
+        policy.reasoning.selection_source,
+    )
+}
+
 pub(super) async fn seed_app(
     host: &HostSession,
     project: &std::path::Path,
@@ -80,15 +94,8 @@ pub(super) async fn seed_app(
         app.transcript.push_notice(NoticeKind::Local, notice);
     }
     if policy.reasoning.has_override() {
-        app.transcript.push_notice(
-            NoticeKind::Reasoning,
-            format!(
-                "thinking {} · effort {} · {} · applies to the next turn",
-                policy.reasoning.effective_state(),
-                policy.reasoning.effective_effort(),
-                policy.reasoning.selection_source,
-            ),
-        );
+        app.transcript
+            .push_notice(NoticeKind::Reasoning, reasoning_notice(policy));
     }
     if let Some(notice) = presentation.reasoning_notice.as_ref() {
         app.transcript.push_notice(NoticeKind::Reasoning, notice);
@@ -154,15 +161,8 @@ pub(super) async fn rebind_app(
         || previous.reasoning.selected_enabled != policy.reasoning.selected_enabled
         || previous.reasoning.selected_effort != policy.reasoning.selected_effort
     {
-        app.transcript.push_notice(
-            NoticeKind::Reasoning,
-            format!(
-                "thinking {} · effort {} · {} · applies to the next turn",
-                policy.reasoning.effective_state(),
-                policy.reasoning.effective_effort(),
-                policy.reasoning.selection_source,
-            ),
-        );
+        app.transcript
+            .push_notice(NoticeKind::Reasoning, reasoning_notice(policy));
     }
     if previous.context_window != policy.context_window {
         app.transcript.push_notice(
