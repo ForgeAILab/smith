@@ -101,6 +101,59 @@ fn reset_live_turn_clears_progress_and_keeps_the_conversation_and_draft() {
 }
 
 #[test]
+fn a_lost_connection_shows_one_notice_and_no_attempt_total() {
+    let finished = |index: u32, max: Option<u32>, delay: Option<u64>| {
+        event(RuntimeEvent::ProviderAttemptFinished {
+            attempt: AttemptId::new(format!("attempt-{index}")),
+            index: Some(index),
+            max_attempts: max,
+            finish: agent_runtime_core::provider::FinishReason::Error,
+            retryable: true,
+            error: Some(agent_runtime_core::provider::ProviderError::new(
+                agent_runtime_core::provider::ProviderErrorKind::Network,
+                "the provider endpoint could not be reached",
+            )),
+            retry_delay_ms: delay,
+        })
+    };
+    let texts = |app: &App| {
+        app.transcript
+            .blocks()
+            .iter()
+            .filter_map(|block| match block {
+                Block::Notice { text, .. } | Block::Error { message: text, .. } => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut app = app();
+    app.apply(&event(RuntimeEvent::TurnStarted));
+    app.apply(&finished(0, Some(2), Some(200)));
+    let ordinary = texts(&app).len();
+    for index in 1..5 {
+        app.apply(&finished(index, None, Some(15_000)));
+        let retry = app.provider_retry().expect("the wait stays visible");
+        assert_eq!(retry.max_attempts, None);
+        assert!(retry.backoff_remaining.is_some());
+    }
+    let waiting = texts(&app);
+    assert_eq!(waiting.len(), ordinary + 1, "{waiting:?}");
+    assert!(waiting[ordinary].starts_with("connection lost"), "{waiting:?}");
+
+    // The window ends: one error, and nothing claims another try.
+    app.apply(&finished(5, None, None));
+    assert!(app.provider_retry().is_none());
+    let ended = texts(&app);
+    assert_eq!(ended.len(), ordinary + 2, "{ended:?}");
+    assert!(
+        ended.last().unwrap().contains("did not come back"),
+        "{ended:?}"
+    );
+}
+
+#[test]
 fn a_retryable_attempt_failure_is_visible_while_retrying() {
     let mut app = app();
     app.apply(&event(RuntimeEvent::TurnStarted));
@@ -140,7 +193,7 @@ fn a_retryable_attempt_failure_is_visible_while_retrying() {
             retry.max_attempts,
             retry.backoff_remaining.is_some()
         )),
-        Some((2, 3, true))
+        Some((2, Some(3), true))
     );
 
     // A terminal attempt failure is not retrying: the turn's own error
@@ -196,7 +249,7 @@ fn a_started_retry_keeps_its_identity_until_success() {
         model: "gpt-5.3".to_owned(),
     }));
     let retry = app.provider_retry().expect("retry remains visible");
-    assert_eq!((retry.next_attempt, retry.max_attempts), (2, 3));
+    assert_eq!((retry.next_attempt, retry.max_attempts), (2, Some(3)));
     assert!(retry.backoff_remaining.is_none());
     assert_eq!(
         app.provider_phase().map(|(phase, _)| phase),

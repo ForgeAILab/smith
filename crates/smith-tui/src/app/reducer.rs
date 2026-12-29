@@ -60,7 +60,7 @@ impl App {
             let next_attempt = index.saturating_add(2);
             self.live_turn.provider_retry = Some(ProviderRetryState {
                 next_attempt,
-                max_attempts,
+                max_attempts: Some(max_attempts),
                 delay: Duration::from_millis(delay),
                 received_at: Instant::now(),
                 started: false,
@@ -72,7 +72,40 @@ impl App {
             return;
         }
 
+        // Tries beyond the ordinary budget carry no total: the connection is
+        // down and the runtime keeps probing it. One notice covers them all.
+        let waiting = self
+            .live_turn
+            .provider_retry
+            .as_ref()
+            .is_some_and(|retry| retry.max_attempts.is_none());
+        if retryable
+            && max_attempts.is_none()
+            && let (Some(index), Some(delay)) = (index, retry_delay_ms)
+        {
+            self.live_turn.provider_retry = Some(ProviderRetryState {
+                next_attempt: index.saturating_add(2),
+                max_attempts: None,
+                delay: Duration::from_millis(delay),
+                received_at: Instant::now(),
+                started: false,
+            });
+            if !waiting {
+                self.transcript.push_notice(
+                    NoticeKind::Provider,
+                    format!("connection lost, trying until it is back: {cause}"),
+                );
+            }
+            return;
+        }
+
         self.live_turn.provider_retry = None;
+        if waiting && retryable && retry_delay_ms.is_none() {
+            self.transcript.push_error(format!(
+                "provider · the connection did not come back: {cause}"
+            ));
+            return;
+        }
         if retryable
             && let Some((index, max_attempts)) = exact_position
             && retry_delay_ms.is_none()

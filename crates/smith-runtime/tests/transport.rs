@@ -500,6 +500,34 @@ async fn a_response_that_keeps_arriving_outlives_the_wait_for_its_start() {
 }
 
 #[tokio::test]
+async fn only_a_connection_that_was_never_made_says_the_endpoint_was_not_reached() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed = listener.local_addr().unwrap();
+    drop(listener);
+    let transport = transport(TransportConfig {
+        response_timeout: Duration::from_millis(250),
+        ..TransportConfig::default()
+    });
+    let refused = within("the refusal", transport.post_stream(request_to(closed)))
+        .await
+        .err()
+        .expect("nothing listens there");
+    assert_eq!(refused.endpoint_reached, Some(false));
+    assert!(refused.retryable);
+
+    let stub = stub(|_request, socket| async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        drop(socket);
+    })
+    .await;
+    let silent = within("the request", transport.post_stream(request_to(stub.addr)))
+        .await
+        .err()
+        .expect("no response began");
+    assert_ne!(silent.endpoint_reached, Some(false));
+}
+
+#[tokio::test]
 async fn an_endpoint_that_never_begins_its_response_times_out() {
     let stub = stub(|_request, socket| async move {
         tokio::time::sleep(Duration::from_secs(5)).await;

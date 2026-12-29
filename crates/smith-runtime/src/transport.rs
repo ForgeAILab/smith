@@ -516,18 +516,29 @@ fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
 }
 
 /// Classifies a failure to obtain response headers.
+///
+/// Only a connection that was never made says the endpoint was not reached, and
+/// only that lets the shared loop wait for the network to come back.
 fn send_error(err: &reqwest::Error, endpoint: &str) -> ProviderError {
-    if err.is_timeout() {
+    if err.is_connect() {
+        let (kind, message) = if err.is_timeout() {
+            (
+                ProviderErrorKind::Timeout,
+                "the provider connection timed out",
+            )
+        } else {
+            (
+                ProviderErrorKind::Network,
+                "the provider endpoint could not be reached",
+            )
+        };
+        fail(kind, message, endpoint)
+            .retryable()
+            .with_endpoint_reached(false)
+    } else if err.is_timeout() {
         fail(
             ProviderErrorKind::Timeout,
             "the provider connection timed out",
-            endpoint,
-        )
-        .retryable()
-    } else if err.is_connect() {
-        fail(
-            ProviderErrorKind::Network,
-            "the provider endpoint could not be reached",
             endpoint,
         )
         .retryable()

@@ -702,7 +702,7 @@ pub struct ProviderRetryProgress {
     /// One-based attempt number the runtime admitted next.
     pub next_attempt: u32,
     /// Configured total number of attempts, including the first.
-    pub max_attempts: u32,
+    pub max_attempts: Option<u32>,
     /// Remaining backoff while the next attempt has not started. A zero
     /// duration is retained until the authoritative start event arrives.
     pub backoff_remaining: Option<Duration>,
@@ -711,7 +711,7 @@ pub struct ProviderRetryProgress {
 #[derive(Debug, Clone)]
 pub(super) struct ProviderRetryState {
     pub(super) next_attempt: u32,
-    pub(super) max_attempts: u32,
+    pub(super) max_attempts: Option<u32>,
     pub(super) delay: Duration,
     pub(super) received_at: Instant,
     pub(super) started: bool,

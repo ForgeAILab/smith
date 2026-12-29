@@ -40,7 +40,10 @@ pub(super) fn draw_working(frame: &mut Frame<'_>, area: Rect, app: &App, theme: 
 pub(super) fn working_line(app: &App, theme: Theme, width: u16) -> Line<'static> {
     let retry = app.provider_retry();
     let label = retry
-        .map(|retry| format!("Retrying {}/{}", retry.next_attempt, retry.max_attempts))
+        .map(|retry| match retry.max_attempts {
+            Some(max_attempts) => format!("Retrying {}/{max_attempts}", retry.next_attempt),
+            None => "Waiting for the connection".to_owned(),
+        })
         .unwrap_or_else(|| {
             if app.status.activity == Activity::Interrupting {
                 "Interrupting".to_owned()
