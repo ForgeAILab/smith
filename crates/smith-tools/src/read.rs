@@ -157,7 +157,8 @@ impl Tool for ReadTool {
         let all: Vec<&str> = text.lines().collect();
         let total = all.len();
 
-        if offset > total {
+        // The first page of a zero-byte file is a complete, versioned read.
+        if offset > total.max(1) {
             // An empty result would read as "the file is empty"; say what is
             // actually true so the model corrects its offset rather than its
             // conclusion.
@@ -172,6 +173,9 @@ impl Tool for ReadTool {
         let width = end.to_string().len();
 
         let mut rendered = String::new();
+        if total == 0 {
+            rendered.push_str("(empty file)");
+        }
         for (index, line) in all[start..end].iter().enumerate() {
             let number = start + index + 1;
             rendered.push_str(&format!("{number:>width$}\t{line}\n"));
@@ -188,7 +192,7 @@ impl Tool for ReadTool {
             value: json!({
                 "path": display_path(ctx, &path),
                 "lines": total,
-                "shown": [offset, end],
+                "shown": [offset.min(total), end],
                 "_smith_file_version": serde_json::to_value(&contents.version)
                     .map_err(|_| RuntimeError::internal("file version could not be encoded"))?,
             }),

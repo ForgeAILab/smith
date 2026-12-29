@@ -374,7 +374,6 @@ fn task_outcome_json(outcome: &ChildTaskOutcome) -> Value {
                 .model_projection()
                 .expect("needs-input outcome has a model projection"),
             "next_action": {
-                "ask": "decide whether to invoke root ask_user",
                 "return": "send the answer with agent follow_up"
             },
         }),
@@ -399,8 +398,7 @@ impl Tool for AgentTool {
             returned the outcome. Never write \
             that message, predict findings, announce unreceived completion, or poll for it. \
             Copy artifact IDs exactly from tool results or host messages. A needs_input result \
-            does not open user interface; decide whether to call root ask_user, then send the \
-            answer with an explicit follow_up.";
+            does not open user interface; send the answer with an explicit follow_up.";
         let description = if self.profiles.is_empty() {
             format!("{ACTIONS} {DELIVERY}")
         } else {

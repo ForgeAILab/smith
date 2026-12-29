@@ -31,7 +31,7 @@ fn the_agent_ability_advertises_its_host_defined_delegation_authority() {
     assert!(description.contains("first page shows the newest steps or query matches"));
     assert!(description.contains("next_cursor leads to older ones"));
     assert!(description.contains("does not open user interface"));
-    assert!(description.contains("root ask_user"));
+    assert!(!description.contains("ask_user"));
     assert!(description.contains("explicit follow_up"));
 }
 

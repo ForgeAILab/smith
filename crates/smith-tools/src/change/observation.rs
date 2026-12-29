@@ -159,7 +159,7 @@ impl Tool for ObservedTool {
         let edit_path = target("edit");
         let read_path = target("read");
         let before = match &edit_path {
-            Some(path) => bounded_capability_image(ctx, path),
+            Some(path) => bounded_capability_image(ctx, path, &self.reads),
             None => Ok(None),
         };
         let outcome = self.inner.invoke(prepared, ctx).await;
@@ -172,7 +172,10 @@ impl Tool for ObservedTool {
                 // which after a successful call is exactly what a completed
                 // delete looks like. Both images absent is the ambiguous case:
                 // nothing existed before and nothing exists now.
-                match (bounded_capability_image(ctx, &path), before.is_some()) {
+                match (
+                    bounded_capability_image(ctx, &path, &self.reads),
+                    before.is_some(),
+                ) {
                     (Ok(Some(after)), _) => self.record(ToolMutation::Exact(EditMutation {
                         call_id: call_id.clone(),
                         path,
@@ -235,7 +238,8 @@ impl ObservedTool {
                 [first, last] => Some((first.as_u64()?, last.as_u64()?)),
                 _ => None,
             });
-        let full = matches!((total, shown), (Some(total), Some((1, last))) if last == total);
+        let full = matches!((total, shown), (Some(0), Some((0, 0))))
+            || matches!((total, shown), (Some(total), Some((1, last))) if last == total);
         let Some(version) = outcome
             .value
             .get("_smith_file_version")

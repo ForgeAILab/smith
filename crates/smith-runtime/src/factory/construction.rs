@@ -51,6 +51,16 @@ pub(super) fn prepare_prompt_stage(
         &agent_profile.capabilities,
         &request.capability_denials,
     );
+    // Keep the handler registered for forced or restored questions, but only
+    // advertise it when the same activation epoch can actually answer one.
+    let interaction_ready = capabilities::questionnaire_eligible(request)
+        && request
+            .interaction
+            .as_ref()
+            .is_some_and(|broker| broker.readiness() == InteractionReadiness::Ready)
+        && limits.admits(&agent_runtime::registry::RegistryId::tool(
+            agent_runtime::harness::QUESTIONNAIRE_TOOL_NAME,
+        ));
     let prompt_context = DynamicPromptContext {
         project_instructions: project_instructions.clone(),
         agent_profile: Some(AgentProfilePrompt {
@@ -63,7 +73,7 @@ pub(super) fn prepare_prompt_stage(
             revision: agent_profile.revision.clone(),
         }),
         todo_planning: capabilities::todo_planning_eligible(request),
-        questionnaire: capabilities::questionnaire_eligible(request),
+        questionnaire: interaction_ready,
         delegation: capabilities::delegation_eligible(request)
             && limits.admits(&agent_runtime::registry::RegistryId::tool(
                 crate::delegation::AGENT_TOOL_NAME,
@@ -121,6 +131,7 @@ pub(super) fn prepare_prompt_stage(
     loop_config.system_prompt = None;
 
     Ok(PromptStage {
+        interaction_ready,
         project_instructions,
         contributor,
         rendered,
@@ -459,16 +470,6 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
 
     let tool_authority = Arc::new(SmithToolAuthority::new(workspace.root()));
     let tool_coverage = tool_authority.coverage().clone();
-    let interaction_ready = !matches!(request.surface, HostSurface::Child)
-        && request
-            .interaction
-            .as_ref()
-            .is_some_and(|broker| broker.readiness() == InteractionReadiness::Ready);
-    let activation_context = if interaction_ready {
-        ActivationContext::new().with_ready_config([INTERACTION_READY_CONFIG])
-    } else {
-        ActivationContext::new()
-    };
     let scope_inputs = ScopeInputs::new().with_identity(
         ScopeIdentity::new()
             .with_workspace(workspace.root())
@@ -617,7 +618,9 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         .scope_inputs(scope_inputs)
         .capability_resolver(Arc::new(CapabilityResolver::new()))
         .activation_policy(Arc::new(FailClosedPolicy))
-        .activation_context(activation_context)
+        .activation_context(crate::abilities::activation_context(
+            prompt.interaction_ready,
+        ))
         .activation_budget(activation_budget)
         .context_contributor(Arc::new(
             if crate::prompt::web_research_eligible(&capabilities.tools, &web.hosted) {
@@ -677,6 +680,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         &capabilities.tools,
         &capabilities.abilities,
         &capability_limits,
+        prompt.interaction_ready,
     ) {
         builder = builder.context_contributor(Arc::new(index));
     }
@@ -798,6 +802,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
                 secrets,
                 profile_routes: child_profile_routes,
                 capability_limits: capability_limits.clone(),
+                return_questions: request.surface == HostSurface::Terminal,
                 approval,
                 workspace,
                 clock,

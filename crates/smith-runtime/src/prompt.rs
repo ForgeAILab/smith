@@ -137,7 +137,7 @@ Ask the user only for a material choice or missing fact that cannot be inferred 
 Continue autonomously for routine, reversible implementation details. Keep a questionnaire \
 to one through three short questions with clear, mutually exclusive choices when possible. \
 A child needs-input result is informational and does not itself open a user prompt; the \
-parent decides whether to invoke its root ask_user capability.";
+parent decides whether to invoke root ask_user.";
 
 pub(crate) const CHILD_REPORT: &str = "Your final message goes to the parent agent. Unless the task \
 asks for a specific form or length, keep it to about 250 words: the result, the files you \
@@ -169,8 +169,7 @@ If an artifact is not found, never guess another ID.\n\
 \n\
 Use resume only to continue an interrupted, resumable child's checkpoint. Never silently \
 replace a missing, incompatible or non-resumable child. \
-For needs_input, decide whether to invoke root ask_user, then send the answer with an \
-explicit agent follow_up. \
+For needs_input, send the answer with an explicit agent follow_up. \
 Stop a child with agent action stop and its child_id; task_output and task_stop control \
 background shell tasks only.\n\
 \n\
@@ -238,7 +237,7 @@ pub struct DynamicPromptContext {
     pub agent_profile: Option<AgentProfilePrompt>,
     /// Whether this run registers the todo-planning tool.
     pub todo_planning: bool,
-    /// Whether this run registers the root questionnaire tool.
+    /// Whether this run can ask the user a question.
     pub questionnaire: bool,
     /// Whether the active profile permits delegating to a child agent.
     pub delegation: bool,
@@ -341,6 +340,7 @@ impl SmithPromptContributor {
                 !matches!(
                     fragment.id.as_str(),
                     "smith.prompt.advisor"
+                        | "smith.prompt.questionnaire"
                         | "smith.prompt.delegation"
                         | "smith.prompt.ultra"
                         | "smith.prompt.persistent"
@@ -553,13 +553,13 @@ pub fn dynamic_fragments(context: &DynamicPromptContext) -> Vec<ContextFragment>
         (
             "questionnaire",
             QUESTIONNAIRE,
-            "smith-prompt-questionnaire-2",
+            "smith-prompt-questionnaire-3",
             context.questionnaire,
         ),
         (
             "delegation",
             DELEGATION,
-            "smith-prompt-delegation-11",
+            "smith-prompt-delegation-12",
             context.delegation,
         ),
         (

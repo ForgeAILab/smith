@@ -40,7 +40,7 @@ async fn provider_planning_records_every_versioned_smith_prompt_fragment() {
             revision: smith.policy().agent_profile_revision.clone(),
         }),
         todo_planning: true,
-        questionnaire: true,
+        questionnaire: false,
         delegation: true,
         ..smith_runtime::prompt::DynamicPromptContext::default()
     });

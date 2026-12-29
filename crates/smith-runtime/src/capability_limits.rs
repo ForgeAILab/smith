@@ -55,6 +55,7 @@ pub(crate) fn activatable_tools(
     tools: &[std::sync::Arc<dyn agent_runtime_core::tool::Tool>],
     abilities: &SealedAbilities,
     limits: &CapabilityLimits,
+    interaction_ready: bool,
 ) -> Option<ActivatableTools> {
     let pinned = pinned_core(abilities);
     let names = tools
@@ -62,7 +63,9 @@ pub(crate) fn activatable_tools(
         .map(|tool| tool.spec().name)
         .filter(|name| {
             let id = RegistryId::tool(name);
-            !pinned.contains(&id) && limits.admits(&id)
+            (interaction_ready || name != agent_runtime::harness::QUESTIONNAIRE_TOOL_NAME)
+                && !pinned.contains(&id)
+                && limits.admits(&id)
         })
         .collect::<Vec<_>>();
     if names.is_empty() {
@@ -270,7 +273,8 @@ mod tests {
                 .map(|tool| (tool, RegistrySource::BuiltIn)),
         )
         .unwrap();
-        let open = activatable_tools(&tools, &abilities, &CapabilityLimits::default()).unwrap();
+        let open =
+            activatable_tools(&tools, &abilities, &CapabilityLimits::default(), false).unwrap();
         assert!(open.body.contains("registry.activate"), "{}", open.body);
         assert!(open.body.contains("agent"), "{}", open.body);
         // `write_todos` is pinned into every session, so the index never
@@ -288,7 +292,7 @@ mod tests {
             allow: Vec::new(),
             deny: vec!["tool:agent".into()],
         };
-        let narrowed = activatable_tools(&tools, &abilities, &denied).unwrap();
+        let narrowed = activatable_tools(&tools, &abilities, &denied, false).unwrap();
         assert!(!narrowed.body.contains("agent"), "{}", narrowed.body);
         assert!(narrowed.body.contains("get_goal"), "{}", narrowed.body);
         assert_ne!(open.revision, narrowed.revision);

@@ -25,7 +25,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use agent_runtime::ability::Ability;
-use agent_runtime::ability::activation::{ActivationContext, FailClosedPolicy};
+use agent_runtime::ability::activation::FailClosedPolicy;
 use agent_runtime::agent::config::LoopConfig;
 use agent_runtime::capability::{ActivationBudget, CapabilityResolver};
 use agent_runtime::context::{ContextBudget, ContextPolicy};
@@ -73,7 +73,7 @@ use serde_json::{Value, json};
 use smith_config::model::AgentPosture;
 use smith_host::ProjectWorkspace;
 
-use crate::abilities::{INTERACTION_READY_CONFIG, seal_tool_abilities};
+use crate::abilities::seal_tool_abilities;
 use crate::authority::SmithToolAuthority;
 use crate::cli_agent::TurnExecution;
 use crate::factory::CACHE_CAPABILITY_REVISION;
@@ -212,6 +212,7 @@ pub struct SmithChildFactory {
     pub(crate) profile_routes: BTreeMap<String, SmithChildRoute>,
     /// The parent session's limits, which every child inherits.
     pub(crate) capability_limits: crate::capability_limits::CapabilityLimits,
+    pub(crate) return_questions: bool,
     pub(crate) approval: Arc<dyn ApprovalPolicy>,
     pub(crate) workspace: Arc<dyn Workspace>,
     pub(crate) clock: Arc<dyn Clock>,
@@ -525,7 +526,9 @@ impl ChildRuntimeFactory for SmithChildFactory {
         tools.extend(plugin_tools.into_iter().filter(|tool| {
             write_capable || crate::factory::capabilities::read_only_extension(tool.spec())
         }));
-        tools.push(Arc::new(crate::questionnaire::SmithQuestionnaireTool));
+        if self.return_questions {
+            tools.push(Arc::new(crate::questionnaire::SmithQuestionnaireTool));
+        }
         tools.push(Arc::new(WriteTodosTool::new()));
         if let Some(store) = self.artifact_store.clone() {
             tools.extend(
@@ -582,8 +585,12 @@ impl ChildRuntimeFactory for SmithChildFactory {
         });
         let child_limits = self.capability_limits.for_child(&route.capabilities);
         let scope_inputs = child_limits.apply(scope_inputs)?;
-        let activatable =
-            crate::capability_limits::activatable_tools(&tools, &abilities, &child_limits);
+        let activatable = crate::capability_limits::activatable_tools(
+            &tools,
+            &abilities,
+            &child_limits,
+            self.return_questions,
+        );
         let activation_budget = ActivationBudget::new(
             ContextBudget::from_limits(&route.model_profile.limits, &route.context_policy)
                 .capability_budget,
@@ -677,13 +684,9 @@ impl ChildRuntimeFactory for SmithChildFactory {
             .scope_inputs(scope_inputs)
             .capability_resolver(Arc::new(CapabilityResolver::new()))
             .activation_policy(Arc::new(FailClosedPolicy))
-            // This readiness fact denotes the coordinator-owned
-            // ReturnToParent route. It does not install or borrow the root
-            // UI broker; the runtime flips the concrete disposition only
-            // after applying the child's narrowed tool view.
-            .activation_context(
-                ActivationContext::new().with_ready_config([INTERACTION_READY_CONFIG]),
-            )
+            // ReturnToParent uses the coordinator, not the root UI broker.
+            // Do not advertise questions for a headless parent.
+            .activation_context(crate::abilities::activation_context(self.return_questions))
             .activation_budget(activation_budget)
             .context_contributor(Arc::new(prompt_contributor))
             .context_contributor(todo_component.clone())

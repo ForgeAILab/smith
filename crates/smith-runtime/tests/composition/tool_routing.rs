@@ -32,7 +32,10 @@ async fn instruction_sections_match_the_registered_tool_surface() {
         "model = \"example-model\"\nposture = \"review\"",
     );
     let fixture = Fixture::new(&review);
-    let smith = factory::build_request(request(&fixture, HostSurface::Terminal))
+    let (broker, _questions) = smith_host::InteractiveInteraction::new();
+    let mut req = request(&fixture, HostSurface::Terminal);
+    req.interaction = Some(Arc::new(broker));
+    let smith = factory::build_request(req)
         .await
         .expect("a review-mode runtime");
 
@@ -297,6 +300,101 @@ async fn a_denied_capability_is_absent_for_the_profile_and_for_the_session() {
         rows.iter().all(|row| !row.id.starts_with("tool:registry.")),
         "the discovery bootstraps are not listed as capabilities"
     );
+}
+
+#[tokio::test]
+async fn questionnaire_guidance_search_and_activation_agree() {
+    let fixture = Fixture::new(FAKE_CONFIG);
+    for (surface, ready, denied) in [
+        (HostSurface::Headless, false, false),
+        (HostSurface::Terminal, false, false),
+        (HostSurface::Terminal, true, true),
+        (HostSurface::Terminal, true, false),
+    ] {
+        let available = ready && !denied;
+        let call = |id, tool, args| {
+            let mut events = tool_call_fragments(0, id, tool, args);
+            events.push(ProviderStreamEvent::Finish {
+                reason: FinishReason::ToolCalls,
+            });
+            ScriptedStream::new(events)
+        };
+        let provider = Arc::new(FakeProvider::new(
+            "example-model",
+            Capabilities::basic_streaming(),
+            vec![
+                call("search", "registry.search", r#"{"query":"ask_user"}"#),
+                call(
+                    "activate",
+                    "registry.activate",
+                    r#"{"ids":["tool:ask_user","tool:agent"]}"#,
+                ),
+                ScriptedStream::new(vec![
+                    ProviderStreamEvent::TextDelta {
+                        text: "done".into(),
+                    },
+                    ProviderStreamEvent::Finish {
+                        reason: FinishReason::Stop,
+                    },
+                ]),
+            ],
+        ));
+        let mut req = request(&fixture, surface);
+        let (broker, _questions) = smith_host::InteractiveInteraction::new();
+        if ready {
+            req.interaction = Some(Arc::new(broker));
+        } else if surface == HostSurface::Headless {
+            req.interaction = Some(Arc::new(smith_host::HeadlessInteraction::new()));
+        }
+        if denied {
+            req.capability_denials.push("tool:ask_user".into());
+        }
+        req.provider = Some(provider.clone());
+        let smith = factory::build_request(req).await.unwrap();
+        let session = smith
+            .runtime()
+            .start_session(StartSession::new())
+            .await
+            .unwrap();
+        session.run(UserInput::text("hi")).await.unwrap();
+        session.shutdown().await.unwrap();
+        let requests = provider.requests();
+        assert_eq!(
+            requests.len(),
+            3,
+            "{surface:?}, ready={ready}, denied={denied}"
+        );
+        let first = serde_json::to_string(&requests[0]).unwrap();
+        assert_eq!(
+            first.contains("ask_user"),
+            available,
+            "{surface:?}, ready={ready}, denied={denied}"
+        );
+        assert_eq!(
+            first.contains("one through three short questions"),
+            available
+        );
+        let search = serde_json::to_string(requests[1].messages.last().unwrap()).unwrap();
+        assert_eq!(search.contains("tool:ask_user"), available, "{search}");
+        let activation = serde_json::to_string(requests[2].messages.last().unwrap()).unwrap();
+        assert_eq!(
+            activation.contains("unknown or not authorized"),
+            !available,
+            "{activation}"
+        );
+        assert_eq!(
+            requests[2].tools.iter().any(|tool| tool.name == "ask_user"),
+            available
+        );
+        let agent = requests[2]
+            .tools
+            .iter()
+            .find(|tool| tool.name == "agent")
+            .unwrap();
+        if !available {
+            assert!(!agent.description.contains("ask_user"));
+        }
+    }
 }
 
 #[tokio::test]

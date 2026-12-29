@@ -72,7 +72,7 @@ async fn an_explicit_deadline_kills_a_background_task() {
 
     let status = wait_for_terminal(&registry, &session, &task_id).await;
     assert_eq!(status, TaskStatus::DeadlineKill);
-    // This is exactly the word `run_task_worker_append` puts in the
+    // This is exactly the word `run_task_worker` puts in the
     // terminal notification's `status` field, so proving it here proves
     // the notification states a deadline kill too.
     assert_eq!(status.as_str(), "deadline_kill");
@@ -266,8 +266,7 @@ async fn two_service_bundles_isolate_task_ids_spools_signals_and_shutdown() {
         .spawn_background_task(&session, "sleep 30".into(), std::env::temp_dir(), None)
         .await
         .unwrap();
-    assert_eq!(first_task, "task:1");
-    assert_eq!(second_task, "task:1");
+    assert_ne!(first_task, second_task);
     assert!(
         first.registry().running_tasks(&session)[0]
             .spool_path
@@ -300,6 +299,117 @@ async fn two_service_bundles_isolate_task_ids_spools_signals_and_shutdown() {
 }
 
 #[tokio::test]
+async fn an_occupied_spool_is_never_opened_for_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("task.log");
+    std::fs::write(&path, "old").unwrap();
+    assert!(
+        matches!(Spool::create(&path).await, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"old");
+}
+
+#[tokio::test]
+async fn stale_logs_and_a_fork_with_no_logs_cannot_replay_an_earlier_task() {
+    let root = tempfile::tempdir().unwrap();
+    let session = unique_session();
+    let dir = root.path().join("tasks");
+    std::fs::create_dir(&dir).unwrap();
+    let stale = dir.join("task_1.log");
+    std::fs::write(&stale, "old tests passed\n").unwrap();
+    let mut prior = "task:1".to_owned();
+    for (id, spool) in [
+        (session.clone(), dir.clone()),
+        (session, dir),
+        (unique_session(), root.path().join("fork/tasks")),
+    ] {
+        let registry = BackgroundTaskRegistry::new();
+        registry.register_session_context(&id, None, None, spool.clone());
+        let (task, reference) = registry
+            .spawn_background_task(&id, "echo new".into(), root.path().into(), None)
+            .await
+            .unwrap();
+        wait_for_terminal(&registry, &id, &task).await;
+        assert_eq!(
+            registry
+                .get_task_output(&id, &task, 0, 100)
+                .await
+                .unwrap()
+                .output,
+            "new\n"
+        );
+        assert_eq!(
+            read_spool_tail(&spool.parent().unwrap().join(reference)).await,
+            "new"
+        );
+        assert!(registry.get_task_output(&id, &prior, 0, 100).await.is_err());
+        assert!(registry.stop_task(&id, &prior).await.is_err());
+        prior = task;
+    }
+    assert_eq!(
+        std::fs::read_to_string(stale).unwrap(),
+        "old tests passed\n"
+    );
+}
+
+#[tokio::test]
+async fn unregistered_child_sessions_do_not_share_spools_or_task_ids_across_hosts() {
+    let child = SessionId::new("child-1");
+    let mut dirs = Vec::new();
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let registry = BackgroundTaskRegistry::new();
+        let (task, _) = registry
+            .spawn_background_task(&child, "sleep 30".into(), std::env::temp_dir(), None)
+            .await
+            .unwrap();
+        dirs.push(
+            registry.running_tasks(&child)[0]
+                .spool_path
+                .parent()
+                .unwrap()
+                .to_owned(),
+        );
+        registry.stop_task(&child, &task).await.unwrap();
+        ids.push(task);
+    }
+    assert_ne!(dirs[0], dirs[1]);
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[tokio::test]
+async fn adoption_caps_the_prefix_and_never_appends_after_truncation() {
+    let registry = BackgroundTaskRegistry::new();
+    let session = unique_session();
+    let child = spawn_shell_cmd("true", &std::env::temp_dir(), &[]).unwrap();
+    let (tx, rx) = mpsc::channel(1);
+    tx.send("after".into()).await.unwrap();
+    drop(tx);
+    let (task, _) = registry
+        .adopt_foreground_task(
+            &session,
+            "true".into(),
+            std::env::temp_dir(),
+            child,
+            None,
+            &"a".repeat(MAX_SPOOL_BYTES + 1),
+            rx,
+            None,
+        )
+        .await
+        .unwrap();
+    wait_for_terminal(&registry, &session, &task).await;
+    let result = registry
+        .get_task_output(&session, &task, 0, MAX_SPOOL_BYTES + 1024)
+        .await
+        .unwrap();
+    assert!(result.truncated);
+    assert!(result.output.len() <= MAX_SPOOL_BYTES);
+    assert!(result.output.starts_with("aaaa"));
+    assert!(!result.output.contains("after"));
+}
+
+#[tokio::test]
 async fn spool_output_is_capped_with_an_explicit_truncation_marker() {
     let registry = BackgroundTaskRegistry::new();
     let session = unique_session();
@@ -325,7 +435,7 @@ async fn spool_output_is_capped_with_an_explicit_truncation_marker() {
         .unwrap();
     assert!(result.truncated, "expected the spool to report truncation");
     assert!(
-        result.output.len() <= MAX_SPOOL_BYTES + 4096,
+        result.output.len() <= MAX_SPOOL_BYTES,
         "spool grew past its cap: {} bytes",
         result.output.len()
     );

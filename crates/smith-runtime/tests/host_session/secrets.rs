@@ -1,5 +1,7 @@
 #![cfg(unix)]
 use super::*;
+#[path = "../support/task_provider.rs"]
+mod task_provider;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 
@@ -414,6 +416,18 @@ async fn shell_cuts_wraps_and_smith_output_pages_hide_known_fragments() {
     spool.push_str(&" ".repeat(65_536 - 45 - spool.len()));
     spool.push_str(&keys[5]);
     std::fs::write(project.join("spool.txt"), spool).unwrap();
+    let script = Arc::new(task_provider::TaskProvider(std::sync::Mutex::new(
+        Arc::new(FakeProvider::text_reply("unused")),
+    )));
+    let mut request = fixture.request(HostSurface::Headless);
+    request.runtime.provider = Some(script.clone());
+    let host = start(request).await.unwrap();
+    let id = host.session().id().clone();
+    let tasks = host.background_tasks();
+    let (task, _) = tasks
+        .spawn_background_task(&id, "cat spool.txt".to_owned(), project.to_owned(), None)
+        .await
+        .unwrap();
     let provider = Arc::new(FakeProvider::new(
         "example-model",
         Capabilities::basic_streaming(),
@@ -429,9 +443,9 @@ async fn shell_cuts_wraps_and_smith_output_pages_hide_known_fragments() {
             tool(
                 "page",
                 "task_output",
-                json!({"task_id":"task:1","offset":18,"limit":23}),
+                json!({"task_id":task,"offset":18,"limit":23}),
             ),
-            tool("default-page", "task_output", json!({"task_id":"task:1"})),
+            tool("default-page", "task_output", json!({"task_id":task})),
             tool(
                 "partial-edit",
                 "edit",
@@ -440,16 +454,7 @@ async fn shell_cuts_wraps_and_smith_output_pages_hide_known_fragments() {
             stop(),
         ],
     ));
-    let mut request = fixture.request(HostSurface::Headless);
-    request.runtime.provider = Some(provider.clone());
-    let host = start(request).await.unwrap();
-    let id = host.session().id().clone();
-    let tasks = host.background_tasks();
-    let (task, _) = tasks
-        .spawn_background_task(&id, "cat spool.txt".to_owned(), project.to_owned(), None)
-        .await
-        .unwrap();
-    assert_eq!(task, "task:1");
+    *script.0.lock().unwrap() = provider.clone();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while !tasks.running_tasks(&id).is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;

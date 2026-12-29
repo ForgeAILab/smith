@@ -193,9 +193,10 @@ impl Environment for PanicsIfCredentialResolved {
 #[tokio::test]
 async fn a_resolved_fake_configuration_builds_a_runtime_and_runs_a_turn() {
     let fixture = Fixture::new(FAKE_CONFIG);
-    let smith = factory::build_request(request(&fixture, HostSurface::Terminal))
-        .await
-        .expect("a runtime");
+    let (broker, _questions) = smith_host::InteractiveInteraction::new();
+    let mut req = request(&fixture, HostSurface::Terminal);
+    req.interaction = Some(Arc::new(broker));
+    let smith = factory::build_request(req).await.expect("a runtime");
 
     let policy = smith.policy();
     assert_eq!(policy.provider_name, "local");

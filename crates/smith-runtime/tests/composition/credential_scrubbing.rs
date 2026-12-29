@@ -249,7 +249,13 @@ mode = "allow-all"
     );
 
     let bg_wire = serde_json::to_string(&requests[2].messages).expect("bg tool result");
-    let task_id = "task:1";
+    let task_id = bg_wire
+        .split_once("background as task ")
+        .expect("spawn result")
+        .1
+        .split_once('.')
+        .expect("task ID")
+        .0;
     let mut final_status = TaskStatus::Running;
     for _ in 0..200 {
         let out = bg_services

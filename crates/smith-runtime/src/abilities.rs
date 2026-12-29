@@ -7,7 +7,9 @@
 
 use std::sync::Arc;
 
-use agent_runtime::ability::activation::{Activated, ActivationError, ActivationHandle};
+use agent_runtime::ability::activation::{
+    Activated, ActivationContext, ActivationError, ActivationHandle,
+};
 use agent_runtime::ability::descriptor::{
     AbilityDescriptor, ContextCost, DependencyRequirement, ReadinessRequirement, RiskLevel,
 };
@@ -26,7 +28,15 @@ use crate::delegation::AGENT_TOOL_NAME;
 use crate::tool_output::ARTIFACT_LIST_TOOL_NAME;
 
 /// Named readiness fact required before `ask_user` may activate.
-pub(crate) const INTERACTION_READY_CONFIG: &str = "host.interaction";
+const INTERACTION_READY_CONFIG: &str = "host.interaction";
+
+pub(crate) fn activation_context(interaction_ready: bool) -> ActivationContext {
+    if interaction_ready {
+        ActivationContext::new().with_ready_config([INTERACTION_READY_CONFIG])
+    } else {
+        ActivationContext::new()
+    }
+}
 
 /// Seals one deterministic ability entry for every registered tool.
 ///

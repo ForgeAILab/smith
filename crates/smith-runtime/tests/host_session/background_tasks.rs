@@ -1,5 +1,55 @@
 use super::*;
 
+#[tokio::test]
+async fn background_tasks_live_across_turns_but_never_alias_after_resume() {
+    let fixture = Fixture::new();
+    let host = start(fixture.request(HostSurface::Terminal)).await.unwrap();
+    let id = host.session().id().clone();
+    let cwd = fixture.project.path().to_owned();
+    host.session().run(UserInput::text("start")).await.unwrap();
+    let (old, _) = host
+        .background_tasks()
+        .spawn_background_task(&id, "echo old; sleep 30".into(), cwd.clone(), None)
+        .await
+        .unwrap();
+    host.session().run(UserInput::text("check")).await.unwrap();
+    let result = host
+        .background_tasks()
+        .get_task_output(&id, &old, 0, 100)
+        .await
+        .unwrap();
+    assert!(!result.status.is_terminal());
+    host.shutdown().await.unwrap();
+
+    let resumed = start(fixture.request(HostSurface::Terminal).resume(id.clone()))
+        .await
+        .unwrap();
+    let tasks = resumed.background_tasks();
+    let (new, _) = tasks
+        .spawn_background_task(&id, "echo new".into(), cwd, None)
+        .await
+        .unwrap();
+    assert_ne!(old, new);
+    assert!(tasks.get_task_output(&id, &old, 0, 100).await.is_err());
+    assert!(tasks.stop_task(&id, &old).await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !tasks.running_tasks(&id).is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        tasks
+            .get_task_output(&id, &new, 0, 100)
+            .await
+            .unwrap()
+            .output,
+        "new\n"
+    );
+    resumed.shutdown().await.unwrap();
+}
+
 /// A background task start marker with no terminal marker is the same
 /// crash shape as an unresolved monitor or child: resume must report it
 /// through `recovered_ephemeral_work` and must never spawn a process for it,
@@ -176,10 +226,14 @@ async fn a_background_task_terminal_notification_reaches_the_parent_model_at_a_s
     let host = start(request).await.expect("a hosted session");
     let session_id = host.session().id().clone();
 
-    host.background_tasks()
+    let spool = host.paths().unwrap().tasks_dir(&session_id).unwrap();
+    std::fs::create_dir_all(&spool).unwrap();
+    std::fs::write(spool.join("task_1.log"), "old tests passed\n").unwrap();
+    let (task, _) = host
+        .background_tasks()
         .spawn_background_task(
             &session_id,
-            "true".to_owned(),
+            "echo new".to_owned(),
             fixture.project.path().to_path_buf(),
             None,
         )
@@ -222,6 +276,8 @@ async fn a_background_task_terminal_notification_reaches_the_parent_model_at_a_s
         1,
         "the terminal notification is injected exactly once"
     );
+    assert_eq!(deliveries[0]["task_id"], task);
+    assert_eq!(deliveries[0]["output_tail"], "new");
     assert_eq!(deliveries[0]["status"], "exited");
     assert_eq!(deliveries[0]["exit_code"], 0);
 

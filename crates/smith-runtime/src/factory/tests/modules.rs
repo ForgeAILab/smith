@@ -1407,6 +1407,7 @@ async fn harness_feedback_pinned_in_every_surface_and_absent_when_off() {
             &tools,
             runtime.abilities(),
             &Default::default(),
+            false,
         );
         assert!(index.is_none());
         let bridged =

@@ -640,10 +640,17 @@ fn bounded_image(path: &Path) -> Result<Option<Vec<u8>>, RuntimeError> {
 fn bounded_capability_image(
     ctx: &InvocationContext,
     path: &Path,
+    reads: &ReadRecorder,
 ) -> Result<Option<Vec<u8>>, RuntimeError> {
-    crate::support::project_workspace(ctx)?
-        .read_optional_bounded(path, MAX_IMAGE_BYTES as usize)
-        .map(|read| read.map(|read| read.bytes))
+    let image = crate::support::project_workspace(ctx)?
+        .read_optional_bounded(path, MAX_IMAGE_BYTES as usize)?;
+    Ok(image.map(|read| {
+        // Only an empty image proves a full view without showing any text.
+        if read.bytes.is_empty() {
+            reads.record(path.to_owned(), true, read.version);
+        }
+        read.bytes
+    }))
 }
 
 fn hash(bytes: Option<&[u8]>) -> String {

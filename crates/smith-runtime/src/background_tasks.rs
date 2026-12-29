@@ -11,7 +11,7 @@ use agent_runtime_core::error::{ErrorKind, RuntimeError};
 use agent_runtime_core::ids::SessionId;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -26,6 +26,7 @@ const STOP_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Hard cap on task output spool file size (8 MiB).
 pub const MAX_SPOOL_BYTES: usize = 8 * 1024 * 1024;
+const TRUNCATION: &[u8] = b"\n[output truncated at 8388608 bytes]\n";
 
 /// Terminal state or running status of a background task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +81,7 @@ impl TaskStatus {
 /// Metadata describing a background task.
 #[derive(Debug, Clone)]
 pub struct BackgroundTaskInfo {
-    /// Session-scoped identity, shape `task:<n>`.
+    /// Session-scoped, opaque identity returned to the caller.
     pub task_id: String,
     /// The command line the task runs.
     pub command: String,
@@ -137,7 +138,6 @@ struct SessionTaskState {
     session_handle: Option<SessionHandle>,
     journal: Option<Arc<EventJournal>>,
     spool_dir: PathBuf,
-    counter: u64,
     tasks: HashMap<String, TaskEntry>,
     foreground_background_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -148,15 +148,58 @@ impl SessionTaskState {
             session_handle: None,
             journal: None,
             spool_dir,
-            counter: 0,
             tasks: HashMap::new(),
             foreground_background_tx: None,
         }
     }
+}
 
-    fn next_task_id(&mut self) -> String {
-        self.counter += 1;
-        format!("task:{}", self.counter)
+struct Handoff<'a> {
+    child: Child,
+    group_pid: Option<u32>,
+    captured: &'a str,
+    lines: mpsc::Receiver<String>,
+}
+
+/// Captured foreground output and live lines share one file and one byte budget.
+struct Spool {
+    file: tokio::fs::File,
+    remaining: usize,
+    truncated: bool,
+}
+
+impl Spool {
+    async fn create(path: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            file: tokio::fs::File::create_new(path).await?,
+            remaining: MAX_SPOOL_BYTES,
+            truncated: false,
+        })
+    }
+
+    async fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if self.truncated {
+            return Ok(());
+        }
+        if bytes.len() <= self.remaining {
+            self.remaining -= bytes.len();
+            return self.file.write_all(bytes).await;
+        }
+        // Keep the marker inside the cap, even when the previous write fit exactly.
+        self.truncated = true;
+        if self.remaining < TRUNCATION.len() {
+            self.file
+                .seek(std::io::SeekFrom::Start(
+                    (MAX_SPOOL_BYTES - TRUNCATION.len()) as u64,
+                ))
+                .await?;
+        } else {
+            self.file
+                .write_all(&bytes[..self.remaining - TRUNCATION.len()])
+                .await?;
+        }
+        self.file.write_all(TRUNCATION).await?;
+        self.file.flush().await
     }
 }
 
@@ -222,7 +265,10 @@ impl BackgroundTaskRegistry {
         let mut map = self.sessions.write().unwrap();
         map.entry(session_id.clone())
             .or_insert_with(|| {
-                let default_spool = std::env::temp_dir().join(format!("smith_tasks_{session_id}"));
+                // Children need not have a registered context. Their session names can
+                // recur in another host and are not filesystem path components.
+                let default_spool =
+                    std::env::temp_dir().join(format!("smith-tasks-{}", uuid::Uuid::new_v4()));
                 Arc::new(Mutex::new(SessionTaskState::new(default_spool)))
             })
             .clone()
@@ -253,81 +299,8 @@ impl BackgroundTaskRegistry {
         cwd: PathBuf,
         timeout_ms: Option<u64>,
     ) -> Result<(String, String), RuntimeError> {
-        let session = self.get_or_create_session(session_id);
-
-        let (task_id, spool_dir, journal, session_handle) = {
-            let mut state = session.lock().unwrap();
-            let id = state.next_task_id();
-            (
-                id,
-                state.spool_dir.clone(),
-                state.journal.clone(),
-                state.session_handle.clone(),
-            )
-        };
-
-        tokio::fs::create_dir_all(&spool_dir).await.map_err(|e| {
-            RuntimeError::new(ErrorKind::Internal, format!("cannot create spool dir: {e}"))
-        })?;
-
-        let sanitized_id = task_id.replace(':', "_");
-        let spool_path = spool_dir.join(format!("{sanitized_id}.log"));
-
-        let scrubbed_env_vars = self.scrubbed_env_vars();
-        let mut child = spawn_shell_cmd(&command, &cwd, &scrubbed_env_vars)?;
-        let group_pid = child.id();
-
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let source = OutputSource::Streams { stdout, stderr };
-
-        if let Some(j) = &journal {
-            let _ = j.record_task_started(&task_id).await;
-        }
-
-        let (stop_tx, stop_rx) = oneshot::channel::<StopRequest>();
-        let (completion_tx, completion) = watch::channel(TaskStatus::Running);
-
-        {
-            let mut state = session.lock().unwrap();
-            state.tasks.insert(
-                task_id.clone(),
-                TaskEntry {
-                    task_id: task_id.clone(),
-                    command: command.clone(),
-                    cwd: cwd.clone(),
-                    spool_path: spool_path.clone(),
-                    status: TaskStatus::Running,
-                    timeout_ms,
-                    stop_tx: Some(stop_tx),
-                    completion,
-                },
-            );
-        }
-
-        let task_id_clone = task_id.clone();
-        let session_clone = session.clone();
-
-        tokio::spawn(async move {
-            run_task_worker_append(
-                session_clone,
-                task_id_clone,
-                child,
-                group_pid,
-                source,
-                spool_path,
-                0,
-                timeout_ms,
-                stop_rx,
-                completion_tx,
-                journal,
-                session_handle,
-            )
-            .await;
-        });
-
-        let spool_ref = format!("tasks/{sanitized_id}.log");
-        Ok((task_id, spool_ref))
+        self.start_task(session_id, command, cwd, timeout_ms, None)
+            .await
     }
 
     /// Adopts an already-running child process as a background task.
@@ -353,13 +326,28 @@ impl BackgroundTaskRegistry {
         lines: mpsc::Receiver<String>,
         timeout_ms: Option<u64>,
     ) -> Result<(String, String), RuntimeError> {
-        let session = self.get_or_create_session(session_id);
+        let handoff = Handoff {
+            child,
+            group_pid,
+            captured: captured_so_far,
+            lines,
+        };
+        self.start_task(session_id, command, cwd, timeout_ms, Some(handoff))
+            .await
+    }
 
-        let (task_id, spool_dir, journal, session_handle) = {
-            let mut state = session.lock().unwrap();
-            let id = state.next_task_id();
+    async fn start_task(
+        &self,
+        session_id: &SessionId,
+        command: String,
+        cwd: PathBuf,
+        timeout_ms: Option<u64>,
+        handoff: Option<Handoff<'_>>,
+    ) -> Result<(String, String), RuntimeError> {
+        let session = self.get_or_create_session(session_id);
+        let (spool_dir, journal, session_handle) = {
+            let state = session.lock().unwrap();
             (
-                id,
                 state.spool_dir.clone(),
                 state.journal.clone(),
                 state.session_handle.clone(),
@@ -369,18 +357,53 @@ impl BackgroundTaskRegistry {
         tokio::fs::create_dir_all(&spool_dir).await.map_err(|e| {
             RuntimeError::new(ErrorKind::Internal, format!("cannot create spool dir: {e}"))
         })?;
-
-        let sanitized_id = task_id.replace(':', "_");
-        let spool_path = spool_dir.join(format!("{sanitized_id}.log"));
-
-        tokio::fs::write(&spool_path, captured_so_far)
-            .await
-            .map_err(|e| {
-                RuntimeError::new(
-                    ErrorKind::Internal,
-                    format!("cannot write spool header: {e}"),
-                )
-            })?;
+        // History can outlive both the registry and the entire spool directory
+        // (including on a fork). Never derive identity from either one's contents.
+        // Short, because an agent repeats it in every call; a name that is taken
+        // is drawn again. Reserve the file before spawning or publishing: never
+        // follow an existing link, truncate someone else's log, or reopen the
+        // path to append later.
+        let mut attempts = 0;
+        let (task_id, filename, spool_path, mut spool) = loop {
+            let id = &uuid::Uuid::new_v4().simple().to_string()[..8];
+            let filename = format!("task_{id}.log");
+            let path = spool_dir.join(&filename);
+            match Spool::create(&path).await {
+                Ok(spool) => break (format!("task:{id}"), filename, path, spool),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < 8 => {
+                    attempts += 1;
+                }
+                Err(e) => {
+                    return Err(RuntimeError::internal(format!(
+                        "cannot create task spool: {e}"
+                    )));
+                }
+            }
+        };
+        let (child, group_pid, source) = if let Some(handoff) = handoff {
+            spool
+                .write(handoff.captured.as_bytes())
+                .await
+                .map_err(|e| RuntimeError::internal(format!("cannot write spool header: {e}")))?;
+            spool
+                .file
+                .flush()
+                .await
+                .map_err(|e| RuntimeError::internal(format!("cannot flush spool header: {e}")))?;
+            (
+                handoff.child,
+                handoff.group_pid,
+                OutputSource::Lines(handoff.lines),
+            )
+        } else {
+            let mut child = spawn_shell_cmd(&command, &cwd, &self.scrubbed_env_vars())?;
+            let source = OutputSource::Streams {
+                stdout: child.stdout.take(),
+                stderr: child.stderr.take(),
+            };
+            let group_pid = child.id();
+            (child, group_pid, source)
+        };
 
         if let Some(j) = &journal {
             let _ = j.record_task_started(&task_id).await;
@@ -395,8 +418,8 @@ impl BackgroundTaskRegistry {
                 task_id.clone(),
                 TaskEntry {
                     task_id: task_id.clone(),
-                    command: command.clone(),
-                    cwd: cwd.clone(),
+                    command,
+                    cwd,
                     spool_path: spool_path.clone(),
                     status: TaskStatus::Running,
                     timeout_ms,
@@ -406,31 +429,21 @@ impl BackgroundTaskRegistry {
             );
         }
 
-        let task_id_clone = task_id.clone();
-        let session_clone = session.clone();
-        // Measured before the spawn: the borrow cannot outlive this method.
-        let initial_bytes = captured_so_far.len();
-
-        tokio::spawn(async move {
-            run_task_worker_append(
-                session_clone,
-                task_id_clone,
-                child,
-                group_pid,
-                OutputSource::Lines(lines),
-                spool_path,
-                initial_bytes,
-                timeout_ms,
-                stop_rx,
-                completion_tx,
-                journal,
-                session_handle,
-            )
-            .await;
-        });
-
-        let spool_ref = format!("tasks/{sanitized_id}.log");
-        Ok((task_id, spool_ref))
+        tokio::spawn(run_task_worker(
+            session,
+            task_id.clone(),
+            child,
+            group_pid,
+            source,
+            spool_path,
+            spool,
+            timeout_ms,
+            stop_rx,
+            completion_tx,
+            journal,
+            session_handle,
+        ));
+        Ok((task_id, format!("tasks/{filename}")))
     }
 
     /// Queries output slice for a task.
@@ -466,7 +479,7 @@ impl BackgroundTaskRegistry {
         let end = (start + limit).min(file_len);
         let slice = &content[start..end];
         let output_text = String::from_utf8_lossy(slice).to_string();
-        let truncated = content.ends_with(b"[output truncated at 8388608 bytes]\n");
+        let truncated = content.ends_with(TRUNCATION);
 
         Ok(TaskOutputResult {
             task_id: task_id.to_string(),
@@ -890,14 +903,14 @@ enum OutputSource {
 // lifecycle wiring; already reduced by one when `stdout`/`stderr` collapsed
 // into `source` above.
 #[allow(clippy::too_many_arguments)]
-async fn run_task_worker_append(
+async fn run_task_worker(
     session: Arc<Mutex<SessionTaskState>>,
     task_id: String,
     mut child: Child,
     group_pid: Option<u32>,
     source: OutputSource,
     spool_path: PathBuf,
-    initial_bytes: usize,
+    mut spool: Spool,
     timeout_ms: Option<u64>,
     mut stop_rx: oneshot::Receiver<StopRequest>,
     completion_tx: watch::Sender<TaskStatus>,
@@ -935,34 +948,13 @@ async fn run_task_worker_append(
         OutputSource::Lines(lines_rx) => lines_rx,
     };
 
-    let spool_path_clone = spool_path.clone();
     let mut writer = tokio::spawn(async move {
-        let mut bytes_written = initial_bytes;
-        let mut truncated = false;
-        let mut file = tokio::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&spool_path_clone)
-            .await
-            .ok();
-
-        while let Some(line) = lines_rx.recv().await {
-            if let Some(ref mut f) = file {
-                let line_len = line.len() + 1;
-                if bytes_written + line_len > MAX_SPOOL_BYTES {
-                    if !truncated {
-                        let _ = f
-                            .write_all(b"\n[output truncated at 8388608 bytes]\n")
-                            .await;
-                        truncated = true;
-                    }
-                    continue;
-                }
-                let _ = f.write_all(line.as_bytes()).await;
-                let _ = f.write_all(b"\n").await;
-                bytes_written += line_len;
-            }
+        // Keep draining after truncation so a full pipe cannot block the child.
+        while let Some(mut line) = lines_rx.recv().await {
+            line.push('\n');
+            let _ = spool.write(line.as_bytes()).await;
         }
+        let _ = spool.file.flush().await;
     });
 
     let timeout_fut = async {
@@ -1064,7 +1056,11 @@ async fn read_spool_tail(path: &Path) -> String {
     if trimmed.len() <= 2000 {
         trimmed.to_string()
     } else {
-        format!("...[truncated]\n{}", &trimmed[trimmed.len() - 2000..])
+        let mut start = trimmed.len() - 2000;
+        while !trimmed.is_char_boundary(start) {
+            start += 1;
+        }
+        format!("...[truncated]\n{}", &trimmed[start..])
     }
 }
 

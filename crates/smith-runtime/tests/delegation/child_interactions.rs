@@ -36,7 +36,8 @@ async fn a_child_tool_call_reaches_the_parent_with_the_identity_its_arguments_re
             ]),
         ],
     ));
-    let mut runtime_request = request(&fixture, provider);
+    let mut runtime_request = request(&fixture, provider.clone());
+    runtime_request.surface = HostSurface::Headless;
     runtime_request.workspace = Some(Arc::new(
         ProjectWorkspace::new(fixture.project.path()).expect("a project workspace"),
     ));
@@ -78,6 +79,11 @@ async fn a_child_tool_call_reaches_the_parent_with_the_identity_its_arguments_re
         .wait_task_outcome(&child)
         .await
         .expect("the child completes");
+    let child_wire = serde_json::to_string(&provider.requests()[0]).unwrap();
+    assert!(
+        !child_wire.contains("ask_user"),
+        "headless child offered a questionnaire"
+    );
 
     let mut parent_phases = Vec::new();
     while let Ok(Some(envelope)) =

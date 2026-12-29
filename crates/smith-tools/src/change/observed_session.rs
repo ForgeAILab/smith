@@ -41,6 +41,50 @@ async fn overwriting_an_unread_file_is_refused() {
 }
 
 #[tokio::test]
+async fn an_empty_file_read_is_a_full_versioned_observation() {
+    let (dir, tools, ctx) = session();
+    let path = dir.path().join("empty");
+    std::fs::write(&path, "").unwrap();
+    let overwrite = json!({"path":"empty", "operation":"overwrite", "new_string":"filled"});
+    assert!(call(&tools, "edit", overwrite.clone(), &ctx).await.is_err());
+    let read = call(&tools, "read", json!({"path":"empty"}), &ctx)
+        .await
+        .unwrap();
+    assert!(!read.is_error, "{}", text_of(&read));
+    assert_eq!(read.value["lines"], 0);
+    assert!(text_of(&read).contains("empty"));
+    let result = call(&tools, "edit", overwrite, &ctx).await.unwrap();
+    assert!(!result.is_error, "{}", text_of(&result));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "filled");
+}
+
+#[tokio::test]
+async fn an_empty_edit_image_counts_but_cannot_authorize_a_later_version() {
+    let (dir, tools, ctx) = session();
+    let path = dir.path().join("file");
+    let create = json!({"path":"file", "operation":"create", "new_string":""});
+    let overwrite = json!({"path":"file", "operation":"overwrite", "new_string":"filled"});
+    call(&tools, "edit", create, &ctx).await.unwrap();
+    call(&tools, "edit", overwrite.clone(), &ctx).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "filled");
+    call(
+        &tools,
+        "edit",
+        json!({"path":"file", "old_string":"filled", "new_string":""}),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    std::fs::write(&path, "user change").unwrap();
+    let error = call(&tools, "edit", overwrite, &ctx).await.unwrap_err();
+    assert!(
+        error.message.contains("changed since it was read"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "user change");
+}
+
+#[tokio::test]
 async fn a_partial_read_does_not_authorize_an_overwrite() {
     let (dir, tools, ctx) = session();
     let body: String = (1..=50).map(|n| format!("line {n}\n")).collect();

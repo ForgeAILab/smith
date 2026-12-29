@@ -56,7 +56,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_runtime::ability::SealedAbilities;
-use agent_runtime::ability::activation::{ActivationContext, FailClosedPolicy};
+use agent_runtime::ability::activation::FailClosedPolicy;
 use agent_runtime::agent::config::{DowngradePolicy, LoopConfig};
 use agent_runtime::capability::{ActivationBudget, CapabilityResolver};
 use agent_runtime::context::{
@@ -126,7 +126,7 @@ use agent_runtime_core::grant::SecurityCheckMode;
 
 use smith_host::rotation::{HeadlessRotation, RotationPolicy};
 
-use crate::abilities::{INTERACTION_READY_CONFIG, seal_tool_abilities};
+use crate::abilities::seal_tool_abilities;
 use crate::advisor::{AdvisorRoute, AdvisorTool};
 use crate::artifact::ArtifactCatalog;
 use crate::authority::SmithToolAuthority;
@@ -1004,6 +1004,7 @@ struct PreparedFactoryInputs {
 
 /// Product context assembled before the runtime builder is configured.
 struct PromptStage {
+    interaction_ready: bool,
     project_instructions: Option<ProjectInstructionsSnapshot>,
     contributor: SmithPromptContributor,
     rendered: String,
