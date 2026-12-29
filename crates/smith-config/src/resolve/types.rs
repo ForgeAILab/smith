@@ -280,6 +280,9 @@ impl Layout {
 pub struct ResolvedConfig {
     /// Owner-configured inline keys, including providers outside the active route.
     pub inline_keys: BTreeMap<String, Secret>,
+    /// Public identifiers and endpoints, including inactive routes. These
+    /// must not become secret merely by sharing a credential substring.
+    pub public_route_text: std::collections::BTreeSet<String>,
     /// Recognize high-confidence unknown token formats in model content.
     pub secret_patterns: bool,
     /// User-local state directory, `<home>/.smith`.

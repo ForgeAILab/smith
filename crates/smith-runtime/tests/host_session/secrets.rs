@@ -374,3 +374,147 @@ async fn config_edit_after_process_resume() {
     assert!(status.success());
     assert!(std::fs::read_to_string(path).unwrap() == original.replace("# initial", "# final"));
 }
+
+#[tokio::test]
+async fn shell_cuts_wraps_and_smith_output_pages_hide_known_fragments() {
+    use sha2::{Digest, Sha256};
+    // Leave task_output's own 64 KiB page limit intact. Keep the whole
+    // rendered page inline so we can check the cut rather than a preview.
+    let fixture = Fixture::with_config(&format!(
+        "{CONFIG}\n[context]\ntool_output_inline_bytes = 262144\n[limits]\ntool_output_limit_bytes = 262144\n"
+    ));
+    let mut config = String::new();
+    let mut keys = Vec::new();
+    for (i, prefix) in [
+        "sk-ant-",
+        "sk-proj-",
+        "sk-or-",
+        "github_pat_",
+        "xai-",
+        "opaque-",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let key = format!("{prefix}{:x}", Sha256::digest(format!("example-{i}")));
+        config.push_str(&format!(
+            "[providers.demo{i}]\nkind = \"openai-compatible\"\napi_key = \"{key}\"\n"
+        ));
+        keys.push(key);
+    }
+    private_config(&fixture, &config);
+    let project = fixture.project.path();
+    let path = project.join("config.toml");
+    std::fs::write(&path, &config).unwrap();
+    std::fs::write(project.join("key.txt"), &keys[0]).unwrap();
+    let mut spool = keys[0].clone();
+    spool.push_str(&" ".repeat(65_536 - 45 - spool.len()));
+    spool.push_str(&keys[5]);
+    std::fs::write(project.join("spool.txt"), spool).unwrap();
+    let provider = Arc::new(FakeProvider::new(
+        "example-model",
+        Capabilities::basic_streaming(),
+        vec![
+            tool(
+                "prefix",
+                "shell",
+                json!({"command":"grep -n api_key config.toml | cut -c1-60"}),
+            ),
+            tool("head", "shell", json!({"command":"head -c 45 key.txt"})),
+            tool("suffix", "shell", json!({"command":"cut -c20- key.txt"})),
+            tool("wrap", "shell", json!({"command":"fold -w 40 key.txt"})),
+            tool(
+                "page",
+                "task_output",
+                json!({"task_id":"task:1","offset":18,"limit":23}),
+            ),
+            tool("default-page", "task_output", json!({"task_id":"task:1"})),
+            tool(
+                "partial-edit",
+                "edit",
+                json!({"path":"config.toml","old_string":"[providers.demo0]","new_string":"[secret:demo0:part]"}),
+            ),
+            stop(),
+        ],
+    ));
+    let mut request = fixture.request(HostSurface::Headless);
+    request.runtime.provider = Some(provider.clone());
+    let host = start(request).await.unwrap();
+    let id = host.session().id().clone();
+    let tasks = host.background_tasks();
+    let (task, _) = tasks
+        .spawn_background_task(&id, "cat spool.txt".to_owned(), project.to_owned(), None)
+        .await
+        .unwrap();
+    assert_eq!(task, "task:1");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !tasks.running_tasks(&id).is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The registry serves slices of unmodified spool data, not pre-masked
+    // lines. The tool must protect a middle section with no provider prefix.
+    let page = tasks.get_task_output(&id, &task, 18, 23).await.unwrap();
+    assert!(page.output == keys[0][18..41]);
+    let default_page = tasks.get_task_output(&id, &task, 0, 0).await.unwrap();
+    assert!(default_page.output.ends_with(&keys[5][..45]));
+    host.session()
+        .run(UserInput::text("inspect previews"))
+        .await
+        .unwrap();
+    let result = |call: &str| host.tool_result_text(&ToolCallId::new(call)).unwrap();
+    let preview = result("prefix");
+    for i in 0..keys.len() {
+        assert!(
+            preview.contains(&format!("[secret:demo{i}:part]")),
+            "missing provider {i}"
+        );
+    }
+    for call in ["head", "suffix", "page"] {
+        assert!(result(call).contains("[secret:demo0:part]"), "{call}");
+    }
+    assert_eq!(result("wrap").matches("[secret:demo0:part]").count(), 2);
+    assert!(result("default-page").contains("[secret:demo5:part]"));
+    assert!(result("partial-edit").contains("partial secret"));
+    assert!(std::fs::read_to_string(path).unwrap() == config);
+    let wire = serde_json::to_string(&provider.requests()).unwrap();
+    assert!(wire.contains("[secret:demo0:part]"));
+    for key in &keys {
+        assert!(
+            !key.as_bytes()
+                .windows(16)
+                .any(|piece| wire.contains(std::str::from_utf8(piece).unwrap()))
+        );
+    }
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn public_route_names_models_and_urls_in_inactive_credentials_remain_visible() {
+    let fixture = Fixture::new();
+    let name = "public-demo-provider";
+    let url = "https://example.invalid/v1";
+    let model = "public-model-name-123";
+    let key = format!("{name}|{url}|{model}|private-value-12345");
+    private_config(
+        &fixture,
+        &format!(
+            "[providers.{name}]\nkind = \"openai-compatible\"\nbase_url = \"{url}\"\napi_key = \"{key}\"\n[profiles.alternate]\nprovider = \"{name}\"\nmodel = \"{model}\"\n"
+        ),
+    );
+    let host = start(fixture.request(HostSurface::Headless)).await.unwrap();
+    for public in [name, url, model] {
+        assert!(host.filter_text(public, "route").is_none());
+    }
+    assert_eq!(
+        host.filter_text(&key, "file").unwrap(),
+        format!("[secret:{name}]")
+    );
+    assert_eq!(
+        host.filter_text("private-value-12345", "file").unwrap(),
+        format!("[secret:{name}:part]")
+    );
+    host.shutdown().await.unwrap();
+}

@@ -1,9 +1,11 @@
 //! Session-local, non-printing credential registry shared by model and edit boundaries.
 
-use std::collections::BTreeMap;
+mod matcher;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use aho_corasick::{AhoCorasick, MatchKind};
+use matcher::Matcher;
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -11,10 +13,10 @@ use sha2::{Digest, Sha256};
 // No generic entropy, bearer, hex or base64 heuristic.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?-u:\b(?:sk-(?:ant|proj|or)-[a-zA-Z0-9_-]{16,}|ghp_[a-zA-Z0-9]{30,}|",
-        r"sk-[a-zA-Z0-9]{40,}|xai-[a-zA-Z0-9]{60,}|[0-9a-f]{32}\.[a-zA-Z0-9]{16}|",
-        r"github_pat_[a-zA-Z0-9_]{30,}|AIza[a-zA-Z0-9_-]{35}|",
-        r"xox[baprs]-[a-zA-Z0-9-]{16,}|AKIA[A-Z0-9]{16})\b)|",
+        r"(?-u:\b(?:sk-(?:ant|proj|or)-[a-zA-Z0-9_-]{12,}|ghp_[a-zA-Z0-9]{12,}|",
+        r"sk-[a-zA-Z0-9]{40,}|xai-[a-zA-Z0-9]{12,}|[0-9a-f]{32}\.[a-zA-Z0-9]{16}|",
+        r"github_pat_[a-zA-Z0-9_]{12,}|AIza[a-zA-Z0-9_-]{12,35}|",
+        r"xox[baprs]-[a-zA-Z0-9-]{12,}|AKIA[A-Z0-9]{16})\b)|",
         r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----\r?\n",
         r"[a-zA-Z0-9+/=\r\n]+-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"
     ))
@@ -37,10 +39,36 @@ fn unknown_digest(name: &str) -> Option<&str> {
     })
 }
 
+// Require a mix of letters and digits for the newly recognized short
+// suffixes. Keep recognizing longer formats even if they lack that mix.
+fn distinctive(token: &str) -> bool {
+    let (suffix, long) = if let Some(rest) = token.strip_prefix("xai-") {
+        (rest, 60)
+    } else if let Some(rest) = token
+        .strip_prefix("ghp_")
+        .or_else(|| token.strip_prefix("github_pat_"))
+    {
+        (rest, 30)
+    } else if let Some(rest) = token.strip_prefix("AIza") {
+        (rest, 35)
+    } else if token.starts_with("xox") {
+        (&token[5..], 16)
+    } else if let Some((_, rest)) = token.strip_prefix("sk-").and_then(|t| t.split_once('-')) {
+        (rest, 16)
+    } else {
+        return true;
+    };
+    suffix.len() >= long
+        || (suffix.bytes().any(|c| c.is_ascii_alphabetic())
+            && suffix.bytes().any(|c| c.is_ascii_digit()))
+}
+
 fn tokens(text: &str) -> impl Iterator<Item = regex::Match<'_>> {
     TOKEN.find_iter(text).filter(|m| {
         // A dotted fingerprint in a URL path or compound version is not a Z.ai token.
-        m.as_str().as_bytes().get(32) != Some(&b'.') || !text[..m.start()].ends_with(['/', '.'])
+        distinctive(m.as_str())
+            && (m.as_str().as_bytes().get(32) != Some(&b'.')
+                || !text[..m.start()].ends_with(['/', '.']))
     })
 }
 
@@ -48,12 +76,14 @@ struct Entry {
     value: String,
     name: String,
     issued: bool,
+    parts: bool,
 }
 
 struct Replacement {
     start: usize,
     end: usize,
     entry: usize,
+    part: bool,
 }
 
 #[derive(Default)]
@@ -67,7 +97,8 @@ struct Registry {
     // Inferred tokens keep their marker but must still satisfy the pattern
     // in context. Never promote them to unconditional substring matches.
     literal_ids: Vec<usize>,
-    matcher: Option<AhoCorasick>,
+    public: BTreeSet<String>,
+    matcher: Option<Matcher>,
     disable_patterns: bool,
     explain: Option<bool>,
     notices: Vec<String>,
@@ -82,6 +113,13 @@ impl Registry {
             |c: char| !c.is_ascii_alphanumeric() && !"-_.:/".contains(c),
             "-",
         );
+        // Colons are valid in credential references (e.g. env:NAME).
+        // Reserve just the terminal fragment discriminator.
+        let base = if base.ends_with(":part") {
+            format!("{base}-value")
+        } else {
+            base
+        };
         let mut name = base.clone();
         let mut n = 1;
         while self.entries.iter().any(|e| e.name == name) {
@@ -92,6 +130,7 @@ impl Registry {
             value: value.into(),
             name,
             issued: false,
+            parts: false,
         });
         self.entries.len() - 1
     }
@@ -135,6 +174,9 @@ impl Registry {
             out.push_str(&text[last..hit.start]);
             out.push_str("[secret:");
             out.push_str(&self.entries[hit.entry].name);
+            if hit.part {
+                out.push_str(":part");
+            }
             out.push(']');
             last = hit.end;
         }
@@ -145,22 +187,13 @@ impl Registry {
     fn scan(&mut self, text: &str, source: &str) -> Vec<Replacement> {
         let mut hits = Vec::new();
         if !self.literal_ids.is_empty() {
-            let matcher = self.matcher.get_or_insert_with(|| {
-                AhoCorasick::builder()
-                    .match_kind(MatchKind::LeftmostLongest)
-                    .build(self.literal_ids.iter().map(|&id| &self.entries[id].value))
-                    .expect("credential matcher")
-            });
-            hits.extend(matcher.find_iter(text).map(|m| {
-                (
-                    m.start(),
-                    m.end(),
-                    Some(self.literal_ids[m.pattern().as_usize()]),
-                )
-            }));
+            if self.matcher.is_none() {
+                self.matcher = Some(Matcher::build(self));
+            }
+            self.matcher.as_ref().unwrap().find(text, &mut hits);
         }
         // A base64 image can randomly contain a token-shaped substring.
-        // Only exact known literals apply inside an image data URL.
+        // Only registered values apply inside an image data URL.
         let picture = text.starts_with("data:image/") && text.contains(";base64,");
         if !self.disable_patterns && !picture {
             hits.extend(tokens(text).map(|m| (m.start(), m.end(), None)));
@@ -175,16 +208,22 @@ impl Registry {
         // markers we actually issued, not arbitrary marker-shaped input.
         let mut markers = MARKER
             .captures_iter(text)
-            .filter(|m| self.entries.iter().any(|e| e.issued && e.name == m[1]))
+            .filter(|m| {
+                let name = m[1].strip_suffix(":part").unwrap_or(&m[1]);
+                self.entries.iter().any(|e| e.issued && e.name == name)
+            })
             .map(|m| m.get(0).unwrap().range())
             .collect::<Vec<_>>()
             .into_iter()
             .peekable();
         let mut replacements = Vec::new();
-        let mut last = 0;
-        for (start, end, id) in hits {
-            if start < last {
-                continue;
+        let mut hits = hits.into_iter().peekable();
+        while let Some((start, mut end, mut id)) = hits.next() {
+            // A shortened literal can also look like an unknown key. Keep
+            // the registered name and cover the union, not just its prefix.
+            while let Some((_, next_end, next_id)) = hits.next_if(|hit| hit.0 < end) {
+                end = end.max(next_end);
+                id = id.or(next_id);
             }
             while markers.peek().is_some_and(|m| m.end <= start) {
                 markers.next();
@@ -210,17 +249,21 @@ impl Registry {
                 self.add(&name, value)
             });
             let entry = &mut self.entries[index];
+            let part = entry.value != text[start..end];
             if !entry.issued {
                 entry.issued = true;
-                self.notices
-                    .push(format!("Hidden [secret:{}] in {source}.", entry.name));
+                let suffix = if part { ":part" } else { "" };
+                self.notices.push(format!(
+                    "Hidden [secret:{}{suffix}] in {source}.",
+                    entry.name
+                ));
             }
             replacements.push(Replacement {
                 start,
                 end,
                 entry: index,
+                part,
             });
-            last = end;
         }
         replacements
     }
@@ -254,6 +297,28 @@ impl SecretFilter {
 
     /// Register a value by non-secret provider or credential reference.
     pub fn register(&self, name: &str, value: &str) {
+        self.register_value(name, value, true);
+    }
+
+    /// An OAuth envelope is protected as a whole. Its individual token
+    /// fields are registered separately, not the public JSON scaffolding.
+    pub fn register_bundle(&self, name: &str, value: &str) {
+        self.register_value(name, value, false);
+    }
+
+    /// Exclude windows shared with public names, models and endpoints.
+    pub fn public_text(&self, text: &str) {
+        if text.len() < 16 {
+            return;
+        }
+        let mut registry = self.lock();
+        if registry.public.insert(text.to_owned()) {
+            registry.matcher = None;
+            registry.clear_checked();
+        }
+    }
+
+    fn register_value(&self, name: &str, value: &str, parts: bool) {
         let Some(first) = value.chars().next() else {
             return;
         };
@@ -264,9 +329,12 @@ impl SecretFilter {
         let id = registry.add(name, value);
         if !registry.literal_ids.contains(&id) {
             registry.literal_ids.push(id);
-            registry.matcher = None;
-            registry.clear_checked();
+        } else if !parts || registry.entries[id].parts {
+            return;
         }
+        registry.entries[id].parts = parts;
+        registry.matcher = None;
+        registry.clear_checked();
     }
 
     /// Whether any credentials have been registered or detected so far.
@@ -343,6 +411,11 @@ impl SecretFilter {
         for capture in MARKER.captures_iter(text) {
             let m = capture.get(0).unwrap();
             let name = &capture[1];
+            if name.ends_with(":part") {
+                return Err(
+                    "edit refused: partial secret markers cannot be restored; read the whole value as a marker first",
+                );
+            }
             let literal = original.contains(m.as_str());
             let value = if let Some(prefix) = unknown_digest(name) {
                 // A resumed registry may be empty or have seen colliding
@@ -461,6 +534,123 @@ mod tests {
             off.filter(&pem, "file").as_deref(),
             Some("[secret:provider]")
         );
+    }
+
+    #[test]
+    fn every_window_is_masked_even_when_patterns_are_disabled() {
+        let f = SecretFilter::default();
+        f.patterns(false);
+        let value = "abc界defghijklmnopqrstuv01234567🌿abcdefg";
+        f.register("env:part", value);
+        let boundaries: Vec<_> = value
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([value.len()])
+            .collect();
+        for (i, &start) in boundaries.iter().enumerate() {
+            for (j, &end) in boundaries.iter().enumerate().skip(i + 1) {
+                let piece = &value[start..end];
+                let text = format!("left:{piece}:right");
+                if j - i < 16 {
+                    assert!(f.filter(&text, "file").is_none());
+                } else {
+                    let marker = if piece == value {
+                        "[secret:env:part-value]"
+                    } else {
+                        "[secret:env:part-value:part]"
+                    };
+                    let clean = f.filter(&text, "file").unwrap();
+                    assert_eq!(clean, format!("left:{marker}:right"));
+                    assert!(f.filter(&clean, "history").is_none());
+                    if piece == value {
+                        assert_eq!(f.for_edit(marker, value).unwrap(), value);
+                    } else {
+                        assert!(
+                            f.for_edit(marker, value)
+                                .unwrap_err()
+                                .contains("partial secret")
+                        );
+                    }
+                }
+            }
+        }
+        let short = "ABcd12345678901";
+        f.register("short", short);
+        assert!(f.filter(&short[1..], "chat").is_none());
+        assert_eq!(f.filter(short, "chat").unwrap(), "[secret:short]");
+        assert!(f.for_edit("[secret:missing:part]", "").is_err());
+    }
+
+    #[test]
+    fn intact_values_win_over_windows_and_unknown_patterns() {
+        let f = SecretFilter::default();
+        let shared = "a1234567890bcdefghijk";
+        let a = format!("sk-ant-{shared}AAA");
+        let b = format!("sk-ant-{shared}BBB");
+        f.register("first", &a);
+        f.register("second", &b);
+        let raw = format!("{a} {b} {}", &b[..b.len() - 1]);
+        assert_eq!(
+            f.filter(&raw, "shell").unwrap(),
+            "[secret:first] [secret:second] [secret:second:part]"
+        );
+        let repeated = format!("x{}y", "A".repeat(2048));
+        f.register("repeat", &repeated);
+        let part = &repeated[1..2000];
+        assert_eq!(f.filter(part, "shell").unwrap(), "[secret:repeat:part]");
+        assert_eq!(f.filter(part, "history").unwrap(), "[secret:repeat:part]");
+        assert_eq!(f.filter(&repeated, "read").unwrap(), "[secret:repeat]");
+    }
+
+    #[test]
+    fn public_fragments_are_excluded_without_weakening_whole_matches() {
+        let f = SecretFilter::default();
+        let header = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+        let body = "ZXhhbXBsZXBheWxvYWQ";
+        let jwt = format!("{header}.{body}.ZmFrZXNpZ25hdHVyZQ");
+        f.register("jwt", &jwt);
+        assert!(f.filter(header, "chat").is_none());
+        assert_eq!(f.filter(body, "chat").unwrap(), "[secret:jwt:part]");
+        assert_eq!(f.filter(&jwt, "chat").unwrap(), "[secret:jwt]");
+        let url = "https://example.invalid/v1";
+        let secret = format!("{url}/some-secret-portion-001");
+        f.register("example", &secret);
+        let text = format!("{} {url}", "hello".repeat(210));
+        assert!(f.filter(&text, "chat").is_some());
+        f.public_text(url);
+        assert!(f.filter(&text, "history").is_none());
+        assert_eq!(f.filter(&secret, "chat").unwrap(), "[secret:example]");
+        assert_eq!(
+            f.filter("secret-portion-001", "chat").unwrap(),
+            "[secret:example:part]"
+        );
+    }
+
+    #[test]
+    fn short_distinctive_prefixes_require_a_mixed_suffix() {
+        let f = SecretFilter::default();
+        for prefix in [
+            "sk-ant-",
+            "sk-proj-",
+            "sk-or-",
+            "ghp_",
+            "github_pat_",
+            "AIza",
+            "xoxb-",
+            "xoxp-",
+            "xai-",
+        ] {
+            let token = format!("{prefix}AbCd9xYz1Qw2");
+            assert!(
+                f.filter(&token, "chat")
+                    .unwrap()
+                    .starts_with("[secret:unknown-")
+            );
+            for suffix in ["AbCd9xYz1Qw", "documentation", "123456789012"] {
+                assert!(f.filter(&format!("{prefix}{suffix}"), "doc").is_none());
+            }
+        }
+        assert!(f.filter("See [secret:unknown-421727], [secret:NAME:part], sk-ant-example and xai-model-release", "doc").is_none());
     }
 
     #[test]

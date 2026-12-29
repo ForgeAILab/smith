@@ -10,3 +10,7 @@ Only edit SHALL resolve registered names and unknown digest markers, and only fo
 #### Scenario: Unsafe or literal destination
 - **WHEN** an edit contains marker-shaped text
 - **THEN** preserve ordinary names and unambiguous literal occurrences; refuse missing credentials or ambiguous substitutions with a reason and no write.
+
+#### Scenario: Incomplete credential
+- **WHEN** an edit uses a `:part` marker in either match or replacement text
+- **THEN** reject it with a reason rather than writing a fragment, expanding it to a whole credential or writing the marker.

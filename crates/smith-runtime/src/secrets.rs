@@ -26,17 +26,22 @@ impl CredentialSink for DefaultRedactor {
 impl DefaultRedactor {
     pub(crate) fn register_named(&self, name: &str, secret: &Secret) {
         let value = secret.expose();
-        self.model.register(name, value);
         // OAuth bundles are themselves JSON strings inside auth.json. Both
         // the whole bundle and individual login tokens can be printed.
         if value.starts_with('{')
             && let Ok(bundle) = serde_json::from_str::<serde_json::Value>(value)
+            && ["access_token", "refresh_token", "id_token"]
+                .iter()
+                .any(|&field| bundle[field].is_string())
         {
+            self.model.register_bundle(name, value);
             for field in ["access_token", "refresh_token", "id_token"] {
                 if let Some(token) = bundle[field].as_str() {
                     self.model.register(&format!("{name}.{field}"), token);
                 }
             }
+        } else {
+            self.model.register(name, value);
         }
     }
 
@@ -65,6 +70,9 @@ impl DefaultRedactor {
 
     pub(crate) fn configure(&self, config: &ResolvedConfig) -> SecretFilter {
         self.model.patterns(config.secret_patterns);
+        for text in &config.public_route_text {
+            self.model.public_text(text);
+        }
         for (provider, key) in &config.inline_keys {
             self.register_named(provider, key);
         }
@@ -226,6 +234,30 @@ mod tests {
     }
 
     #[test]
+    fn cached_fragments_keep_the_exact_request_prefix() {
+        let filter = SecretFilter::default();
+        let key = "sk-proj-Ab12yxCD34ef5gh6789XYZ";
+        filter.register("example", key);
+        let mut input = ProviderRequest::new(
+            ModelId::new("fixture"),
+            vec![
+                Message::system("instructions"),
+                Message::user(format!("{} {}", "text ".repeat(256), &key[..22])),
+            ],
+        );
+        let first = request(&filter, input.clone()).unwrap();
+        assert!(
+            first.messages[1]
+                .joined_text()
+                .ends_with("[secret:example:part]")
+        );
+        input.messages.push(Message::user(key));
+        let second = request(&filter, input).unwrap();
+        assert!(second.messages.starts_with(&first.messages));
+        assert_eq!(second.messages[2].joined_text(), "[secret:example]");
+    }
+
+    #[test]
     fn literal_mcp_headers_and_login_tokens_exclude_public_identifiers() {
         let redactor = DefaultRedactor::new();
         redactor.register_header("fixture", "Content-Type", "application/json");
@@ -279,10 +311,19 @@ mod tests {
         use std::time::Instant;
         let filter = SecretFilter::default();
         for i in 0..30 {
-            filter.register(
-                &format!("provider-{i}"),
-                &format!("{:x}", Sha256::digest(format!("fixture-{i}"))),
-            );
+            let hash = |s: String| format!("{:x}", Sha256::digest(s));
+            let mut value = hash(format!("fixture-{i}"));
+            if i < 2 {
+                value = format!("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{value}");
+                for j in 0..30 {
+                    value.push_str(&hash(format!("fixture-{i}-{j}")));
+                }
+                value.truncate(1935);
+                value.push('.');
+                value.push_str(&hash(format!("signature-{i}")));
+                assert_eq!(value.len(), 2000);
+            }
+            filter.register(&format!("provider-{i}"), &value);
         }
         const MIB: usize = 1 << 20;
         let mut messages = (0..256)

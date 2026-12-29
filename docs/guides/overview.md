@@ -23,7 +23,7 @@ Smith itself. Activate the one guide that matches the task.
   `smith config modules`, `smith sessions list` and `smith plugin list`
   through your shell tool, and edit `~/.smith/config.toml` or
   `.smith/config.toml` with your edit tool. Edits go through normal approval.
-- Keys appear as `[secret:NAME]`; leave those markers as they are when editing.
+- Keys appear as `[secret:NAME]`; leave those markers as they are when editing. A `[secret:NAME:part]` marker means the output showed only part of a key. Read the complete line before editing it; Smith refuses to write a partial marker.
 - **Never** read, write, or repeat a credential. The user enters secrets
   through `smith setup credential` or `/connect`.
 

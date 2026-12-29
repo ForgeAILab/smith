@@ -18,3 +18,11 @@ with `secrets.patterns = false`.
 #### Scenario: Session continuity
 - **WHEN** a match recurs, even after resume
 - **THEN** unknown names use `unknown-` and six lowercase SHA-256 hex digits, extended on collision; the user gets a one-time name and source notice. The first request fixes the explanation for the session, included if patterns are on or credentials are known.
+
+#### Scenario: Shortened and wrapped credentials
+- **WHEN** a preview, shell command or tool limit leaves only part of a known credential
+- **THEN** mask runs of 16 or more consecutive characters from any offset with `[secret:NAME:part]`, merging overlaps. Preserve whole-value matches including values of 12–15 characters. Exclude windows from JWT headers and public configuration names, URLs and models. Reserve the `:part` suffix and retain stable request prefixes and cached checks.
+
+#### Scenario: Distinctive unknown prefixes
+- **WHEN** a previously unknown sk-ant-, sk-proj-, sk-or-, ghp_, github_pat_, AIza, Slack xox?- or xai- key is shortened
+- **THEN** recognize distinctive suffixes from 12 characters, avoiding ordinary words, identifiers and documented markers.

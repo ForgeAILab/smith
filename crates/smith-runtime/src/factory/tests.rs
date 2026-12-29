@@ -227,6 +227,7 @@ fn profile(limits: ModelLimits) -> ResolvedModelProfile {
 fn resolved_config() -> ResolvedConfig {
     ResolvedConfig {
         inline_keys: Default::default(),
+        public_route_text: Default::default(),
         secret_patterns: true,
         fallback: Default::default(),
         model_sync: model_sync(),

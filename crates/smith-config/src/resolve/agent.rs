@@ -920,7 +920,29 @@ pub(super) fn extract(
 
     let harness = super::harness::resolve_harness(provenance)?;
 
+    // Keep this allow-list narrow: neither secret settings nor arbitrary
+    // instructions, environment entries or headers are public route names.
+    let mut public_route_text: BTreeSet<_> = declared
+        .providers
+        .keys()
+        .chain(declared.profiles.keys())
+        .chain(declared.child_agents.keys())
+        .chain(declared.agent_modes.keys())
+        .chain(declared.mcp_servers.keys())
+        .cloned()
+        .collect();
+    for key in provenance.keys() {
+        if matches!(
+            key.rsplit('.').next(),
+            Some("model" | "compaction_model" | "base_url" | "url" | "provider" | "profile")
+        ) && let Some(SettingValue::Text(text)) = provenance.winner(key).map(|e| &e.value)
+        {
+            public_route_text.insert(text.clone());
+        }
+    }
+
     Ok(ResolvedConfig {
+        public_route_text,
         inline_keys: provenance
             .keys()
             .filter_map(|key| {
