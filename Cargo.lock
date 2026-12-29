@@ -29,8 +29,8 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "agent-runtime-ability",
  "agent-runtime-context",
@@ -55,8 +55,8 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime-ability"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
@@ -67,8 +67,8 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime-context"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
@@ -80,13 +80,15 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime-core"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "agent-runtime-registry",
  "async-trait",
  "futures-core",
  "futures-util",
+ "process-wrap",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -98,8 +100,8 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime-lcm"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "agent-runtime-context",
  "agent-runtime-core",
@@ -112,8 +114,8 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime-mcp"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "agent-runtime-ability",
  "agent-runtime-core",
@@ -129,14 +131,13 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime-provider"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "agent-runtime-core",
  "agent-runtime-registry",
  "async-stream",
  "async-trait",
- "command-group",
  "futures-core",
  "futures-util",
  "serde",
@@ -149,16 +150,16 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime-registry"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "agent-runtime-testkit"
-version = "0.18.0"
-source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=8d923ba3321cc9cb0b70932a3f6dce682f21531a#8d923ba3321cc9cb0b70932a3f6dce682f21531a"
+version = "0.19.0"
+source = "git+https://github.com/ForgeAILab/agent-runtime.git?rev=0c67132bce34d490871bfc29d8fcb4a832186a4e#0c67132bce34d490871bfc29d8fcb4a832186a4e"
 dependencies = [
  "agent-runtime",
  "agent-runtime-core",
@@ -620,18 +621,6 @@ checksum = "ba5a308b75df32fe02788e748662718f03fde005016435c444eea572398219fd"
 dependencies = [
  "bytes",
  "memchr",
-]
-
-[[package]]
-name = "command-group"
-version = "5.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a68fa787550392a9d58f44c21a3022cfb3ea3e2458b7f85d3b399d0ceeccf409"
-dependencies = [
- "async-trait",
- "nix 0.27.1",
- "tokio",
- "winapi",
 ]
 
 [[package]]
@@ -2440,17 +2429,6 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nix"
-version = "0.27.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2eb04e9c688eff1c89d72b407f168cf79bb9e867a9d3323ed6c01519eb9cc053"
-dependencies = [
- "bitflags 2.13.1",
- "cfg-if",
- "libc",
-]
-
-[[package]]
-name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
@@ -3435,7 +3413,6 @@ dependencies = [
  "libc",
  "pastey",
  "pin-project-lite",
- "process-wrap",
  "reqwest",
  "schemars",
  "serde",
