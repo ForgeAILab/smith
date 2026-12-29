@@ -150,6 +150,9 @@ all = { level = "warn", priority = -1 }
 # line for Smith's own crates; panics name their location either way.
 [profile.dev]
 debug = "line-tables-only"
+# macOS would keep every object file next to the build for its line numbers,
+# more than half of the build folder. Panics still name file and line.
+split-debuginfo = "off"
 
 [profile.dev.package."*"]
 debug = false
