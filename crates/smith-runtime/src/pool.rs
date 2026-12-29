@@ -14,11 +14,13 @@
 //! * **Cooldowns expire on their own.** A spent member is not disabled; it is
 //!   unavailable until a stated instant, after which it is eligible again with
 //!   no bookkeeping to undo.
-//! * **A pool of one is not a pool.** Everything that offers rotation checks
-//!   for somewhere to rotate *to* first, so a single-account provider behaves
-//!   exactly as it did before pools existed.
+//! * **Even one login can have a reserve.** Without another eligible login,
+//!   the caller stops rather than spending capacity reserved for other tools.
 
-use std::collections::BTreeMap;
+use crate::pool_state::ActiveAccounts;
+pub use smith_config::model::account_position;
+use smith_config::resolve::ResolvedProvider;
+use std::collections::{BTreeMap, BTreeSet};
 
 use agent_runtime_core::provider::RateLimitSnapshot;
 use smith_host::rotation::{RotationMember, RotationRequest, RotationTrigger};
@@ -40,18 +42,29 @@ pub struct PoolMember {
     /// The credential reference, e.g. `keychain:smith/work`.
     ///
     /// This is a *location*, not a secret, and it is what the user wrote in
-    /// their own configuration — so it doubles as the display label. A value
+    /// their own configuration. A value
     /// that failed to parse as a reference never reaches this type: it is
     /// rejected during configuration resolution, precisely because an
     /// unparseable "reference" is usually a pasted key.
     pub reference: String,
+    /// Stable user-facing name, independent of the storage entry.
+    pub id: String,
+    /// Capacity Smith should leave available in each window.
+    pub reserve_percent: u8,
 }
 
 impl PoolMember {
     /// The label a surface shows for this member.
     pub fn label(&self) -> &str {
-        &self.reference
+        &self.id
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RotationMode {
+    Auto,
+    Ask,
+    Off,
 }
 
 /// The live state of one provider's credential pool.
@@ -60,6 +73,20 @@ pub struct CredentialPool {
     provider: String,
     members: Vec<PoolMember>,
     active: usize,
+    pub(crate) main: usize,
+    pub(crate) pinned: bool,
+    pub(crate) mode: RotationMode,
+    pub(crate) state: Option<ActiveAccounts>,
+    pub(crate) until: Option<u64>,
+    pub(crate) failed: BTreeSet<usize>,
+    pub(crate) started: bool,
+    pub(crate) last_request: Option<agent_runtime_core::ids::RequestId>,
+    pub(crate) last_at: Option<u64>,
+    pub(crate) cold_after_ms: u64,
+    pub(crate) warned: bool,
+    pub(crate) usage: std::sync::Weak<crate::chatgpt::ChatGptUsage>,
+    pub(crate) readings: BTreeMap<usize, u64>,
+    pub(crate) reserves: BTreeMap<usize, u64>,
     /// Position → when its window reopens, in Unix milliseconds.
     cooldowns: BTreeMap<usize, u64>,
     /// Position → the latest snapshot the provider reported for it.
@@ -85,6 +112,11 @@ impl CredentialPool {
             .enumerate()
             .map(|(position, reference)| PoolMember {
                 position,
+                id: reference
+                    .strip_prefix("authfile:")
+                    .unwrap_or(&reference)
+                    .into(),
+                reserve_percent: 0,
                 reference,
             })
             .collect();
@@ -92,10 +124,165 @@ impl CredentialPool {
             provider: provider.into(),
             members,
             active: 0,
+            main: 0,
+            pinned: false,
+            mode: RotationMode::Auto,
+            state: None,
+            until: None,
+            failed: BTreeSet::new(),
+            started: false,
+            last_request: None,
+            last_at: None,
+            cold_after_ms: DEFAULT_COOLDOWN_MS,
+            warned: false,
+            usage: Default::default(),
+            readings: BTreeMap::new(),
+            reserves: BTreeMap::new(),
             cooldowns: BTreeMap::new(),
             snapshots: BTreeMap::new(),
             rotate_at_percent,
             threshold_offered: false,
+        }
+    }
+
+    /// Resolve aliases and selection before the first credential is read.
+    pub fn configured(
+        provider: &ResolvedProvider,
+        state: Option<&ActiveAccounts>,
+        now: u64,
+    ) -> Self {
+        let refs = provider
+            .credentials
+            .iter()
+            .map(|c| c.value.clone())
+            .collect::<Vec<_>>();
+        let mut pool = Self::new(
+            &provider.name.value,
+            refs.clone(),
+            provider.rotate_at_percent.as_ref().map(|v| v.value),
+        );
+        for (member, (id, reserve)) in pool.members.iter_mut().zip(&provider.accounts) {
+            member.id = id.clone();
+            member.reserve_percent = *reserve;
+        }
+        pool.mode = match provider.rotate.as_ref().map(|v| v.value.as_str()) {
+            Some("off") => RotationMode::Off,
+            Some("ask") => RotationMode::Ask,
+            _ => RotationMode::Auto,
+        };
+        if let Some(selector) = &provider.account {
+            pool.pinned = true;
+            pool.active = pool.position(selector).unwrap_or_default();
+            pool.main = pool.active;
+        } else if let Some(state) = state {
+            pool.main = state
+                .position_in(pool.provider(), &refs)
+                .unwrap_or_default();
+            let (pos, until) = state.current(pool.provider(), &refs, now);
+            pool.active = pos;
+            pool.until = until;
+            if let Some(at) = until {
+                pool.restore_cooldown(state, pool.main, at, now);
+            }
+            pool.state = Some(state.clone());
+        }
+        pool
+    }
+
+    pub(crate) fn restore_cooldown(
+        &mut self,
+        state: &ActiveAccounts,
+        main: usize,
+        at: u64,
+        now: u64,
+    ) {
+        if state.reserved(self.provider()) && self.members[main].reserve_percent > 0 {
+            self.reserves.insert(main, at);
+        } else {
+            self.exhaust(main, Some(at), now);
+        }
+    }
+
+    /// Resolve an id, number or reference without exposing stored credentials.
+    pub fn position(&self, selector: &str) -> Option<usize> {
+        smith_config::model::account_position(
+            self.members
+                .iter()
+                .map(|m| (m.label(), m.reference.as_str())),
+            selector,
+        )
+    }
+
+    /// An explicitly pinned run may neither rotate nor spend another login.
+    pub fn is_pinned(&self) -> bool {
+        self.pinned
+    }
+
+    /// A manual selection replaces the preferred account and ends a swap.
+    pub fn choose(&mut self, pos: usize) -> bool {
+        if self.pinned || pos >= self.members.len() {
+            return false;
+        }
+        let changed = self.main != pos || self.until.is_some();
+        self.main = pos;
+        self.until = None;
+        self.cooldowns.remove(&pos);
+        self.set_active(pos) || changed
+    }
+
+    /// Expiration of the current temporary selection.
+    pub fn swap_until(&self) -> Option<u64> {
+        self.until
+    }
+
+    /// Stamp relative resets once, at observation, not at each future check.
+    pub(crate) fn measure(&mut self, pos: usize, snapshot: RateLimitSnapshot, now: u64) {
+        if snapshot.is_empty() || pos >= self.members.len() {
+            return;
+        }
+        self.readings.insert(pos, now);
+        self.record_snapshot(pos, snapshot);
+        self.check_windows(pos, now);
+    }
+
+    pub(crate) fn check_windows(&mut self, pos: usize, now: u64) {
+        let Some(snapshot) = self.snapshot(pos) else {
+            return;
+        };
+        let observed = self.readings.get(&pos).copied().unwrap_or(now);
+        let reserve = if self.pinned {
+            0
+        } else {
+            self.members[pos].reserve_percent
+        };
+        let mut reserved = None;
+        let mut spent = None;
+        for w in &snapshot.windows {
+            let Some(used) = w.used_percent_or_derived() else {
+                continue;
+            };
+            let at = w.resets_at_ms.unwrap_or_else(|| {
+                observed.saturating_add(
+                    w.resets_in_ms
+                        .filter(|n| *n > 0)
+                        .unwrap_or(DEFAULT_COOLDOWN_MS),
+                )
+            });
+            if at <= now {
+                continue;
+            }
+            if used >= 100.0 {
+                spent = spent.max(Some(at));
+            } else if reserve > 0 && used >= f64::from(100 - reserve) {
+                reserved = reserved.max(Some(at));
+            }
+        }
+        self.reserves.remove(&pos);
+        if let Some(at) = reserved {
+            self.reserves.insert(pos, at);
+        }
+        if let Some(at) = spent {
+            self.exhaust(pos, Some(at), now);
         }
     }
 
@@ -184,6 +371,7 @@ impl CredentialPool {
         self.cooldowns
             .get(&position)
             .copied()
+            .max(self.reserves.get(&position).copied())
             .filter(|until| *until > now_ms)
     }
 
@@ -218,9 +406,16 @@ impl CredentialPool {
 
     /// The members that could take over from the active one, in pool order.
     pub fn eligible_others(&self, now_ms: u64) -> Vec<RotationMember> {
-        self.view(now_ms)
-            .into_iter()
-            .filter(|member| member.position != self.active && member.is_eligible())
+        let mut view = self.view(now_ms);
+        if !view.is_empty() {
+            view.rotate_left(self.active);
+        }
+        view.into_iter()
+            .filter(|member| {
+                member.position != self.active
+                    && member.is_eligible()
+                    && !self.failed.contains(&member.position)
+            })
             .collect()
     }
 
@@ -257,6 +452,8 @@ impl CredentialPool {
 
     /// Clears per-turn offer bookkeeping.
     pub fn begin_turn(&mut self) {
+        self.failed.clear();
+        self.started = false;
         self.threshold_offered = false;
     }
 

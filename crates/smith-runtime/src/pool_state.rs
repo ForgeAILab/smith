@@ -1,21 +1,5 @@
-//! Which account each provider is currently using, remembered across sessions.
-//!
-//! Rotation is expensive to redo. A user who moved to their second account
-//! because the first was spent should not be put back on the spent one by
-//! restarting Smith, and should not have to re-answer the same prompt every
-//! morning. So the choice is sticky, and it lives in user-scope state rather
-//! than in a session journal: it is a property of the person and their
-//! accounts, not of one conversation.
-//!
-//! The stored value is the credential **reference**, not the pool position.
-//! Positions are not stable — editing `credentials` to add an account at the
-//! top would silently repoint every remembered choice at a different account,
-//! and the user would have no way to see that it happened. A reference that no
-//! longer appears in the pool is simply forgotten, which falls back to the
-//! declared first member.
-//!
-//! Nothing secret is written here. A credential reference names *where* a
-//! secret lives; it is what the user typed into their own configuration file.
+//! Manual preferences and temporary quota swaps are separate. Both are keyed
+//! by reference, so reordering or renaming logins never redirects a choice.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,6 +29,17 @@ struct AccountsFile {
     /// Provider name → the credential reference last active for it.
     #[serde(default)]
     active: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    swaps: BTreeMap<String, Swap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Swap {
+    main: String,
+    reference: String,
+    until_ms: u64,
+    #[serde(default)]
+    reserve: bool,
 }
 
 fn current_revision() -> u32 {
@@ -59,6 +54,7 @@ impl Default for AccountsFile {
         Self {
             revision: current_revision(),
             active: BTreeMap::new(),
+            swaps: BTreeMap::new(),
         }
     }
 }
@@ -112,7 +108,9 @@ impl ActiveAccounts {
     /// Returns whether anything changed, so a caller can skip a write when the
     /// session simply started on the account it was already using.
     pub fn remember(&mut self, provider: &str, reference: &str) -> bool {
-        if self.file.active.get(provider).map(String::as_str) == Some(reference) {
+        if self.file.swaps.remove(provider).is_none()
+            && self.file.active.get(provider).map(String::as_str) == Some(reference)
+        {
             return false;
         }
         self.file
@@ -130,6 +128,73 @@ impl ActiveAccounts {
     pub fn position_in(&self, provider: &str, pool: &[String]) -> Option<usize> {
         let remembered = self.active(provider)?;
         pool.iter().position(|reference| reference == remembered)
+    }
+
+    /// Effective position, and expiry if this is a temporary substitution.
+    pub fn current(&self, provider: &str, refs: &[String], now: u64) -> (usize, Option<u64>) {
+        let main = self.position_in(provider, refs).unwrap_or_default();
+        if let Some(swap) = self.file.swaps.get(provider)
+            && swap.until_ms > now
+            && refs.get(main) == Some(&swap.main)
+            && let Some(pos) = refs.iter().position(|r| r == &swap.reference)
+        {
+            return (pos, Some(swap.until_ms));
+        }
+        (main, None)
+    }
+
+    pub(crate) async fn reload(&self) -> Self {
+        match self.path.parent() {
+            Some(dir) => Self::load(dir).await,
+            None => self.clone(),
+        }
+    }
+
+    /// Serialize read/modify/write across running sessions. Never replace a
+    /// newer manual choice with a preference captured at session startup.
+    pub async fn choose(&mut self, provider: &str, reference: &str) -> Result<(), RuntimeError> {
+        let _lock = self.lock().await?;
+        *self = self.reload().await;
+        self.remember(provider, reference);
+        self.save().await
+    }
+
+    async fn lock(&self) -> Result<Option<crate::private_storage::PrivateFileLock>, RuntimeError> {
+        if self.path.as_os_str().is_empty() {
+            return Ok(None);
+        }
+        crate::private_storage::acquire_private_lock(&self.path.with_extension("lock"))
+            .await
+            .map(Some)
+    }
+
+    pub(crate) fn reserved(&self, provider: &str) -> bool {
+        self.file.swaps.get(provider).is_some_and(|s| s.reserve)
+    }
+
+    pub(crate) async fn swap(
+        &self,
+        provider: &str,
+        main: String,
+        reference: String,
+        until_ms: u64,
+        reserve: bool,
+    ) -> Result<(), RuntimeError> {
+        let _lock = self.lock().await?;
+        let mut latest = self.reload().await;
+        if latest.active(provider) != self.active(provider) {
+            return Ok(());
+        }
+        latest.file.swaps.insert(
+            provider.into(),
+            Swap {
+                main,
+                reference,
+                until_ms,
+                reserve,
+            },
+        );
+        latest.save().await
     }
 
     /// Writes the remembered accounts, owner-only and atomically.

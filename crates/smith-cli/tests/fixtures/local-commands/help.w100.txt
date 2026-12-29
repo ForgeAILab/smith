@@ -33,7 +33,7 @@
   /advisor       Turn the advisor on or off, or choose it
                  [on|off|default|TARGET]
   /account       Show provider accounts and their usage
-                 [N]
+                 [ID]
   /agent         List, inspect, or resume an existing agent
                  [ID|resume ID]
   /mcp           Show MCP servers, or trust one so it may run

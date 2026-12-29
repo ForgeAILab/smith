@@ -132,8 +132,9 @@ async fn execute(command: Command) -> Result<u8> {
             feedback_command::run(action)?;
             Ok(0)
         }
-        Command::SetupAccount => {
-            chatgpt_accounts::print(
+        Command::SetupAccount(action) => {
+            chatgpt_accounts::run(
+                action,
                 &smith_config::credential::user_state_root()?,
                 &mut std::io::stdout(),
             )

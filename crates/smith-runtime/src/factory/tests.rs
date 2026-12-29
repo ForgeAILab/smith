@@ -147,6 +147,9 @@ fn provider(kind: &str, base_url: Option<&str>) -> ResolvedProvider {
         kind: sourced(kind.to_owned()),
         base_url: base_url.map(|url| sourced(url.to_owned())),
         credentials: Vec::new(),
+        accounts: vec![],
+        account: None,
+        rotate: None,
         rotate_at_percent: None,
         api_key: None,
         headers: Default::default(),
@@ -1389,3 +1392,41 @@ mod web_policy;
 mod anthropic_binding;
 mod host_filesystem;
 mod image_input;
+
+#[test]
+fn secondary_calls_inherit_the_run_pin_unless_their_profile_selects_another() {
+    let mut config = resolved_config();
+    config.provider = provider(
+        KIND_CHATGPT_RESPONSES,
+        Some(smith_config::setup::CHATGPT_ENDPOINT),
+    );
+    config.provider.credentials = vec![
+        sourced("authfile:chatgpt".into()),
+        sourced("authfile:chatgpt-2".into()),
+    ];
+    config.provider.accounts = vec![("main".into(), 10), ("backup".into(), 0)];
+    let mut root = RuntimeRequest::new(config.clone(), HostSurface::Headless);
+    root.config.provider.account = Some("backup".into());
+    for (pin, expected) in [(None, 1), (Some("main"), 0)] {
+        let mut child = RuntimeRequest::new(config.clone(), HostSurface::Child);
+        child.config.provider.account = pin.map(String::from);
+        super::provider::credentials::inherit_accounts(&root, &mut child).unwrap();
+        assert_eq!(
+            child
+                .credential_pool
+                .unwrap()
+                .read(CredentialPool::active_position),
+            expected
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    config.user_dir = dir.path().to_owned();
+    config.provider.account = Some("private@example.org".into());
+    let err = super::provider::validate_pool_references(&RuntimeRequest::new(
+        config,
+        HostSurface::Headless,
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("1. main") && err.contains("2. backup") && !err.contains('@'));
+}

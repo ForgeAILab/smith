@@ -36,15 +36,20 @@ pub const CHATGPT_CREDENTIAL: &str = "authfile:chatgpt";
 
 /// Whether an owner-only auth-file entry names a Smith ChatGPT login.
 ///
-/// The first account lives at the fixed `chatgpt` entry; additional pool
-/// members take a `chatgpt-` prefix (`chatgpt-2`, `chatgpt-work`). The prefix
-/// is what the ChatGPT kind's validation accepts, so a pool cannot smuggle in
-/// a reference some other product owns and rotates underneath Smith.
+/// Accept the original `chatgpt` and `chatgpt-<label>` slots as well as safe
+/// named entries. Other providers' reserved login slots are not ChatGPT logins.
 pub fn is_chatgpt_auth_entry(entry: &str) -> bool {
-    entry == "chatgpt"
-        || entry
-            .strip_prefix("chatgpt-")
-            .is_some_and(|label| !label.is_empty())
+    if let Some(label) = entry.strip_prefix("chatgpt-") {
+        return !label.is_empty()
+            && entry.len() <= 64
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    }
+    crate::model::valid_account_id(entry)
+        && !matches!(entry, "codex" | "xai")
+        && !entry.starts_with("xai-")
+        && !entry.starts_with("codex-")
 }
 
 /// Provider name for an xAI subscription reached by browser login.
@@ -813,6 +818,25 @@ pub fn trusted_models() -> impl Iterator<Item = &'static TrustedModelRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chatgpt_slots_accept_names_but_not_foreign_or_malformed_entries() {
+        for entry in ["chatgpt", "chatgpt-2", "chatgpt-work", "backup", "office_2"] {
+            assert!(is_chatgpt_auth_entry(entry));
+        }
+        for entry in [
+            "",
+            "chatgpt-",
+            "chatgpt-../x",
+            "xai",
+            "xai-2",
+            "codex",
+            "my login",
+            "../backup",
+        ] {
+            assert!(!is_chatgpt_auth_entry(entry));
+        }
+    }
 
     #[test]
     fn provider_descriptions_use_plain_account_and_key_wording() {

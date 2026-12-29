@@ -345,3 +345,62 @@ async fn a_fallback_route_sizes_images_at_its_own_provider_rate() {
     assert_ne!(smith, default, "the test must tell the two sizers apart");
     assert_eq!(with_image - text_only, smith);
 }
+
+#[derive(Debug)]
+struct Quota(std::sync::atomic::AtomicUsize, usize);
+#[async_trait]
+impl Provider for Quota {
+    fn describe(&self) -> Vec<agent_runtime_core::provider::ModelDescriptor> {
+        vec![]
+    }
+    fn capabilities(&self, _: &ModelId) -> Option<Capabilities> {
+        Some(Capabilities::basic_streaming())
+    }
+    fn pre_output_replay_safe(&self, _: &ProviderRequest) -> bool {
+        true
+    }
+    async fn stream(
+        &self,
+        request: ProviderRequest,
+        ctx: ProviderCallContext,
+    ) -> Result<ProviderStream, ProviderError> {
+        assert_eq!(request.model.as_str(), "primary");
+        if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < self.1 {
+            return Err(ProviderError::new(
+                agent_runtime_core::provider::ProviderErrorKind::LimitExhausted,
+                "quota",
+            ));
+        }
+        FakeProvider::text_reply("primary response")
+            .stream(request, ctx)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn quota_tries_the_same_model_on_every_account_before_model_fallback() {
+    for failures in [1, 2] {
+        let fixture = Fixture::new(&FALLBACK_CONFIG.replacen(
+            "kind = \"fake\"",
+            r#"kind = "chatgpt-responses"
+base_url = "https://chatgpt.com/backend-api/codex"
+credentials=["authfile:chatgpt","authfile:chatgpt-2"]"#,
+            1,
+        ));
+        let primary = Arc::new(Quota(Default::default(), failures));
+        let backup = Arc::new(FakeProvider::text_reply("secondary response"));
+        let mut req = request(&fixture, HostSurface::Headless);
+        req.provider = Some(primary.clone());
+        req.fallback_providers
+            .insert(("backup".into(), "secondary".into()), backup.clone());
+        let runtime = factory::build_request(req).await.unwrap();
+        let session = runtime
+            .runtime()
+            .start_session(StartSession::new())
+            .await
+            .unwrap();
+        session.run(UserInput::text("hi")).await.unwrap();
+        assert_eq!(primary.0.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(backup.requests().len(), failures - 1);
+    }
+}

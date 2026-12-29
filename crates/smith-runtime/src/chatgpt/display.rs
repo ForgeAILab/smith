@@ -22,6 +22,21 @@ impl ChatGptAccountLabel {
         &self.text
     }
 
+    /// An id is always printed separately. Never put a full email in diagnostics.
+    pub fn masked(&self) -> String {
+        self.text.split_once('@').map_or_else(
+            || self.text.clone(),
+            |(name, domain)| format!("{}***@{}", name.chars().next().unwrap_or('*'), domain),
+        )
+    }
+
+    /// Status lacks the picker's separate alias column.
+    pub fn for_status(mut self, id: &str) -> Self {
+        self.text = format!("{id} · {}", self.masked());
+        self.name_len = self.text.len();
+        self
+    }
+
     /// Prefer only an allowlisted plan from this login's usage response.
     pub fn with_usage_plan(mut self, usage: &super::UsageReading) -> Self {
         if let Some(plan) = usage.plan {

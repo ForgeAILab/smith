@@ -54,7 +54,12 @@ pub(super) fn report(app: &App, host: &HostSession, project: &Path) -> StatusRep
         session: host.session().id().to_string(),
         profile: policy.agent_profile.clone(),
         provider: policy.provider_name.clone(),
-        chatgpt_account: active.and_then(|entry| entry.chatgpt_account.clone()),
+        chatgpt_account: active.and_then(|entry| {
+            entry
+                .chatgpt_account
+                .clone()
+                .map(|a| a.for_status(&entry.label))
+        }),
         chatgpt_usage: active.and_then(|entry| entry.chatgpt_usage.clone()),
         model: policy.model.to_string(),
         permission: diagnostic_label(policy.approval_mode),

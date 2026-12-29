@@ -884,12 +884,39 @@ pub(super) fn account_entries(
     let Some(pool) = pool else {
         return single
             .into_iter()
-            .map(|reference| ResourceEntry::new("0", reference, "").active(true))
+            .map(|reference| {
+                let mut row = ResourceEntry::new(
+                    "0",
+                    reference.strip_prefix("authfile:").unwrap_or(reference),
+                    "",
+                )
+                .active(true);
+                row.account_reference = Some(reference.into());
+                row
+            })
             .collect();
     };
     let now = smith_client::time_display::now_ms();
     let (members, active) = pool.read(|pool| (pool.view(now), pool.active_position()));
-    smith_tui::accounts::account_entries(&members, active, now)
+    let mut rows = smith_tui::accounts::account_entries(&members, active, now);
+    pool.read(|p| {
+        for (row, m) in rows.iter_mut().zip(p.members()) {
+            row.account_reference = Some(m.reference.clone());
+            if m.reference.starts_with("authfile:") {
+                row.description = format!("reserve {}%", m.reserve_percent);
+                if row.active
+                    && let Some(at) = p.swap_until()
+                {
+                    row.temporary = true;
+                    row.description.push_str(&format!(
+                        " · until {}",
+                        smith_client::time_display::local_timestamp(at)
+                    ));
+                }
+            }
+        }
+    });
+    rows
 }
 
 pub(super) fn account_status(

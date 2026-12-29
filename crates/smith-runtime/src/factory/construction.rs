@@ -219,6 +219,8 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     // Host policy first. It costs nothing to check and everything to get wrong,
     // and failing here means a misconfigured run never reaches a keychain.
     let authority = authority::prepare(&request)?;
+    provider::validate_pool_references(&request)?;
+    request.credential_pool = provider::credential_pool_for(&request);
     let redactor = request
         .persistence_redactor
         .get_or_insert_with(DefaultRedactor::default);

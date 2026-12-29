@@ -449,9 +449,6 @@ pub struct RuntimeRequest {
     pub provider: Option<Arc<dyn Provider>>,
     /// Optional provider injections for individual fallback bindings.
     pub fallback_providers: BTreeMap<(String, String), Arc<dyn Provider>>,
-    /// Return quota exhaustion to shared model fallback instead of offering
-    /// reactive credential rotation. Proactive/manual rotation is unaffected.
-    pub defer_quota_rotation: bool,
     /// How the production HTTP transport behaves on the wire.
     pub transport: TransportConfig,
     /// How long a platform credential lookup may wait for access.
@@ -526,7 +523,7 @@ impl RuntimeRequest {
             credentials: None,
             provider: None,
             fallback_providers: BTreeMap::new(),
-            defer_quota_rotation: false,
+
             transport: TransportConfig::default(),
             credential_timeout_ms: DEFAULT_CREDENTIAL_TIMEOUT_MS,
             catalog_sources: Vec::new(),

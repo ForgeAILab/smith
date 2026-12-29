@@ -71,7 +71,7 @@ async fn prepare_compaction_route_inner(
     route.persistence_redactor = request.persistence_redactor.clone();
     route.provider = binding.provider.clone();
     route.built_in_tools = false;
-    validate_pool_references(&route)?;
+    credentials::inherit_accounts(request, &mut route)?;
     let prepared = prepare(&route).await?;
     let provider = construct_runtime(
         &route,

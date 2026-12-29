@@ -48,7 +48,7 @@
                  [on|off|default|TARGET]
   /account       Show provider accounts and
                  their usage
-                 [N]
+                 [ID]
   /agent         List, inspect, or resume an
                  existing agent
                  [ID|resume ID]

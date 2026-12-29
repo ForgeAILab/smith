@@ -322,17 +322,14 @@ its normal runtime, so Smith tools, approvals, attachments, steering, goals,
 checkpoints, persistence, cancellation, recovery, events, and usage remain in
 force. No Codex executable or another client's auth cache is used.
 
-**Which ChatGPT account am I using?** `/status` shows the active email and
-plan (for example `name@example.com · Pro`) and each measured usage window.
-The footer shows compact active meters. `/account` lists every login, even
-if there is only one. `/connect chatgpt` can renew one named login without
-replacing the others; keeping just one requires confirming the removals.
-Run `smith setup account` to inspect stored logins from a shell. It can request
-usage once per valid login, but never refreshes or writes credentials.
-A missing plan leaves the email alone. If the email is unavailable, Smith shows
-`Signed in · email not available`, the reference and any known plan. These
-local labels are private display hints, not verified identities or part of
-`-p` JSON.
+**Which ChatGPT account am I using?** Run `smith setup account` or `/account`
+to see ids, masked emails, plans, usage and reserves. The footer shows the
+active login. `smith setup account add backup` signs in without replacing
+another entry. Save the main login with `smith setup account use backup` or
+pin just one invocation with `--account backup`. A profile can also set
+`account = "backup"`. Unless pinned, pools automatically try another login
+on quota exhaustion before switching models. See [account setup](docs/configuration.md#choose-a-chatgpt-login)
+for aliases, temporary swaps, reserves and prompt-only mode.
 
 This subscription-token endpoint is not a supported public OpenAI Platform API
 contract and may change without compatibility notice. Use an OpenAI Platform

@@ -876,6 +876,19 @@ pub(super) fn contributions_of(
     let mut out = Vec::new();
     flatten(&table, &mut Vec::new(), layer, path, &mut out)?;
 
+    // The provenance ledger keys are sorted. Keep the table order explicitly.
+    for (name, provider) in &file.providers {
+        if !provider.accounts.is_empty() {
+            let key = join_key(&["providers", name, "accounts"]);
+            out.push(Contribution {
+                source: source_for(layer, path, &key),
+                key,
+                value: SettingValue::List(
+                    provider.accounts.iter().map(|(id, _)| id.clone()).collect(),
+                ),
+            });
+        }
+    }
     normalize_idle_compaction_aliases(&mut out)?;
 
     // `default_profile` is how a file selects the active profile, so it is also

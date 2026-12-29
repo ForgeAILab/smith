@@ -630,6 +630,12 @@ pub struct ResolvedProvider {
     /// the provider declares no reference at all (an inline `api_key`, or a
     /// kind that needs no credential).
     pub credentials: Vec<Sourced<String>>,
+    /// Display id and reserve percentage in credential order.
+    pub accounts: Vec<(String, u8)>,
+    /// Run/profile selection, never a stored preference.
+    pub account: Option<String>,
+    /// Automatic, confirmation-only, or no rotation.
+    pub rotate: Option<Sourced<String>>,
     /// The usage percentage at which rotation is offered before exhaustion.
     pub rotate_at_percent: Option<Sourced<u8>>,
     /// A plaintext user-config key, kept redaction-safe in memory.

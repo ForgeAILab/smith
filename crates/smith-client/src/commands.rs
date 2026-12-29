@@ -594,12 +594,12 @@ command_registry! {
     /// Show provider accounts and their usage.
     Ui Account(Option<String>) => CommandSpec {
         name: "account",
-        argument_hint: "[N]",
+        argument_hint: "[ID]",
         description: "Show provider accounts and their usage",
         requires_idle: true,
         advanced: false,
         grammar: ArgumentGrammar::OptionalValue(|value| Ok(Command::Ui(UiCommand::Account(value)))),
-        usage_example: "/account 2",
+        usage_example: "/account backup",
         complete_without_value: false,
     },
     /// List, inspect, or resume an existing agent.

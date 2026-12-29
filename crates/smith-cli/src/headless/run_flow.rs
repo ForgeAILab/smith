@@ -141,6 +141,15 @@ async fn run_inner(
         delivery_cursor_revision(host),
     );
     fold.configure_models(host.runtime().policy(), catalog);
+    let write_notices = |stderr: &mut dyn Write| -> std::io::Result<()> {
+        if let Some(pool) = credential_pool {
+            for notice in pool.take_notices() {
+                writeln!(stderr, "{notice}")?;
+            }
+            stderr.flush()?;
+        }
+        Ok(())
+    };
 
     loop {
         let event = tokio::select! {
@@ -153,6 +162,16 @@ async fn run_inner(
                 }
                 continue;
             },
+            _ = async {
+                if let Some(pool) = credential_pool {
+                    pool.notices_ready().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {
+                write_notices(stderr)?;
+                continue;
+            }
             notice = module_notifications.recv() => {
                 match notice {
                     Ok(notice) if format == OutputFormat::StreamJson => {
@@ -225,6 +244,7 @@ async fn run_inner(
             break;
         }
     }
+    write_notices(stderr)?;
     host.stop_module_watchers().await;
 
     let stream_error = fold
@@ -406,9 +426,10 @@ async fn run_inner(
         goal: final_goal,
         goal_continuation_turns,
         artifacts,
-        account: (active_provider == host.runtime().policy().provider_name)
-            .then(|| account_output(credential_pool, rotation))
-            .flatten(),
+        account: (active_provider == host.runtime().policy().provider_name
+            || credential_pool.is_some_and(|pool| !pool.switches().is_empty()))
+        .then(|| account_output(credential_pool, rotation))
+        .flatten(),
         approval_required: approval_required.map(Into::into),
         interaction_required: interaction_required.map(Into::into),
         recovery: recovery_output(host),

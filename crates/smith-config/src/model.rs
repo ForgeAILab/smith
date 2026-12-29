@@ -28,6 +28,8 @@ use agent_runtime_core::store::Secret;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
+mod accounts;
+pub use accounts::{AccountSection, account_position, valid_account_id};
 mod fallback;
 mod models;
 mod skills;
@@ -415,6 +417,13 @@ pub struct McpServerSection {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSection {
+    /// Pin a login for this profile only.
+    #[serde(
+        default,
+        deserialize_with = "accounts::selector",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub account: Option<String>,
     /// Optional single parent profile whose unset fields this profile inherits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
@@ -721,6 +730,12 @@ pub struct ProviderSection {
     /// account and resolves as a pool of one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credentials: Vec<String>,
+    /// Named alternatives, in TOML declaration order.
+    #[serde(default, with = "accounts", skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<(String, AccountSection)>,
+    /// Exhaustion policy: auto, ask or off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotate: Option<String>,
     /// Offer rotation to another pool member once the active member's
     /// server-reported usage reaches this percentage.
     ///

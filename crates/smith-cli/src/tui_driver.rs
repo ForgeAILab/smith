@@ -879,29 +879,6 @@ pub(super) async fn next_rotation(
     }
 }
 
-/// Persists the active account when it differs from what is remembered.
-///
-/// Covers rotations the runtime performed on its own; a manual switch already
-/// persists at the point of the switch. A failed write costs stickiness, not
-/// the session, so it is swallowed rather than escalated.
-pub(super) async fn remember_active_account(
-    credential_pool: Option<&SharedPool>,
-    accounts: &mut ActiveAccounts,
-) {
-    let Some(pool) = credential_pool else {
-        return;
-    };
-    let Some((provider, active)) = pool.read(|pool| {
-        pool.active()
-            .map(|member| (pool.provider().to_owned(), member.reference.clone()))
-    }) else {
-        return;
-    };
-    if accounts.remember(&provider, &active) {
-        let _ = accounts.save().await;
-    }
-}
-
 /// Applies an account switch to live pool state and remembers it.
 ///
 /// Returns the transcript notice, or `None` when nothing changed. No runtime
@@ -913,24 +890,29 @@ pub(super) async fn switch_account(
     position: usize,
 ) -> Option<String> {
     let pool = credential_pool?;
-    let outgoing = pool.read(|pool| pool.active().map(|member| member.reference.clone()))?;
-    if !pool.write(|pool| pool.set_active(position)) {
-        return None;
+    if pool.read(|p| p.is_pinned()) {
+        return Some(
+            "This run has a pinned account. Use smith setup account use to change the default."
+                .into(),
+        );
     }
-    let (provider, incoming) = pool.read(|pool| {
-        (
-            pool.provider().to_owned(),
-            pool.active().map(|member| member.reference.clone()),
-        )
-    });
-    let incoming = incoming?;
-    if accounts.remember(&provider, &incoming) {
-        // A failed write costs stickiness, not the switch: the session is
-        // already using the new account either way, so this is reported rather
-        // than escalated.
-        if let Err(error) = accounts.save().await {
-            let _ = error;
+    let (outgoing, incoming, provider, reference) = pool.write(|p| {
+        let outgoing = p.active()?.id.clone();
+        if !p.choose(position) {
+            return None;
         }
+        let incoming = p.active()?;
+        Some((
+            outgoing,
+            incoming.id.clone(),
+            p.provider().to_owned(),
+            incoming.reference.clone(),
+        ))
+    })?;
+    if accounts.choose(&provider, &reference).await.is_err() {
+        return Some(format!(
+            "Using {incoming}, but could not save the account choice."
+        ));
     }
     Some(smith_tui::accounts::switch_notice(
         &outgoing, &incoming, true,

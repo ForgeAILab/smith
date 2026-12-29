@@ -260,8 +260,7 @@ pub struct SmithChildRoute {
     /// agent the profile's model id named.
     pub(crate) execution: TurnExecution,
     /// The profile's ordered model alternatives for provider-executed turns.
-    /// A pooled provider defers quota rotation to these whenever the profile
-    /// configures a chain, so a child must receive them too.
+    /// Quota reaches these only after eligible logins on this model.
     pub(crate) model_fallbacks: Vec<agent_runtime::runtime::ModelRoute>,
     /// The chain's default first-response budget.
     pub(crate) first_response_timeout_ms: Option<u64>,

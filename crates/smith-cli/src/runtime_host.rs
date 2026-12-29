@@ -171,6 +171,7 @@ fn preflight_with_modules(
 pub(super) fn secondary_selection(selection: &Selection, profile: Option<String>) -> Selection {
     Selection {
         profile,
+        account: None,
         provider: None,
         model: None,
         reasoning_enabled: None,
@@ -441,9 +442,6 @@ async fn start_host_with_modules(
             headless_approval = Some(approval);
         }
     }
-    // The pool exists only when the provider declares more than one account;
-    // a single-credential provider gets no pool, no policy, and behaves
-    // exactly as it did before pools existed.
     let accounts = ActiveAccounts::load(&resolution.layout.user_dir).await;
     // Fallback models on another pooled provider start on that provider's
     // remembered account too.
@@ -451,32 +449,14 @@ async fn start_host_with_modules(
     let mut credential_pool = None;
     let mut rotations = None;
     let mut headless_rotation = None;
-    if resolution.config.provider.has_pool() {
-        let references: Vec<String> = resolution
-            .config
-            .provider
-            .credentials
-            .iter()
-            .map(|reference| reference.value.clone())
-            .collect();
-        let provider_name = resolution.config.provider.name.value.clone();
-        let mut pool = CredentialPool::new(
-            provider_name.clone(),
-            references.clone(),
-            resolution
-                .config
-                .provider
-                .rotate_at_percent
-                .as_ref()
-                .map(|threshold| threshold.value),
-        );
-        // Resume onto the account the user was last using. A remembered
-        // account that is no longer declared resolves to nothing, which starts
-        // on the first member — the same place a first-ever run starts.
-        if let Some(position) = accounts.position_in(&provider_name, &references) {
-            pool.set_active(position);
-        }
-        let pool = SharedPool::new(pool);
+    let provider = &resolution.config.provider;
+    if provider.has_pool() || provider.kind.value == smith_config::model::KIND_CHATGPT_RESPONSES {
+        let pool = SharedPool::new(CredentialPool::configured(
+            provider,
+            Some(&accounts),
+            smith_client::time_display::now_ms(),
+        ));
+        pool.reporting(smith_client::time_display::local_timestamp);
         runtime.credential_pool = Some(pool.clone());
         credential_pool = Some(pool);
 
@@ -486,8 +466,7 @@ async fn start_host_with_modules(
                 runtime.rotation = Some(Arc::new(policy));
                 rotations = Some(requests);
             }
-            // A headless run keeps the account it started on: its credential
-            // must not change under a script, and there is no surface to ask.
+            // Only `ask` needs this policy; headless runs cannot confirm.
             HostSurface::Headless | HostSurface::Child => {
                 let policy = Arc::new(HeadlessRotation::new());
                 runtime.rotation = Some(policy.clone());

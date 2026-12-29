@@ -187,7 +187,7 @@ pub(crate) async fn run_first_run(
     Ok((result.outcome, result.summary))
 }
 
-fn require_interactive_terminal() -> Result<()> {
+pub(crate) fn require_interactive_terminal() -> Result<()> {
     if std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal()
         && std::io::stderr().is_terminal()

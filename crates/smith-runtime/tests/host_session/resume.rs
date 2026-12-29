@@ -572,3 +572,44 @@ async fn model_switch_projects_images_and_restores_them_when_switching_back() {
             .expect("save before the next model switch");
     }
 }
+
+#[tokio::test]
+async fn resuming_a_session_with_a_different_login_keeps_history() {
+    let fixture = Fixture::with_config(&CONFIG.replace(
+        "kind = \"fake\"",
+        r#"kind = "chatgpt-responses"
+base_url = "https://chatgpt.com/backend-api/codex"
+[providers.local.accounts.main]
+credential="authfile:chatgpt"
+[providers.local.accounts.backup]
+credential="authfile:chatgpt-2""#,
+    ));
+    let request = |id: &str| {
+        let mut req = fixture.request(HostSurface::Headless);
+        req.runtime.config.provider.account = Some(id.into());
+        req.runtime.provider = Some(Arc::new(FakeProvider::text_reply("ok")));
+        req
+    };
+    let first = start(request("main")).await.unwrap();
+    first
+        .session()
+        .run(UserInput::text("before swap"))
+        .await
+        .unwrap();
+    let id = first.session().id().clone();
+    first.shutdown().await.unwrap();
+    let second = start(request("backup").resume(id)).await.unwrap();
+    assert!(
+        second
+            .session()
+            .history()
+            .iter()
+            .any(|m| m.joined_text() == "before swap")
+    );
+    second
+        .session()
+        .run(UserInput::text("after swap"))
+        .await
+        .unwrap();
+    second.shutdown().await.unwrap();
+}

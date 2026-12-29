@@ -1,8 +1,8 @@
 use super::{
     AgentSnapshot, ChildId, ChildPhase, EventEnvelope, InteractiveExit, LocalOutcome, NoticeKind,
     Result, RunningTaskSummary, RuntimeEvent, SubmissionTarget, TuiLoop, VecDeque, change_notice,
-    compact_command_hint, dispatch_prepared_with_materialization, remember_active_account,
-    resolve_child_usage_binding, subscribe_to_child, tool_call_for_display, update_accounts,
+    compact_command_hint, dispatch_prepared_with_materialization, resolve_child_usage_binding,
+    subscribe_to_child, tool_call_for_display, update_accounts,
 };
 
 impl TuiLoop<'_> {
@@ -490,12 +490,10 @@ impl TuiLoop<'_> {
         if self.credential_pool.is_some() || self.host.runtime().chatgpt_usage().is_some() {
             update_accounts(&mut self.app, self.host, self.credential_pool.as_ref());
         }
-        if self.credential_pool.is_some() {
-            // Rotation happens inside the runtime, which cannot reach
-            // user-scope state, so the account it moved to is
-            // remembered here. `remember` reports whether anything
-            // changed, so this writes on a switch and not on a frame.
-            remember_active_account(self.credential_pool.as_ref(), &mut self.accounts).await;
+        if let Some(pool) = &self.credential_pool {
+            for line in pool.take_notices() {
+                self.app.transcript.push_notice(NoticeKind::Account, line);
+            }
         }
         // Same cadence as the account refresh above: the TUI never
         // reaches the registry itself, so this poll-on-redraw is the

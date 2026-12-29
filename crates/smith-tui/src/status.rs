@@ -111,7 +111,7 @@ impl Status {
     pub fn render_account_footer(&self) -> Option<String> {
         let account = self.account.as_ref()?;
         if let Some(usage) = &account.chatgpt_usage {
-            return Some(usage.compact().to_owned());
+            return Some(format!("{} {}", account.label, usage.compact()));
         }
         Some(match account.used_percent {
             Some(percent) => format!("{} {}%", account.label, percent.round() as i64),

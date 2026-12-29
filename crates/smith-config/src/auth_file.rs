@@ -54,7 +54,61 @@ pub struct OwnerOnlyAuthFile {
     user_state: Option<PathBuf>,
 }
 
+/// A login written ahead of its configuration. Never undo a later writer's login.
+pub struct LoginReceipt {
+    file: OwnerOnlyAuthFile,
+    entry: String,
+    written: Secret,
+    prior: Option<Secret>,
+}
+
+impl LoginReceipt {
+    /// Undo a cancelled or failed login publication under the same auth-file lease.
+    pub fn restore(self) -> Result<(), AuthFileError> {
+        self.file.with_document(|document| {
+            if document.credentials.get(&self.entry).map(String::as_str)
+                != Some(self.written.expose())
+            {
+                return Err(AuthFileError::LoginChanged);
+            }
+            if let Some(prior) = self.prior {
+                document
+                    .credentials
+                    .insert(self.entry, prior.expose().to_owned());
+            } else {
+                document.credentials.remove(&self.entry);
+            }
+            Ok(((), true))
+        })
+    }
+}
+
 impl OwnerOnlyAuthFile {
+    /// Store a login, refusing to displace even an undeclared entry unless the
+    /// user explicitly chose replacement. The check and write share one lock.
+    pub fn store_login(
+        &self,
+        entry: String,
+        secret: Secret,
+        replace: bool,
+    ) -> Result<LoginReceipt, AuthFileError> {
+        let prior = self.with_document(|document| {
+            if !replace && document.credentials.contains_key(&entry) {
+                return Err(AuthFileError::LoginChanged);
+            }
+            let prior = document
+                .credentials
+                .insert(entry.clone(), secret.expose().to_owned());
+            Ok((prior.map(Secret::new), true))
+        })?;
+        Ok(LoginReceipt {
+            file: self.clone(),
+            entry,
+            written: secret,
+            prior,
+        })
+    }
+
     /// Uses an explicitly selected user-state directory.
     pub fn new(user_state: impl Into<PathBuf>) -> Self {
         Self {
@@ -209,6 +263,9 @@ pub enum AuthFileError {
     /// The fixed directory, lock, or auth target is not a safe regular type.
     #[error("the owner-only auth path is a symlink or non-regular file")]
     UnsafePath,
+    /// A new slot was occupied or another writer replaced a pending login.
+    #[error("the login slot is already in use or has changed; retry without overwriting it")]
+    LoginChanged,
     /// The document exceeded Smith's bounded read limit.
     #[error("the owner-only auth file exceeds its size limit")]
     Oversized,
@@ -482,6 +539,33 @@ mod tests {
             store.read("chatgpt"),
             Err(AuthFileError::UnsafePath | AuthFileError::Io)
         ));
+    }
+
+    #[test]
+    fn adding_a_login_never_claims_an_occupied_slot_or_undoes_a_later_write() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = OwnerOnlyAuthFile::new(root.path());
+        let slot = "chatgpt-backup";
+        let added = auth
+            .store_login(slot.into(), Secret::new("first"), false)
+            .unwrap();
+        assert!(matches!(
+            auth.store_login(slot.into(), Secret::new("second"), false),
+            Err(AuthFileError::LoginChanged)
+        ));
+        assert_eq!(auth.read(slot).unwrap().unwrap().expose(), "first");
+        let renewed = auth
+            .store_login(slot.into(), Secret::new("third"), true)
+            .unwrap();
+        assert_eq!(added.restore(), Err(AuthFileError::LoginChanged));
+        assert_eq!(auth.read(slot).unwrap().unwrap().expose(), "third");
+        renewed.restore().unwrap();
+        assert_eq!(auth.read(slot).unwrap().unwrap().expose(), "first");
+        auth.store_login("fresh".into(), Secret::new("fourth"), false)
+            .unwrap()
+            .restore()
+            .unwrap();
+        assert!(auth.read("fresh").unwrap().is_none());
     }
 
     #[test]

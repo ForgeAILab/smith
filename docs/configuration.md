@@ -1058,7 +1058,7 @@ This trusted metadata enables the local `/effort` ladder while keeping
 healthy; a 503 remains an ordinary provider failure under the existing retry
 policy.
 
-ChatGPT is a fixed experimental direct provider. `/connect chatgpt` writes only
+ChatGPT is a fixed experimental direct provider. The first `/connect chatgpt` writes
 the trusted declaration below and stores the renewable bundle in the
 `chatgpt` entry of the fixed plaintext `~/.smith/auth.json` file:
 
@@ -1076,7 +1076,7 @@ default_effort = "medium"
 dialect = "openai-effort"
 ```
 
-The endpoint, credential reference, OAuth issuer/client/scopes, callback ports,
+The endpoint, auth file, OAuth issuer/client/scopes, callback ports,
 and account header are product constants; project layers cannot redirect them.
 Smith creates `~/.smith` as mode `0700` and `auth.json` as a regular mode `0600`
 file, uses a cross-process lock and atomic replacement, and refuses symlink,
@@ -1099,6 +1099,75 @@ on ChatGPT offer the default `272k` window and an `872k` option. Usage beyond 27
 about twice as much, so the extended window can cost more. On the exact OpenAI
 Platform endpoint, those model IDs offer `1m` (1,050,000 tokens) by default
 and `272k`; input beyond 272k is billed at the premium tier.
+
+### Choose a ChatGPT login
+
+`smith setup account` lists login ids in order, marks the one in use and shows
+any swap expiry, reserve, masked email, plan and usage windows. The list can
+request usage for an unexpired login but never refreshes or writes credentials.
+`/account` is the in-chat picker. The footer names the current login.
+
+```sh
+smith setup account add backup       # opens login, stores authfile:backup
+smith setup account rename chatgpt main
+smith setup account reserve main 10
+smith setup account use backup       # same persistent choice as /account backup
+smith --account backup -p 'Review the changes'
+```
+
+Adding a login never overwrites an existing entry in `~/.smith/auth.json`.
+Use `/connect chatgpt` to replace a chosen login or add a new one by name.
+Replacing one leaves its alias, reserve and the other logins intact.
+
+You can also name existing logins in `~/.smith/config.toml`. Keep your other
+provider settings, replacing **only** `credential` or `credentials`:
+
+```toml
+[providers.chatgpt]
+kind = "chatgpt-responses"
+base_url = "https://chatgpt.com/backend-api/codex"
+rotate = "auto"
+
+[providers.chatgpt.accounts.main]
+credential = "authfile:chatgpt"
+reserve_percent = 10
+
+[providers.chatgpt.accounts.backup]
+credential = "authfile:chatgpt-2"
+
+[profiles.review]
+provider = "chatgpt"
+model = "gpt-5.6-terra"
+account = "backup"
+```
+
+The first account is the default. The table names are aliases; renaming one
+does not move the login. `credentials = ["authfile:chatgpt", "authfile:chatgpt-2"]`
+still works, with ids `chatgpt` and `chatgpt-2`. For an existing account you
+can always use its one-based position or full reference instead of its id.
+A run flag overrides a profile, which overrides the saved choice. Both the
+flag and profile pin the login (no rotation, ignore the reserve) without
+changing that choice. Children and one-shot calls on this provider inherit
+the selection unless their profile pins a different login.
+
+By default, before output starts, Smith retries a quota rejection on the next
+available login for **the same model** before trying a model fallback. It
+announces each switch in chat or on stderr. A switch can cost a cold prompt
+cache. The temporary choice is shared until the main login resets. New
+sessions then start on the main login; warm sessions wait for a cold turn or
+exhaustion. `rotate = "ask"` requires confirmation (unattended runs stop),
+and `rotate = "off"` disables rotation. `rotate_at_percent` is an optional
+early **prompt**: declining it allows work to continue on the current login.
+
+`reserve_percent` is a **stop** for Smith in any usage window. For example,
+10 leaves the last 10% for Codex: at 90% used Smith switches or stops. Smith
+checks reply meters before the next request, including between tool steps,
+and refreshes reserve readings older than three minutes. If no reading is
+available it warns once and continues. To spend the reserve intentionally,
+use `--account main` or lower the setting (0 removes it).
+
+Treat the output as private when sharing a terminal or screenshot. The label is a hint
+from the stored token and usage response, not proof of identity or subscription access.
 
 ## Model limits and reasoning controls
 

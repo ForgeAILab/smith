@@ -32,7 +32,11 @@ pub struct ResourceEntry {
     pub id: String,
     /// Primary display label.
     pub label: String,
-    /// Display only: not part of filtering, selection or the shared member label.
+    /// Local account lookup only, independent of the user-facing alias.
+    pub account_reference: Option<String>,
+    /// Temporary selection can also be made permanent.
+    pub temporary: bool,
+    /// Local masked identity; never used for selection.
     pub chatgpt_account: Option<smith_runtime::chatgpt::ChatGptAccountLabel>,
     /// Local-only windows. Like the login, these do not participate in matching.
     pub chatgpt_usage: Option<smith_client::account_usage::AccountUsage>,
@@ -53,6 +57,8 @@ impl ResourceEntry {
         Self {
             id: id.into(),
             label: label.into(),
+            account_reference: None,
+            temporary: false,
             chatgpt_account: None,
             chatgpt_usage: None,
             description: detail.clone(),

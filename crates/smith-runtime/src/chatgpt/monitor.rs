@@ -58,6 +58,7 @@ struct Slot {
     revision: u64,
     attempted: Option<Instant>,
     pending: bool,
+    done: Arc<tokio::sync::Notify>,
 }
 
 impl Slot {
@@ -76,6 +77,7 @@ impl Slot {
 
     fn finish(&mut self, revision: u64, response: Option<UsageResponse>, now: u64) {
         self.pending = false;
+        self.done.notify_waiters();
         if self.revision == revision {
             self.reading.complete(response, now);
         } else if let Some(response) = response {
@@ -178,21 +180,50 @@ impl ChatGptUsage {
                     .lock()
                     .expect("usage poisoned")
                     .attempted = Some(Instant::now());
-                let result = monitor.fetch(position).await;
-                let mut slot = monitor.slots[position].lock().expect("usage poisoned");
-                if slot.revision == revision
-                    && let Some(response) = &result
-                    && measured(&response.snapshot)
-                    && let UsageSource::Pool(pool, _) = &monitor.source
-                {
-                    pool.write(|p| p.record_snapshot(position, response.snapshot.clone()));
-                }
-                slot.finish(revision, result, SystemClock.now().as_millis());
-                monitor
-                    .changed
-                    .store(true, std::sync::atomic::Ordering::Release);
+                monitor.update(position, revision).await;
             }
         });
+    }
+
+    /// A reserve must be checked synchronously, not in a background task
+    /// that can finish after the inference request has spent it.
+    pub(crate) async fn refresh_before_request(self: &Arc<Self>, position: usize) {
+        let wait = {
+            let mut slot = self.slots[position].lock().expect("usage poisoned");
+            if let Some(revision) = slot.begin(Instant::now()) {
+                let monitor = self.clone();
+                // Keep the pending flag and all waiters live even if the
+                // initiating turn is cancelled during this bounded request.
+                tokio::spawn(async move {
+                    monitor.update(position, revision).await;
+                });
+            }
+            if !slot.pending {
+                return;
+            }
+            slot.done.clone().notified_owned()
+        };
+        // A picker/startup refresh might already be measuring this login.
+        let _ = tokio::time::timeout(Duration::from_secs(11), wait).await;
+    }
+
+    async fn update(&self, position: usize, revision: u64) {
+        let result = tokio::time::timeout(Duration::from_secs(10), self.fetch(position))
+            .await
+            .ok()
+            .flatten();
+        let now = SystemClock.now().as_millis();
+        let mut slot = self.slots[position].lock().expect("usage poisoned");
+        if slot.revision == revision
+            && let Some(response) = &result
+            && measured(&response.snapshot)
+            && let UsageSource::Pool(pool, _) = &self.source
+        {
+            pool.write(|p| p.measure(position, response.snapshot.clone(), now));
+        }
+        slot.finish(revision, result, now);
+        self.changed
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     async fn fetch(&self, position: usize) -> Option<UsageResponse> {

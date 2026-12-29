@@ -721,28 +721,26 @@ impl App {
             }
             Command::Ui(UiCommand::Account(Some(value))) => {
                 self.accept_composer_input();
-                // The argument is the number the picker shows, which is
-                // 1-based; pool positions are not.
-                let listed = value.trim().parse::<usize>().ok().filter(|n| *n > 0);
-                let Some(position) = listed.map(|n| n - 1) else {
-                    self.transcript
-                        .push_error("name an account by its number, as `/account 2`");
-                    return None;
-                };
-                let entry = self
-                    .resources
-                    .accounts
-                    .iter()
-                    .find(|entry| entry.id == position.to_string());
-                match entry {
-                    Some(entry) if entry.active => {
+                let rows = &self.resources.accounts;
+                let selector = value.trim();
+                let position = smith_runtime::pool::account_position(
+                    rows.iter().map(|entry| {
+                        (
+                            entry.label.as_str(),
+                            entry.account_reference.as_deref().unwrap_or(&entry.label),
+                        )
+                    }),
+                    selector,
+                );
+                match position.and_then(|pos| rows.get(pos).map(|entry| (pos, entry))) {
+                    Some((_, entry)) if entry.active && !entry.temporary => {
                         self.push_notice(
                             NoticeKind::AccountUnchanged,
                             "already using that account",
                         );
                         None
                     }
-                    Some(entry) => {
+                    Some((position, entry)) => {
                         // A spent account stays selectable: the cooldown is
                         // Smith's estimate, and the user may know better.
                         if let Some(reason) = &entry.disabled_reason {
@@ -752,8 +750,25 @@ impl App {
                         Some(Action::Reconfigure(SessionControl::Account(position)))
                     }
                     None => {
-                        self.transcript
-                            .push_error(format!("this provider has no account {value}"));
+                        let choices = rows
+                            .iter()
+                            .enumerate()
+                            .map(|(i, row)| {
+                                format!(
+                                    "{}. {} {}",
+                                    i + 1,
+                                    row.label,
+                                    row.chatgpt_account
+                                        .as_ref()
+                                        .map_or_else(String::new, |a| a.masked())
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        self.transcript.push_error(if choices.is_empty() {
+                            "No accounts configured for this provider.".into()
+                        } else {
+                            format!("Unknown account. Choose: {}", choices.join(", "))
+                        });
                         None
                     }
                 }

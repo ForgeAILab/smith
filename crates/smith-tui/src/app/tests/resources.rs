@@ -1034,3 +1034,22 @@ fn compaction_commands_require_an_idle_turn_and_preserve_the_draft() {
         &format!("{command} requires an idle turn; draft preserved"),
     );
 }
+
+    #[test]
+    fn account_selects_an_alias_or_its_reference_without_echoing_unknown_input() {
+        for selector in ["backup", "authfile:chatgpt-2", "2", "unknown@example.org"] {
+            let mut app=app();
+            let mut backup=ResourceEntry::new("1","backup","");
+            backup.account_reference=Some("authfile:chatgpt-2".into());
+            app.set_accounts(vec![ResourceEntry::new("0","main","").active(true),backup]);
+            app.composer.replace(format!("/account {selector}"));
+            let result=app.on_key(key(KeyCode::Enter));
+            if selector.contains('@') {
+                let transcript=format!("{:?}",app.transcript.blocks());
+                assert!(!transcript.contains(selector));
+                assert!(transcript.contains("2. backup"));
+            } else {
+                assert_eq!(result,Some(Action::Reconfigure(SessionControl::Account(1))));
+            }
+        }
+    }

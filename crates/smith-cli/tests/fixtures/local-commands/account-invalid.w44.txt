@@ -1,5 +1,4 @@
-■ name an account by its number, as
-`/account 2`
+■ No accounts configured for this provider.
 
 ────────────────────────────────────────────
 > Ask Smith to do anything

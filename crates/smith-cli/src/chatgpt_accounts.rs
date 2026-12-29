@@ -1,4 +1,4 @@
-//! Local presentation only. Read one snapshot, never resolve or refresh credentials.
+//! Local login management. Listing never resolves or refreshes credentials.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -40,12 +40,18 @@ pub(super) fn bundles<'a>(
 
 /// Bind labels once per inventory, not each time a meter changes.
 pub(super) fn bind(user_dir: &Path, accounts: &mut [ResourceEntry]) {
-    let Ok(saved) = bundles(user_dir, accounts.iter().map(|row| row.label.as_str())) else {
+    let Ok(saved) = bundles(
+        user_dir,
+        accounts
+            .iter()
+            .map(|row| row.account_reference.as_deref().unwrap_or(&row.label)),
+    ) else {
         return;
     };
     for row in accounts {
-        row.chatgpt_account = saved.get(&row.label).and_then(|bundle| {
-            Some(bundle.local_account_label(&CredentialRef::parse(&row.label).ok()?))
+        let reference = row.account_reference.as_deref().unwrap_or(&row.label);
+        row.chatgpt_account = saved.get(reference).and_then(|bundle| {
+            Some(bundle.local_account_label(&CredentialRef::parse(reference).ok()?))
         });
     }
 }
@@ -57,7 +63,9 @@ pub(super) fn decorate(
     reading: &smith_runtime::chatgpt::UsageReading,
     now: u64,
 ) {
-    row.description.clear();
+    if !row.description.starts_with("reserve ") {
+        row.description.clear();
+    }
     row.chatgpt_account = row
         .chatgpt_account
         .take()
@@ -65,50 +73,137 @@ pub(super) fn decorate(
     row.chatgpt_usage = Some(AccountUsage::new(reading, now));
 }
 
-/// `smith setup account` uses user declarations only. No project, model sync,
-/// terminal session, provider preflight or keychain lookup is needed.
-pub(super) async fn print(user_dir: &Path, out: &mut impl Write) -> Result<()> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Action {
+    List,
+    Use(String),
+    Add(String),
+    Reserve(String, u8),
+    Rename(String, String),
+}
+
+impl Action {
+    pub(crate) fn parse(words: &[&str]) -> Option<Self> {
+        Some(match words {
+            ["use", id] => Self::Use((*id).into()),
+            ["add", id] => Self::Add((*id).into()),
+            ["reserve", id, percent] => {
+                Self::Reserve((*id).into(), percent.parse().ok().filter(|p| *p <= 100)?)
+            }
+            ["rename", id, new_id] => Self::Rename((*id).into(), (*new_id).into()),
+            _ => return None,
+        })
+    }
+}
+
+/// Use user declarations only. No project, model sync or provider preflight.
+pub(super) async fn run(action: Action, user_dir: &Path, out: &mut impl Write) -> Result<()> {
+    use smith_config::{model::account_position, user_config::edit_account};
+    use smith_runtime::pool_state::ActiveAccounts;
+    if let Action::Add(id) = action {
+        return crate::connection::add_account(user_dir, &id).await;
+    }
     let config = match std::fs::read_to_string(user_dir.join("config.toml")) {
         Ok(text) => ConfigFile::parse(&text)
             .map_err(|_| anyhow::anyhow!("cannot parse Smith user config"))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => ConfigFile::default(),
         Err(error) => return Err(error).context("reading Smith user config"),
     };
-    let mut references = Vec::new();
-    for provider in config
-        .providers
-        .values()
-        .filter(|p| p.kind.as_deref() == Some(KIND_CHATGPT_RESPONSES))
-    {
-        if provider.credentials.is_empty() {
-            references.extend(provider.credential.as_deref());
-        } else {
-            references.extend(provider.credentials.iter().map(String::as_str));
+    let mut state = ActiveAccounts::load(user_dir).await;
+    let mut listed = false;
+    let mut choices = Vec::new();
+    for (name, provider) in &config.providers {
+        if provider.kind.as_deref() != Some(KIND_CHATGPT_RESPONSES) {
+            continue;
+        }
+        let entries = provider.account_entries();
+        let refs = entries
+            .iter()
+            .map(|(_, a)| a.credential.clone())
+            .collect::<Vec<_>>();
+        let saved = bundles(user_dir, refs.iter().map(String::as_str))?;
+        let selector = match &action {
+            Action::List => None,
+            Action::Use(id) | Action::Rename(id, _) | Action::Reserve(id, _) => Some(id),
+            Action::Add(_) => unreachable!(),
+        };
+        if let Some(selector) = selector
+            && let Some(pos) = account_position(
+                entries
+                    .iter()
+                    .map(|(id, a)| (id.as_str(), a.credential.as_str())),
+                selector,
+            )
+        {
+            let (id, a) = &entries[pos];
+            match &action {
+                Action::Use(_) => state.choose(name, &a.credential).await?,
+                Action::Rename(_, new_id) => {
+                    edit_account(user_dir, name, id, Some(new_id), None)?;
+                }
+                Action::Reserve(_, percent) => {
+                    edit_account(user_dir, name, id, None, Some(*percent))?;
+                }
+                _ => unreachable!(),
+            }
+            writeln!(out, "Updated ChatGPT account {id}.")?;
+            return Ok(());
+        }
+        let now = smith_client::time_display::now_ms();
+        let (active, until) = state.current(name, &refs, now);
+        for (index, (id, account)) in entries.iter().enumerate() {
+            let reference = &account.credential;
+            let label = saved.get(reference).map(|b| {
+                b.local_account_label(
+                    &CredentialRef::parse(reference).expect("validated reference"),
+                )
+            });
+            let number = index + 1;
+            if selector.is_some() {
+                choices.push(format!(
+                    "{number}. {id} {}",
+                    label
+                        .as_ref()
+                        .map_or_else(|| "unavailable".into(), ChatGptAccountLabel::masked)
+                ));
+                continue;
+            }
+            listed = true;
+            write!(
+                out,
+                "{number}. ChatGPT · {id} · reserve {}%",
+                account.reserve_percent.unwrap_or(0)
+            )?;
+            if index == active {
+                write!(out, " · in use")?;
+                if let Some(until) = until {
+                    write!(
+                        out,
+                        " until {}",
+                        smith_client::time_display::local_timestamp(until)
+                    )?;
+                }
+            }
+            write!(out, " · ")?;
+            if let Some(label) = label {
+                let reading = saved[reference].inspect_usage().await;
+                write_login(out, label, reading.as_ref(), now)?;
+            } else {
+                writeln!(out, "Login unavailable")?;
+            }
         }
     }
-    if references.is_empty() {
+    if !choices.is_empty() {
+        anyhow::bail!("Unknown ChatGPT account. Choose {}", choices.join(", "));
+    }
+    if !listed {
+        anyhow::ensure!(
+            action == Action::List,
+            "No ChatGPT login configured. Use smith setup account add main."
+        );
         writeln!(
             out,
-            "No ChatGPT login configured. Use /connect chatgpt in Smith."
-        )?;
-        return Ok(());
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    references.retain(|reference| seen.insert(*reference));
-    let saved = bundles(user_dir, references.iter().copied())?;
-    for (index, reference) in references.iter().enumerate() {
-        write!(out, "{}. ChatGPT · ", index + 1)?;
-        let Some(bundle) = saved.get(*reference) else {
-            writeln!(out, "Login unavailable · {reference}")?;
-            continue;
-        };
-        let label = bundle.local_account_label(&CredentialRef::parse(reference)?);
-        let reading = bundle.inspect_usage().await;
-        write_login(
-            out,
-            label,
-            reading.as_ref(),
-            smith_client::time_display::now_ms(),
+            "No ChatGPT login configured. Use smith setup account add main."
         )?;
     }
     Ok(())
@@ -121,12 +216,12 @@ fn write_login(
     now: u64,
 ) -> Result<()> {
     if let Some(reading) = reading {
-        writeln!(out, "{}", label.with_usage_plan(reading).for_terminal())?;
+        writeln!(out, "{}", label.with_usage_plan(reading).masked())?;
         for line in AccountUsage::new(reading, now).lines() {
             writeln!(out, "   {line}")?;
         }
     } else {
-        writeln!(out, "{}", label.for_terminal())?;
+        writeln!(out, "{}", label.masked())?;
         writeln!(
             out,
             "   usage unavailable until the next session (expired token)"
@@ -188,11 +283,11 @@ pub(crate) mod tests {
         let home = tempfile::tempdir().unwrap();
         let user = home.path().join(".smith");
         let mut out = Vec::new();
-        print(&user, &mut out).await.unwrap();
+        run(Action::List, &user, &mut out).await.unwrap();
         assert!(!user.exists());
         assert!(matches!(
             crate::cli::parse(["setup".into(), "account".into()]),
-            Ok(crate::cli::Command::SetupAccount)
+            Ok(crate::cli::Command::SetupAccount(Action::List))
         ));
         assert!(crate::cli::parse(["setup".into(), "account".into(), "--json".into()]).is_err());
         store(&user, "chatgpt", "one@example.org", "");
@@ -206,21 +301,84 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
         let auth = user.join("auth.json");
         let before = std::fs::metadata(&auth).unwrap().modified().unwrap();
         out.clear();
-        print(&user, &mut out).await.unwrap();
+        run(Action::List, &user, &mut out).await.unwrap();
         assert_eq!(
             std::fs::metadata(&auth).unwrap().modified().unwrap(),
             before
         );
         let expected = concat!(
-            "1. ChatGPT · two@example.org · Pro\n",
+            "1. ChatGPT · chatgpt-work · reserve 0% · in use · t***@example.org · Pro\n",
             "   usage unavailable until the next session (expired token)\n",
-            "2. ChatGPT · one@example.org\n",
+            "2. ChatGPT · chatgpt · reserve 0% · o***@example.org\n",
             "   usage unavailable until the next session (expired token)\n",
-            "3. ChatGPT · Signed in · email not available · authfile:chatgpt-3 · Team\n",
+            "3. ChatGPT · chatgpt-3 · reserve 0% · Signed in · email not available · authfile:chatgpt-3 · Team\n",
             "   usage unavailable until the next session (expired token)\n",
-            "4. ChatGPT · Login unavailable · authfile:chatgpt-4\n",
+            "4. ChatGPT · chatgpt-4 · reserve 0% · Login unavailable\n",
         );
         assert!(out == expected.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn setup_edits_and_pins_refer_to_the_same_named_accounts() {
+        use crate::cli::{Command, parse};
+        use smith_runtime::pool_state::ActiveAccounts;
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join(".smith");
+        store(&user, "chatgpt", CANARY, "pro");
+        store(&user, "chatgpt-2", "other@example.org", "team");
+        std::fs::write(
+            user.join("config.toml"),
+            r#"[providers.chatgpt]
+kind="chatgpt-responses"
+[providers.chatgpt.accounts.main]
+credential="authfile:chatgpt" # existing
+[providers.chatgpt.accounts.backup]
+credential="authfile:chatgpt-2"
+"#,
+        )
+        .unwrap();
+        for args in [
+            "reserve main 10",
+            "use backup",
+            "rename 2 work",
+            "use authfile:chatgpt-2",
+        ] {
+            let Command::SetupAccount(action) = parse(
+                ["setup", "account"]
+                    .into_iter()
+                    .chain(args.split_whitespace())
+                    .map(Into::into),
+            )
+            .unwrap() else {
+                panic!()
+            };
+            run(action, &user, &mut Vec::new()).await.unwrap();
+        }
+        let mut out = Vec::new();
+        run(Action::List, &user, &mut out).await.unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("1. ChatGPT · main · reserve 10%"));
+        assert!(text.contains("2. ChatGPT · work · reserve 0% · in use"));
+        let error = run(Action::Use(CANARY.into()), &user, &mut Vec::new())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("1. main p***@example.org")
+                && error.contains("2. work")
+                && !error.contains(CANARY)
+        );
+        for words in ["--account main", "--account main -p hi"] {
+            let Command::Run(args) = parse(words.split_whitespace().map(Into::into)).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(args.selection.overrides().account.as_deref(), Some("main"));
+        }
+        assert_eq!(
+            ActiveAccounts::load(&user).await.active("chatgpt"),
+            Some("authfile:chatgpt-2")
+        );
     }
 
     fn reading() -> smith_runtime::chatgpt::UsageReading {
@@ -259,14 +417,14 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
         app.composer.replace("/account");
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let picker = screen(&app);
-        assert!(picker.contains("first@example.org · Plus"));
-        assert!(picker.contains("private-local@example.org · Pro"));
+        assert!(picker.contains("f***@example.org · Plus"));
+        assert!(picker.contains("p***@example.org · Pro"));
         let mut rows = app.resources.accounts.clone();
         decorate(&mut rows[0], &Default::default(), NOW);
         decorate(&mut rows[1], &reading(), NOW);
         app.set_accounts(rows);
         let picker = screen(&app);
-        assert!(picker.contains("private-local@example.org · Business"));
+        assert!(picker.contains("p***@example.org · Business"));
         assert!(picker.contains("5h 24% used · resets"));
         assert!(picker.contains("weekly 11% used · resets"));
         assert!(picker.contains("usage unavailable"));
@@ -297,7 +455,7 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
         ))
         .await;
         let status = screen(&app);
-        assert!(status.contains("private-local@example.org · Business"));
+        assert!(status.contains("chatgpt-2 · p***@example.org · Business"));
         assert!(status.contains("weekly 11% used · resets"));
         assert!(status.contains("5h 24% · weekly 11%"));
         assert!(!format!("{:?}", app.transcript.blocks()).contains("weekly 11%"));
@@ -322,20 +480,20 @@ credentials = ["authfile:chatgpt-work", "authfile:chatgpt", "authfile:chatgpt-3"
         assert!(!format!("{:?}", app.resources).contains("single@example.org"));
         app.composer.replace("/account");
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(screen(&app).contains("single@example.org · Plus"));
+        assert!(screen(&app).contains("s***@example.org · Plus"));
         let mut rows = app.resources.accounts.clone();
         let label = rows[0].chatgpt_account.clone().unwrap();
         decorate(&mut rows[0], &reading(), NOW);
         app.set_accounts(rows);
         app.status.account = crate::resources::account_status(None, &app.resources.accounts);
         let open = screen(&app);
-        assert!(open.contains("single@example.org · Business"));
+        assert!(open.contains("s***@example.org · Business"));
         assert!(open.contains("5h 24% used · resets"));
         assert!(open.contains("weekly 11% used · resets"));
         let mut setup = Vec::new();
         write_login(&mut setup, label, Some(&reading()), NOW).unwrap();
         let setup = String::from_utf8(setup).unwrap();
-        assert!(setup.starts_with("single@example.org · Business\n   5h 24% used"));
+        assert!(setup.starts_with("s***@example.org · Business\n   5h 24% used"));
         assert!(setup.contains("weekly 11% used"));
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         let closed = screen(&app);

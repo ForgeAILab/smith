@@ -1,4 +1,4 @@
-■ this provider has no account 2
+■ No accounts configured for this provider.
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 > Ask Smith to do anything

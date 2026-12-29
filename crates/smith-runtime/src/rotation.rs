@@ -9,13 +9,8 @@
 //! transport is reopened, and the switch takes effect on the very next
 //! acquisition.
 //!
-//! [`PooledProvider`] answers "what happens when that account is spent". It
-//! wraps the adapter, and on a typed limit-exhaustion failure it *asks* before
-//! replaying on another member. Asking is the point: rotating abandons the
-//! provider-side prompt cache, so the replayed turn resubmits its whole
-//! context uncached, and it spends a second account's budget. Neither is a
-//! decision to make on the user's behalf.
-//!
+//! [`PooledProvider`] checks reserves at request boundaries and handles
+//! pre-stream quota failures before model fallback.
 //! The replay fence is deliberately coarse and deliberately safe: once the
 //! adapter has returned a stream, this type never replays, whatever the stream
 //! goes on to say. A stream that was accepted may already have produced output
@@ -45,16 +40,18 @@ use smith_config::credential::{CredentialRef, CredentialResolver};
 use smith_host::rotation::{RotationDecision, RotationPolicy};
 
 use crate::pool::CredentialPool;
+mod swap;
+pub use swap::AccountSwitch;
 
 /// Pool state shared between the credential source, the provider decorator,
 /// and whichever surface shows accounts to the user.
 #[derive(Debug, Clone)]
-pub struct SharedPool(Arc<Mutex<CredentialPool>>);
+pub struct SharedPool(Arc<Mutex<CredentialPool>>, Arc<Mutex<swap::Reports>>);
 
 impl SharedPool {
     /// Wraps `pool` for shared access.
     pub fn new(pool: CredentialPool) -> Self {
-        Self(Arc::new(Mutex::new(pool)))
+        Self(Arc::new(Mutex::new(pool)), Default::default())
     }
 
     /// Reads the pool under its lock.
@@ -288,14 +285,13 @@ impl ProviderCredentialSource for PoolCredentialSource {
     }
 }
 
-/// Wraps a provider so a spent account can move to another one, with consent.
+/// Applies the configured policy before replaying an exhausted request.
 #[derive(Debug)]
 pub struct PooledProvider {
     inner: Arc<dyn Provider>,
     pool: SharedPool,
     policy: Arc<dyn RotationPolicy>,
     clock: Arc<dyn Clock>,
-    defer_quota_rotation: bool,
 }
 
 impl PooledProvider {
@@ -311,14 +307,7 @@ impl PooledProvider {
             pool,
             policy,
             clock,
-            defer_quota_rotation: false,
         }
-    }
-
-    /// Lets the shared model route policy handle reactive quota exhaustion.
-    pub fn defer_quota_rotation(mut self, defer: bool) -> Self {
-        self.defer_quota_rotation = defer;
-        self
     }
 
     fn now_ms(&self) -> u64 {
@@ -340,39 +329,6 @@ impl PooledProvider {
         });
     }
 
-    /// Asks whether to move to another member.
-    ///
-    /// Returns `true` when the caller should replay the attempt.
-    async fn offer_rotation(&self) -> bool {
-        let now_ms = self.now_ms();
-        // Built after the cooldown lands, so the offer reports the reset the
-        // user is actually waiting on.
-        let request = self.pool.read(|pool| pool.exhaustion_offer(now_ms));
-
-        // No eligible member means there is no question worth asking: every
-        // account is spent, and the caller fails the turn with the soonest
-        // reset instead.
-        let Some(request) = request else {
-            return false;
-        };
-
-        match self.policy.decide(&request).await {
-            RotationDecision::Switch { position } => {
-                // Only a member the offer actually listed may be selected, so
-                // a confused surface cannot select a cooling account.
-                if !request
-                    .eligible
-                    .iter()
-                    .any(|member| member.position == position)
-                {
-                    return false;
-                }
-                self.pool.write(|pool| pool.set_active(position))
-            }
-            RotationDecision::Decline | RotationDecision::Unavailable { .. } => false,
-        }
-    }
-
     /// Offers rotation when the active member has crossed the configured
     /// threshold, if one is configured.
     ///
@@ -381,6 +337,12 @@ impl PooledProvider {
     /// not over the line any more than it is at zero.
     async fn offer_threshold(&self) {
         let now_ms = self.now_ms();
+        if self
+            .pool
+            .read(|p| p.pinned || p.mode == crate::pool::RotationMode::Off)
+        {
+            return;
+        }
         let Some(request) = self.pool.read(|pool| pool.threshold_offer(now_ms)) else {
             return;
         };
@@ -397,16 +359,6 @@ impl PooledProvider {
             self.pool.write(|pool| pool.set_active(position));
         }
     }
-
-    /// Adds the pool's soonest reset to a terminal exhaustion error.
-    fn with_earliest_reset(&self, mut error: ProviderError) -> ProviderError {
-        if error.limit_resets_at_ms.is_none()
-            && let Some(reset) = self.pool.read(|pool| pool.earliest_reset(self.now_ms()))
-        {
-            error = error.limit_resets_at(reset);
-        }
-        error
-    }
 }
 
 #[async_trait]
@@ -416,6 +368,8 @@ impl Provider for PooledProvider {
         request: &ProviderRequest,
         ctx: &ProviderCallContext,
     ) -> Result<(), ProviderError> {
+        self.boundary(request, ctx).await;
+        self.ready().await?;
         self.offer_threshold().await;
         self.inner.prepare_request(request, ctx).await
     }
@@ -456,16 +410,10 @@ impl Provider for PooledProvider {
         request: ProviderRequest,
         ctx: ProviderCallContext,
     ) -> Result<ProviderStream, ProviderError> {
-        // Checked before the attempt is spent, not after it fails: the whole
-        // point of a threshold is to move while the current account still has
-        // room, so the switch costs one uncached turn instead of a failed one
-        // plus an uncached turn.
+        self.boundary(&request, &ctx).await;
+        self.ready().await?;
         self.offer_threshold().await;
-
-        // At most one replay per member: the loop can visit each account once,
-        // so a pool that is entirely spent terminates instead of cycling.
-        let mut remaining = self.pool.read(|pool| pool.members().len());
-
+        self.ready().await?;
         loop {
             let attempt = self.inner.stream(request.clone(), ctx.clone()).await;
             let error = match attempt {
@@ -480,15 +428,7 @@ impl Provider for PooledProvider {
                 return Err(error);
             }
             self.record_exhaustion(&error);
-            if self.defer_quota_rotation
-                && ctx.purpose == agent_runtime_core::provider::ProviderAttemptPurpose::Ordinary
-            {
-                return Err(self.with_earliest_reset(error));
-            }
-            remaining = remaining.saturating_sub(1);
-            if remaining == 0 || !self.offer_rotation().await {
-                return Err(self.with_earliest_reset(error));
-            }
+            self.rotate().await?;
         }
     }
 }
@@ -513,12 +453,12 @@ impl PooledProvider {
     fn observe(&self, mut inner: ProviderStream) -> ProviderStream {
         let pool = self.pool.clone();
         let clock = Arc::clone(&self.clock);
+        let position = pool.read(CredentialPool::active_position);
         Box::pin(stream! {
-            let position = pool.read(CredentialPool::active_position);
             while let Some(event) = inner.next().await {
                 match &event {
                     ProviderStreamEvent::RateLimit { snapshot } => {
-                        pool.write(|pool| pool.record_snapshot(position, snapshot.clone()));
+                        pool.write(|pool| pool.measure(position, snapshot.clone(),clock.now().as_millis()));
                     }
                     ProviderStreamEvent::Error { error }
                         if error.kind == ProviderErrorKind::LimitExhausted =>
@@ -536,6 +476,7 @@ impl PooledProvider {
 
 #[cfg(test)]
 mod tests {
+    mod accounts;
     use super::*;
     use agent_runtime_core::cancel::CancelReason;
     use agent_runtime_core::clock::Timestamp;
@@ -823,6 +764,7 @@ mod tests {
     #[tokio::test]
     async fn a_declined_rotation_fails_the_turn_and_spends_no_second_account() {
         let pool = pool(2);
+        pool.write(|p| p.mode = crate::pool::RotationMode::Ask);
         let inner = ScriptedProvider::new(1);
         let provider = PooledProvider::new(
             Arc::clone(&inner) as Arc<dyn Provider>,
@@ -841,8 +783,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_headless_run_never_rotates() {
+    async fn headless_ask_never_rotates() {
         let pool = pool(2);
+        pool.write(|p| p.mode = crate::pool::RotationMode::Ask);
         let inner = ScriptedProvider::new(1);
         let policy = Arc::new(HeadlessRotation::new());
         let provider = PooledProvider::new(
@@ -1010,6 +953,7 @@ mod tests {
         }
 
         let pool = pool(2);
+        pool.write(|p| p.mode = crate::pool::RotationMode::Ask);
         let inner = ScriptedProvider::new(1);
         let provider = PooledProvider::new(
             Arc::clone(&inner) as Arc<dyn Provider>,
@@ -1036,6 +980,7 @@ mod tests {
         });
 
         let pool = pool(2);
+        pool.write(|p| p.mode = crate::pool::RotationMode::Ask);
         let inner = ScriptedProvider::new(1);
         let provider = PooledProvider::new(
             Arc::clone(&inner) as Arc<dyn Provider>,

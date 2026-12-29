@@ -183,31 +183,51 @@ pub(in crate::factory) fn active_credential_reference(request: &RuntimeRequest) 
         .map(|reference| reference.value.clone())
 }
 
-/// Builds the pool for this provider, or `None` when it declares one account.
+/// Shared runtime state for pools and individually metered logins.
 pub(in crate::factory) fn credential_pool_for(request: &RuntimeRequest) -> Option<SharedPool> {
-    if !request.config.provider.has_pool() {
+    let provider = &request.config.provider;
+    if !provider.has_pool()
+        && provider.kind.value != KIND_CHATGPT_RESPONSES
+        && !provider.accounts.iter().any(|(_, r)| *r > 0)
+    {
         return None;
     }
-    // A host-supplied pool is already seeded with the remembered account and
-    // is the handle the surfaces draw from, so it wins over building a fresh
-    // one that would silently start back at the first member.
     Some(request.credential_pool.clone().unwrap_or_else(|| {
-        SharedPool::new(CredentialPool::new(
-            request.config.provider.name.value.clone(),
-            request
-                .config
-                .provider
-                .credentials
-                .iter()
-                .map(|reference| reference.value.clone()),
-            request
-                .config
-                .provider
-                .rotate_at_percent
-                .as_ref()
-                .map(|threshold| threshold.value),
+        let now = request
+            .clock
+            .as_ref()
+            .map_or_else(|| SystemClock.now(), |c| c.now())
+            .as_millis();
+        SharedPool::new(CredentialPool::configured(
+            provider,
+            request.active_accounts.as_ref(),
+            now,
         ))
     }))
+}
+
+/// Child routes get independent mutable request state, but the same preference,
+/// temporary-swap store and notice channel. A child profile can pin its own id.
+pub(in crate::factory) fn inherit_accounts(
+    parent: &RuntimeRequest,
+    child: &mut RuntimeRequest,
+) -> Result<(), FactoryError> {
+    child.active_accounts = parent.active_accounts.clone();
+    if child.config.provider.name.value == parent.config.provider.name.value
+        && child.config.provider.account.is_none()
+    {
+        child
+            .config
+            .provider
+            .account
+            .clone_from(&parent.config.provider.account);
+    }
+    validate_pool_references(child)?;
+    child.credential_pool = credential_pool_for(child);
+    if let (Some(pool), Some(source)) = (&mut child.credential_pool, &parent.credential_pool) {
+        pool.report_with(source);
+    }
+    Ok(())
 }
 
 /// Wraps `provider` so a spent account can offer to move to another one.
@@ -221,39 +241,28 @@ pub(super) fn apply_credential_pool(
     provider: Arc<dyn Provider>,
     pool: Option<SharedPool>,
 ) -> Arc<dyn Provider> {
-    // A provider with one account behaves exactly as it did before pools
-    // existed: no wrapper, no offer, no extra state.
+    // A single reserved login still needs request-boundary checks.
     let Some(pool) = pool else {
         return provider;
     };
+    pool.write(|p| p.cold_after_ms = request.config.context.cache.inactivity_limit_ms.value);
     // No surface to ask means declining, which `HeadlessRotation` does while
     // recording the exhaustion for machine output.
     let policy = request
         .rotation
         .clone()
         .unwrap_or_else(|| Arc::new(HeadlessRotation::new()) as Arc<dyn RotationPolicy>);
-    Arc::new(
-        PooledProvider::new(
-            provider,
-            pool,
-            policy,
-            request
-                .clock
-                .clone()
-                .unwrap_or_else(|| Arc::new(SystemClock) as Arc<dyn Clock>),
-        )
-        .defer_quota_rotation(
-            request.defer_quota_rotation || !request.config.fallback.models.is_empty(),
-        ),
-    ) as Arc<dyn Provider>
+    Arc::new(PooledProvider::new(
+        provider,
+        pool,
+        policy,
+        request
+            .clock
+            .clone()
+            .unwrap_or_else(|| Arc::new(SystemClock) as Arc<dyn Clock>),
+    )) as Arc<dyn Provider>
 }
 
-/// Resolves a configured credential reference into a secret.
-///
-/// The resolver's backend is synchronous and may wait on an unlock prompt. A
-/// dedicated thread keeps that wait off the executor; a bounded async receive
-/// lets startup fail actionably even if the platform call itself cannot be
-/// cancelled.
 /// Parses every declared pool member's reference, resolving none of them.
 ///
 /// Parsing is free and offline; resolving opens the credential service and can
@@ -263,6 +272,15 @@ pub(super) fn apply_credential_pool(
 pub(in crate::factory) fn validate_pool_references(
     request: &RuntimeRequest,
 ) -> Result<(), FactoryError> {
+    if let Some(selector) = &request.config.provider.account {
+        let config = &request.config;
+        let pool = CredentialPool::configured(&config.provider, None, 0);
+        if pool.position(selector).is_none() {
+            return Err(FactoryError::Runtime(RuntimeError::config(
+                pool.unknown_account(&config.user_dir),
+            )));
+        }
+    }
     for reference in &request.config.provider.credentials {
         CredentialRef::parse(&reference.value).map_err(|source| {
             FactoryError::CredentialReference {
@@ -274,6 +292,12 @@ pub(in crate::factory) fn validate_pool_references(
     Ok(())
 }
 
+/// Resolves a configured credential reference into a secret.
+///
+/// The resolver's backend is synchronous and may wait on an unlock prompt. A
+/// dedicated thread keeps that wait off the executor; a bounded async receive
+/// lets startup fail actionably even if the platform call itself cannot be
+/// cancelled.
 pub(in crate::factory) async fn secret(
     request: &RuntimeRequest,
     reference: &str,

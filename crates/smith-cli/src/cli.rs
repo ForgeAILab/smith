@@ -43,7 +43,7 @@ pub(crate) enum Command {
     /// Manage user-owned plugin bundles without starting a session.
     Plugin(PluginAction),
     /// Display ChatGPT logins locally without entering guided setup.
-    SetupAccount,
+    SetupAccount(crate::chatgpt_accounts::Action),
     /// Enter guided user-scoped provider/model setup.
     Setup(SetupArgs),
     /// Print command help.
@@ -121,6 +121,7 @@ pub(crate) struct Selection {
     pub agent: Option<String>,
     /// A named profile override.
     pub profile: Option<String>,
+    pub account: Option<String>,
     /// A named provider override.
     pub provider: Option<String>,
     /// A model override.
@@ -167,6 +168,7 @@ impl Selection {
         Overrides {
             agent: self.agent.clone(),
             profile: self.profile.clone(),
+            account: self.account.clone(),
             provider: self.provider.clone(),
             model: self.model.clone(),
             reasoning_effort: self.effort.clone(),
@@ -389,9 +391,19 @@ fn parse_setup(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
         Some("account") => {
             args.pop_front();
             return match args.front() {
-                None => Ok(Command::SetupAccount),
+                None => Ok(Command::SetupAccount(crate::chatgpt_accounts::Action::List)),
                 Some(arg) if is_help(arg.to_str()) => Ok(Command::Help),
-                _ => Err(ParseError::new("usage: smith setup account")),
+                _ => {
+                    let words = args.iter().filter_map(|s| s.to_str()).collect::<Vec<_>>();
+                    if words.len() == args.len()
+                        && let Some(action) = crate::chatgpt_accounts::Action::parse(&words)
+                    {
+                        return Ok(Command::SetupAccount(action));
+                    }
+                    Err(ParseError::new(
+                        "usage: smith setup account [use ID | add ID | reserve ID PERCENT | rename ID NEW_ID]",
+                    ))
+                }
             };
         }
         Some("add-provider") => {
@@ -662,6 +674,10 @@ fn parse_selection_flag(
             let parsed = text_value(flag, inline, args)?;
             set_once(&mut selection.profile, parsed, flag)
         }
+        "--account" => {
+            let parsed = text_value(flag, inline, args)?;
+            set_once(&mut selection.account, parsed, flag)
+        }
         "--agent" => {
             let parsed = text_value(flag, inline, args)?;
             set_once(&mut selection.agent, parsed, flag)
@@ -854,7 +870,11 @@ USAGE:
   smith setup add-provider [--project <PATH>]
   smith setup add-model [--provider <NAME>] [--project <PATH>]
   smith setup credential --provider <NAME> [--project <PATH>]
-  smith setup account                         Show stored ChatGPT logins (read-only)
+  smith setup account                         List logins, usage and reserves
+  smith setup account use backup              Choose the main login
+  smith setup account add <ID>                Sign in as a new login
+  smith setup account reserve <ID> <PERCENT>  Leave quota for other programs
+  smith setup account rename <ID> <NEW_ID>    Change a login alias
   smith setup checkpoint-key [--project <PATH>]
 
 RUN OPTIONS:
@@ -863,6 +883,7 @@ RUN OPTIONS:
       --project <PATH>          Use exactly PATH as the project root; never search above it
       --resume [SESSION_ID]     Resume by ID, or choose from project sessions
       --session [SESSION_ID]    Alias for --resume
+      --account <ID>            Pin one login (e.g. --account backup; ignores reserve)
       --profile <NAME>          Select a main-enabled agent profile
       --agent <MODE>            Deprecated legacy root-mode override
       --provider <NAME>         Select a configured provider

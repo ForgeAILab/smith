@@ -18,6 +18,9 @@ use crate::credential::CredentialRef;
 use crate::model::ConfigFile;
 use crate::resolve::CONFIG_FILE;
 
+mod accounts;
+pub use accounts::edit_account;
+
 /// One non-secret leaf changed by a prepared setup edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigChange {
@@ -224,6 +227,9 @@ pub enum UserConfigEditError {
         /// Header name.
         header: String,
     },
+    /// An account selector or proposed edit cannot be applied to this roster.
+    #[error("{0}")]
+    InvalidAccount(&'static str),
     /// The typed patch could not produce valid Smith configuration.
     #[error("the proposed setup edit could not be represented as valid Smith configuration")]
     InvalidCandidate,
@@ -568,11 +574,17 @@ pub fn prepare_provider_credential_removal(
     if let Some(table) = candidate
         .as_table_mut()
         .get_mut("providers")
-        .and_then(Item::as_table_mut)
+        .and_then(Item::as_table_like_mut)
         .and_then(|providers| providers.get_mut(provider))
-        .and_then(Item::as_table_mut)
+        .and_then(Item::as_table_like_mut)
     {
-        for field in ["credential", "credentials", "api_key"] {
+        for field in [
+            "credential",
+            "credentials",
+            "accounts",
+            "api_key",
+            "rotate_at_percent",
+        ] {
             let Some(previous_item) = table.remove(field) else {
                 continue;
             };
@@ -618,13 +630,13 @@ fn remove_alternative_credential_fields(
     collisions: &mut Vec<ConfigCollision>,
 ) {
     for (provider, section) in &patch.providers {
-        // The three spellings are one declaration: a single account, an
-        // ordered pool, or an inline key. A patch that chooses one replaces
+        // The credential spellings are one declaration. A patch choosing one replaces
         // the others, and the removal is recorded so the preview shows the
         // pool or key the new declaration displaces.
         let spellings = [
             ("credential", section.credential.is_some()),
             ("credentials", !section.credentials.is_empty()),
+            ("accounts", !section.accounts.is_empty()),
             ("api_key", section.api_key.is_some()),
         ];
         if spellings.iter().filter(|(_, present)| *present).count() != 1 {
@@ -644,8 +656,10 @@ fn remove_alternative_credential_fields(
             .map(|(name, _)| *name)
             // A rotation threshold is invalid without another member.
             .chain(
-                (section.credential.is_some() && provider_table.contains_key("credentials"))
-                    .then_some("rotate_at_percent"),
+                (section.credential.is_some()
+                    && (provider_table.contains_key("credentials")
+                        || provider_table.contains_key("accounts")))
+                .then_some("rotate_at_percent"),
             )
         {
             let Some(previous_item) = provider_table.remove(alternative) else {
@@ -719,13 +733,24 @@ fn validate_safe_references(file: &ConfigFile) -> Result<(), UserConfigEditError
         }
     }
     for (provider, section) in &file.providers {
-        if section.credential.is_some() && section.api_key.is_some() {
-            return Err(UserConfigEditError::UnsafeCredential {
-                provider: provider.clone(),
-            });
-        }
-        if let Some(reference) = &section.credential
-            && CredentialRef::parse(reference).is_err()
+        let spellings = [
+            section.credential.is_some(),
+            !section.credentials.is_empty(),
+            !section.accounts.is_empty(),
+            section.api_key.is_some(),
+        ];
+        if spellings.into_iter().filter(|present| *present).count() > 1
+            || section
+                .credential
+                .iter()
+                .chain(&section.credentials)
+                .chain(
+                    section
+                        .accounts
+                        .iter()
+                        .map(|(_, account)| &account.credential),
+                )
+                .any(|reference| CredentialRef::parse(reference).is_err())
         {
             return Err(UserConfigEditError::UnsafeCredential {
                 provider: provider.clone(),

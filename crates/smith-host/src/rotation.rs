@@ -1,23 +1,6 @@
-//! The credential-rotation gate.
-//!
-//! When a provider reports that the active account's usage window is spent,
-//! Smith can replay the attempt on another account in the same pool. It asks
-//! first. Rotating abandons the provider-side prompt cache, so the replayed
-//! turn resubmits its whole context uncached — a cost the user pays in tokens
-//! and latency — and it spends a second account's budget. Neither should
-//! happen because a background policy decided it silently.
-//!
-//! The shape deliberately mirrors [`crate::approval`], because the
-//! requirements are the same ones:
-//!
-//! - **The channel is the seam.** [`InteractiveRotation`] knows nothing about
-//!   rendering, so the same policy serves the TUI, a test, or a future host.
-//! - **Fail closed on a dead surface.** A missing or crashed surface declines
-//!   rotation rather than switching accounts unattended.
-//! - **Headless never rotates.** [`HeadlessRotation`] records the exhaustion
-//!   and declines, so a script's credential cannot change under it mid-run.
-//! - **Nothing carries a secret.** A prompt names members by pool position and
-//!   display label; a credential reference's *value* never reaches a surface.
+//! Confirmation for `rotate = "ask"` and proactive threshold offers.
+//! Automatic rotation is handled by the runtime without this channel.
+//! An unavailable confirmation surface always declines.
 
 use std::sync::Mutex;
 
@@ -128,10 +111,6 @@ pub struct RotationRequired {
 
 /// A non-interactive policy that never rotates and records why.
 ///
-/// A headless run picks its member once at session start and keeps it. Two
-/// reasons: a script whose credential changes mid-run produces results its
-/// author cannot attribute to an account, and there is no surface to answer a
-/// prompt, so "ask first" would resolve to "switch silently".
 #[derive(Debug, Default)]
 pub struct HeadlessRotation {
     required: Mutex<Option<RotationRequired>>,
@@ -159,7 +138,7 @@ impl RotationPolicy for HeadlessRotation {
             .required
             .lock()
             .expect("headless rotation state poisoned");
-        if required.is_none() {
+        if request.trigger == RotationTrigger::Exhausted && required.is_none() {
             *required = Some(RotationRequired {
                 provider: request.provider.clone(),
                 outgoing: request.outgoing.label.clone(),
@@ -169,9 +148,7 @@ impl RotationPolicy for HeadlessRotation {
             });
         }
         RotationDecision::Unavailable {
-            reason: "headless runs keep the account they started on; rerun once the window resets \
-                     or select another account interactively"
-                .to_owned(),
+            reason: "no surface is available to confirm a change of account".to_owned(),
         }
     }
 }
@@ -289,8 +266,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_headless_run_never_rotates_and_records_the_exhaustion() {
+    async fn headless_ask_declines_and_records_the_exhaustion() {
         let policy = HeadlessRotation::new();
+        let mut proactive = request();
+        proactive.trigger = RotationTrigger::Threshold { percent: 90 };
+        assert!(!policy.decide(&proactive).await.switches());
+        assert!(policy.required().is_none());
         let decision = policy.decide(&request()).await;
 
         assert!(!decision.switches());

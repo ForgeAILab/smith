@@ -29,7 +29,50 @@ pub(super) fn resolve_provider(
             ),
         })?;
     let base_url = text(provenance, &format!("{scope}.base_url"))?;
-    let credentials = resolve_credential_pool(provenance, &scope)?;
+    let mut credentials = resolve_credential_pool(provenance, &scope)?;
+    let mut accounts = Vec::new();
+    if let Some(names) = list(provenance, &format!("{scope}.accounts"))? {
+        if !credentials.is_empty() {
+            return Err(ConfigError::InvalidValue {
+                source: names.source,
+                message: "choose one of accounts, credential or credentials".into(),
+            });
+        }
+        let mut seen = BTreeSet::new();
+        for id in names.value {
+            let prefix = join_key(&["providers", &name.value, "accounts", &id]);
+            let reference = required_text(provenance, &format!("{prefix}.credential"))?;
+            if !seen.insert(reference.value.clone()) {
+                return Err(ConfigError::InvalidValue {
+                    source: reference.source,
+                    message: "accounts must use distinct credentials".into(),
+                });
+            }
+            let reserve = integer(provenance, &format!("{prefix}.reserve_percent"))?
+                .map_or(0, |v| v.value as u8);
+            accounts.push((id, reserve));
+            credentials.push(reference);
+        }
+    } else {
+        accounts.extend(credentials.iter().map(|c| {
+            (
+                c.value
+                    .strip_prefix("authfile:")
+                    .unwrap_or(&c.value)
+                    .to_owned(),
+                0,
+            )
+        }));
+    }
+    let rotate = text(provenance, &format!("{scope}.rotate"))?;
+    if let Some(mode) = &rotate
+        && !matches!(mode.value.as_str(), "auto" | "ask" | "off")
+    {
+        return Err(ConfigError::InvalidValue {
+            source: mode.source.clone(),
+            message: "rotate must be auto, ask or off".into(),
+        });
+    }
     let rotate_at_percent = resolve_rotate_at_percent(provenance, &scope)?;
     let api_key = secret(provenance, &format!("{scope}.api_key"))?;
     let command = resolve_command_provider(provenance, &scope)?;
@@ -63,6 +106,9 @@ pub(super) fn resolve_provider(
         kind,
         base_url,
         credentials,
+        accounts,
+        account: None,
+        rotate,
         rotate_at_percent,
         api_key,
         headers,
@@ -172,6 +218,9 @@ pub(super) fn validate_provider(provider: &ResolvedProvider) -> Result<(), Confi
         }
         if let Some(credential) = provider.credential() {
             return Err(command_option_error(credential, "credential"));
+        }
+        if let Some(mode) = &provider.rotate {
+            return Err(command_option_error(mode, "rotate"));
         }
         if let Some(rotation) = &provider.rotate_at_percent {
             return Err(command_option_error(rotation, "rotate_at_percent"));
@@ -299,10 +348,7 @@ pub(super) fn validate_provider(provider: &ResolvedProvider) -> Result<(), Confi
                         .to_owned(),
                 });
             }
-            // Every member — one account or a pool — is a Smith-owned OAuth
-            // login in the owner-only auth file. Entries beyond the first take
-            // a `chatgpt-` prefix, so a pool cannot smuggle in a reference
-            // some other product owns and rotates underneath Smith.
+            // Aliases never override the owner-only storage boundary.
             for credential in &provider.credentials {
                 let entry = crate::credential::CredentialRef::parse(&credential.value)
                     .ok()
@@ -317,7 +363,7 @@ pub(super) fn validate_provider(provider: &ResolvedProvider) -> Result<(), Confi
                     return Err(ConfigError::InvalidValue {
                         source: credential.source.clone(),
                         message: "the experimental ChatGPT provider requires Smith OAuth at \
-                                  `authfile:chatgpt` entries (`chatgpt` or `chatgpt-<label>`)"
+                                  an `authfile:chatgpt` or named `authfile:<id>` entry"
                             .to_owned(),
                     });
                 }

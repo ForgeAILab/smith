@@ -57,8 +57,7 @@ impl Provider for NeverRespond {
     }
 }
 
-/// An inheriting child shares the parent's provider, which defers quota
-/// rotation to the profile's chain, so the child must run that chain too.
+/// An inheriting child also inherits the parent's model fallback chain.
 #[tokio::test]
 async fn an_inherited_child_falls_back_along_the_profile_chain() {
     let fixture = Fixture::new();

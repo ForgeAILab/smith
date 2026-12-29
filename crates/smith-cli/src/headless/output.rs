@@ -80,9 +80,7 @@ pub(super) struct ResultEnvelope {
     pub(super) interaction_required: Option<InteractionOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) recovery: Option<RecoveryOutput>,
-    /// The credential-pool account this run used, when the provider declares
-    /// a pool. A headless run keeps one account start to finish, so this names
-    /// what the whole run was billed to.
+    /// The final account and the path through the pool, not a billing claim.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) account: Option<AccountOutput>,
     /// What the background-exit policy did about background shell tasks that
@@ -286,6 +284,11 @@ impl CacheOutput {
 /// The account a headless run used, and whether its window ran out.
 #[derive(Debug, Serialize)]
 pub(super) struct AccountOutput {
+    pub(super) id: String,
+    pub(super) reserve_percent: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) swap_until_ms: Option<u64>,
+    pub(super) switches: Vec<smith_runtime::rotation::AccountSwitch>,
     /// Zero-based position in the declared pool.
     pub(super) position: usize,
     /// The credential reference, never its value.
@@ -298,10 +301,6 @@ pub(super) struct AccountOutput {
     /// When the spent window reopens, in Unix milliseconds, if reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) resets_at_ms: Option<u64>,
-    /// How many other accounts were declared but deliberately not used.
-    ///
-    /// A headless run never rotates, so this is the number of accounts a
-    /// script could have fallen back to had it been interactive.
     pub(super) unused_members: usize,
 }
 
@@ -544,30 +543,36 @@ pub(super) fn child_session_outputs(host: &HostSession) -> Vec<ChildSessionOutpu
         .unwrap_or_default()
 }
 
-/// Projects the account a headless run used.
-///
-/// A headless run selects its account once at session start and keeps it, so
-/// this is a property of the whole run rather than of a moment in it. Absent
-/// without a pool: a single-credential provider has no account to choose.
+/// Project the final login and any intermediate switches.
 pub(super) fn account_output(
     credential_pool: Option<&SharedPool>,
     rotation: Option<&HeadlessRotation>,
 ) -> Option<AccountOutput> {
     let pool = credential_pool?;
     let required = rotation.and_then(HeadlessRotation::required);
+    let switches = pool.switches();
     let now_ms = smith_client::time_display::now_ms();
     pool.read(|pool| {
         let active = pool.active()?;
+        let used = switches
+            .iter()
+            .map(|s| s.from)
+            .chain([active.position])
+            .collect::<std::collections::BTreeSet<_>>();
         Some(AccountOutput {
+            id: active.id.clone(),
+            reserve_percent: active.reserve_percent,
+            swap_until_ms: pool.swap_until(),
+            switches,
             position: active.position,
             reference: active.reference.clone(),
             used_percent: pool.used_percent(active.position),
-            exhausted: required.is_some(),
+            exhausted: required.is_some() || !pool.is_eligible(active.position, now_ms),
             resets_at_ms: required
                 .as_ref()
                 .and_then(|required| required.resets_at_ms)
                 .or_else(|| pool.cooling_until(active.position, now_ms)),
-            unused_members: pool.members().len().saturating_sub(1),
+            unused_members: pool.members().len().saturating_sub(used.len()),
         })
     })
 }

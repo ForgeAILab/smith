@@ -625,3 +625,54 @@ fn a_rotation_threshold_without_a_pool_is_rejected() {
     assert!(matches!(error, ConfigError::InvalidValue { .. }));
     assert!(format!("{error}").contains("another member"));
 }
+
+#[test]
+fn named_login_order_alias_reserve_and_profile_survive_resolution() {
+    let config = r#"
+default_profile="work"
+[profiles.work]
+provider="chatgpt"
+model="gpt"
+account="backup"
+[providers.chatgpt]
+kind="chatgpt-responses"
+base_url="https://chatgpt.com/backend-api/codex"
+rotate="ask"
+[providers.chatgpt.accounts.main]
+credential="authfile:chatgpt"
+reserve_percent=10
+[providers.chatgpt.accounts.backup]
+credential="authfile:chatgpt-2"
+"#;
+    let fixture = Fixture::new();
+    fixture.write_user(config);
+    let provider = resolve(&fixture.request()).unwrap().config.provider;
+    assert_eq!(provider.account.as_deref(), Some("backup"));
+    assert_eq!(
+        provider.accounts,
+        [("main".into(), 10), ("backup".into(), 0)]
+    );
+    assert_eq!(provider.credentials[0].value, "authfile:chatgpt");
+    assert_eq!(provider.rotate.unwrap().value, "ask");
+    let cli = Overrides {
+        account: Some("main".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve(&fixture.request().with_cli(cli))
+            .unwrap()
+            .config
+            .provider
+            .account
+            .as_deref(),
+        Some("main")
+    );
+    for invalid in [
+        config.replace("=10", "=101"),
+        config.replace("-2", ""),
+        config.replace("ask", "typo"),
+    ] {
+        fixture.write_user(&invalid);
+        assert!(resolve(&fixture.request()).is_err());
+    }
+}

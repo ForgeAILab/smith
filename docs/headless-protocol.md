@@ -238,6 +238,13 @@ never reaches Smith's terminal). A turn that reports
 diagnostics still has `status: "ok"`. Text mode writes each one to stderr
 with the `smith:` prefix.
 
+For a pooled provider or ChatGPT, `account` reports the final `id`, zero-based
+`position`, `reserve_percent`, optional `swap_until_ms` and a `switches` array.
+Each switch identifies `from` and `to` by zero-based position and `from_id` and
+`to_id` by alias. The CLI accepts **one**-based positions. Human notices go to
+stderr, not the JSON stream. Use `--account backup` to pin the login for the
+run. See [account selection](configuration.md#choose-a-chatgpt-login).
+
 ## Smith client protocol and stream envelopes
 
 Presentation surfaces consume Smith client protocol v1; the minimum supported

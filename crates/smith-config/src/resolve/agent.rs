@@ -874,7 +874,8 @@ pub(super) fn extract(
         &model.value,
         request.catalog.as_deref(),
     )?;
-    let provider = resolve_provider(provenance, provider_name)?;
+    let mut provider = resolve_provider(provenance, provider_name)?;
+    provider.account = text(provenance, "account")?.map(|s| s.value);
     let model_limits = resolve_model_limits(provenance, &provider.name.value, &model.value)?;
     let context_window = text(provenance, "context_window")?;
     let reasoning = ResolvedReasoning {

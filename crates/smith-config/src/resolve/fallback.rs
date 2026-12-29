@@ -211,7 +211,7 @@ pub(super) fn resolve(
         super::vision::explain_model_input(&mut candidate, request.catalog.as_deref())?;
         super::modules::legacy_defaults(&mut candidate, &request.known_modules);
         super::modules::mirror_aliases(&mut candidate, &request.known_modules);
-        let config = super::agent::extract(
+        let mut config = super::agent::extract(
             &candidate,
             primary.user_dir.clone(),
             primary.profile.clone(),
@@ -219,6 +219,9 @@ pub(super) fn resolve(
             primary.agent.profiles.clone(),
             request,
         )?;
+        if config.provider.name.value != primary.provider.name.value {
+            config.provider.account = None;
+        }
         resolved.push(ResolvedFallbackModel {
             config: Box::new(config),
             first_response_timeout_ms,

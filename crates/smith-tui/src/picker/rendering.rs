@@ -664,13 +664,7 @@ fn entry_view_capped(
                 )]
             };
             if let Some(account) = &entry.chatgpt_account {
-                lines.extend(indented_words(
-                    account.for_terminal(),
-                    width,
-                    2,
-                    tone,
-                    theme,
-                ));
+                lines.extend(indented_words(&account.masked(), width, 2, tone, theme));
             }
             if let Some(usage) = &entry.chatgpt_usage {
                 for line in usage.lines() {

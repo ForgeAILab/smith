@@ -516,17 +516,19 @@ pub(super) fn construct(
             let (source, pooled) =
                 credentials::renewable_credential_source(request, pool, &target, refresher, active);
             let mut usage = None;
-            if let Some(binding) = usage_binding
-                && (request.surface == HostSurface::Terminal
-                    || (request.surface == HostSurface::Headless && pool.is_some()))
-            {
+            if pool.is_some() || request.surface == HostSurface::Terminal {
                 use crate::chatgpt::{ChatGptUsage, UsageSource};
                 let sources = match (pool, pooled) {
                     (Some(pool), Some(members)) => UsageSource::Pool(pool.clone(), members),
                     _ => UsageSource::Single(source.clone()),
                 };
                 usage = Some(ChatGptUsage::new(sources, target.clone()));
-                *binding = usage.clone();
+                if let (Some(pool), Some(monitor)) = (pool, &usage) {
+                    pool.write(|p| p.usage = Arc::downgrade(monitor));
+                }
+                if let Some(binding) = usage_binding {
+                    *binding = usage.clone();
+                }
             }
             if let Some(binding) = image_binding {
                 remember_image_binding(

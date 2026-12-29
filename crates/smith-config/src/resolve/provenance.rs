@@ -71,6 +71,7 @@ pub(super) enum ValueKind {
 /// absent. Those are named tables the user defines in a file; the layers above
 /// a file *select* among them rather than redefine them.
 pub(super) const SETTINGS: &[(&str, ValueKind)] = &[
+    ("account", ValueKind::Text),
     ("agent", ValueKind::Text),
     ("agent_order", ValueKind::List),
     ("agent.read_only_network_modules", ValueKind::List),
@@ -511,6 +512,8 @@ pub(super) struct Contribution {
 /// argument parsing and fills this in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Overrides {
+    /// Per-run login override, never saved to session state.
+    pub account: Option<String>,
     /// Module switches supplied by the host, keyed by module id.
     pub modules: BTreeMap<String, bool>,
     /// Plugin switches supplied by the host, keyed by installed plugin name.
@@ -640,6 +643,9 @@ impl Overrides {
         }
         if let Some(value) = self.image_generation_enabled {
             push("tools.image_generation.enabled", SettingValue::Flag(value));
+        }
+        if let Some(value) = &self.account {
+            push("account", SettingValue::Text(value.clone()));
         }
         if let Some(value) = &self.profile {
             push("profile", SettingValue::Text(value.clone()));

@@ -55,7 +55,7 @@ pub(in crate::factory) async fn prepare_advisor_route(
     route_request.provider = advisor.provider.clone();
     route_request.built_in_tools = false;
     route_request.modules = super::super::modules::for_config(&request.modules, &advisor.config);
-    super::validate_pool_references(&route_request)?;
+    credentials::inherit_accounts(request, &mut route_request)?;
     let prepared = super::prepare(&route_request).await?;
     let price = route_request.model_catalog.as_ref().and_then(|catalog| {
         smith_config::catalog::catalog_provider_for(
@@ -178,7 +178,7 @@ pub(in crate::factory) async fn prepare_vision_route(
     route_request.persistence_redactor = request.persistence_redactor.clone();
     route_request.provider = vision.provider.clone();
     route_request.built_in_tools = false;
-    super::validate_pool_references(&route_request)?;
+    credentials::inherit_accounts(request, &mut route_request)?;
     let prepared = super::prepare(&route_request).await?;
     let price = route_request.model_catalog.as_ref().and_then(|catalog| {
         smith_config::catalog::catalog_provider_for(
@@ -240,6 +240,7 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
         route_request.model_catalog = request.model_catalog.clone();
         route_request.persistence_redactor = request.persistence_redactor.clone();
         route_request.fallback_providers = request.fallback_providers.clone();
+        credentials::inherit_accounts(request, &mut route_request)?;
 
         let vision = Box::pin(prepare_vision_route(
             &route_request,
@@ -315,6 +316,7 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
             )) as Arc<dyn Provider>,
             None => provider,
         };
+        let provider = credentials::apply_credential_pool(&route_request, provider, route_pool);
         let web = super::super::web::prepare(
             &route_request,
             provider
