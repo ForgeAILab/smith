@@ -89,20 +89,30 @@ pub(crate) struct Process {
     deadline: Deadline,
 }
 
+/// Starts one process at a time. macOS cannot create a pipe that is already
+/// close-on-exec, so a process started by another test in that gap inherits this
+/// one's stdin, and the reader waits for that process to exit before it sees EOF.
+pub(crate) fn spawn(command: &mut Command) -> std::io::Result<Child> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    command.spawn()
+}
+
 impl Process {
     pub(crate) fn spawn(command: &mut Command, deadline: Deadline) -> Self {
         #[cfg(unix)]
         command.process_group(0);
-        let mut child = command
+        command
             .env(
                 "CLI_STAND_IN_WAIT_TIMEOUT_MS",
                 deadline.remaining("fixture spawn").as_millis().to_string(),
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("fixture process started");
+            .stderr(Stdio::piped());
+        let mut child = spawn(command).expect("fixture process started");
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("stdout");
         let (sender, receiver) = mpsc::channel();

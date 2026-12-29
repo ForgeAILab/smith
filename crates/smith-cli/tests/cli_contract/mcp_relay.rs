@@ -91,13 +91,12 @@ struct Relay {
 
 impl Relay {
     fn spawn(command: &mut Command, deadline: Deadline) -> Self {
-        let mut child = command
+        command
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("smith spawned");
+            .stderr(Stdio::piped());
+        let mut child = super::support::spawn(command).expect("smith spawned");
         let stdin = child.stdin.take();
         let stdout = chunks(child.stdout.take().expect("stdout"));
         let stderr = collect(child.stderr.take().expect("stderr"));
