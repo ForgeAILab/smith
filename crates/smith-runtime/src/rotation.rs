@@ -426,6 +426,10 @@ impl Provider for PooledProvider {
     fn replays_prior_reasoning(&self) -> bool {
         self.inner.replays_prior_reasoning()
     }
+
+    fn loads_abilities_in_place(&self) -> bool {
+        self.inner.loads_abilities_in_place()
+    }
     fn pre_output_replay_safe(&self, request: &ProviderRequest) -> bool {
         self.inner.pre_output_replay_safe(request)
     }

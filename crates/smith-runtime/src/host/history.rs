@@ -1,4 +1,5 @@
 use super::*;
+use smith_tools::display::executed_call;
 
 pub(super) fn append_shell_shortcut(
     path: &Path,
@@ -33,6 +34,7 @@ pub(super) fn tool_call_display_from_history(
             };
             (call.id == *call_id)
                 .then(|| {
+                    let call = executed_call(call);
                     let arguments = redactor.redacted_clone(&call.arguments);
                     project_tool_call_display(&call.name, &arguments)
                 })
@@ -98,6 +100,7 @@ pub(super) fn tool_call_displays_from_history(
             let ContentPart::ToolCall(call) = part else {
                 return None;
             };
+            let call = executed_call(call);
             let arguments = redactor.redacted_clone(&call.arguments);
             project_tool_call_display(&call.name, &arguments)
                 .map(|display| (call.id.clone(), display))

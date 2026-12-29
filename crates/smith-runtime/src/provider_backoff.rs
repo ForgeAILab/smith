@@ -83,6 +83,10 @@ impl Provider for ProviderBackoff {
         self.inner.replays_prior_reasoning()
     }
 
+    fn loads_abilities_in_place(&self) -> bool {
+        self.inner.loads_abilities_in_place()
+    }
+
     fn cache_resource_provider(&self) -> Option<&dyn CacheResourceProvider> {
         self.inner.cache_resource_provider()
     }

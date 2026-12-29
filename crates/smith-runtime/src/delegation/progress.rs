@@ -146,7 +146,7 @@ fn part_step(part: &ContentPart) -> Option<Step> {
         ContentPart::Image { .. } => Step::Image,
         ContentPart::ToolCall(call) => Step::Call {
             id: call.id.to_string(),
-            tool: call.name.clone(),
+            tool: smith_tools::display::executed_call(call).name.clone(),
         },
         ContentPart::ToolResult(result) => Step::Result {
             id: result.call_id.to_string(),

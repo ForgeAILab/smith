@@ -852,3 +852,29 @@ fn with_qualifiers_appends_several_in_order() {
         ]
     );
 }
+
+#[test]
+fn a_call_through_the_registry_displays_as_the_tool_that_ran() {
+    use agent_runtime_core::{content::ToolCall, ids::ToolCallId};
+
+    let call = |name: &str, arguments: serde_json::Value| ToolCall {
+        id: ToolCallId::new("call-1"),
+        name: name.into(),
+        arguments,
+    };
+    let arguments = serde_json::json!({"url": "https://example.com/"});
+    let wrapped = call(
+        "registry.call",
+        serde_json::json!({"id": "tool:web_fetch", "arguments": arguments.clone()}),
+    );
+    let executed = super::executed_call(&wrapped);
+    assert_eq!(*executed, call("web_fetch", arguments));
+    let shown = super::project_tool_call_display(&executed.name, &executed.arguments).unwrap();
+    assert_eq!(
+        (shown.label(), shown.target()),
+        ("Web Fetch", "example.com/")
+    );
+    // A malformed envelope never ran anything, so it stays as written.
+    let malformed = call("registry.call", serde_json::json!({"id": "tool:web_fetch"}));
+    assert_eq!(*super::executed_call(&malformed), malformed);
+}

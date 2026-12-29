@@ -68,6 +68,10 @@ impl Provider for ReasoningOnlyTextProvider {
     fn replays_prior_reasoning(&self) -> bool {
         self.inner.replays_prior_reasoning()
     }
+
+    fn loads_abilities_in_place(&self) -> bool {
+        self.inner.loads_abilities_in_place()
+    }
     fn describe(&self) -> Vec<ModelDescriptor> {
         self.inner.describe()
     }

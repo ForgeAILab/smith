@@ -7,6 +7,9 @@
 //! meaning. Callers must credential-redact canonical arguments before passing
 //! them here.
 
+use std::borrow::Cow;
+
+use agent_runtime_core::content::ToolCall;
 use agent_runtime_core::delegation::{ToolViewScope, WorkspacePolicy};
 use agent_runtime_core::security::SecurityResource;
 use agent_runtime_core::tool::PreparedToolCall;
@@ -188,6 +191,18 @@ pub fn project_tool_call_display(name: &str, arguments: &Value) -> Option<ToolCa
         "advisor" if arguments.is_empty() => Some(display("Advisor", String::new(), Vec::new())),
         _ => None,
     }
+}
+
+/// The call that ran. A tool loaded in place is called through `registry.call`,
+/// and history keeps that form so the provider's cache still matches; people and
+/// other agents should see the tool it named.
+pub fn executed_call(call: &ToolCall) -> Cow<'_, ToolCall> {
+    if call.name == agent_runtime_core::content::REGISTRY_CALL
+        && let Ok(target) = call.registry_target()
+    {
+        return Cow::Owned(target);
+    }
+    Cow::Borrowed(call)
 }
 
 /// The reviewed label also used when the invocation's values are protected.

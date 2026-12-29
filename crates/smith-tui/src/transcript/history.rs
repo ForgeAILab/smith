@@ -99,6 +99,7 @@ impl Transcript {
                                 });
                             }
                             ContentPart::ToolCall(call) => {
+                                let call = smith_tools::display::executed_call(call);
                                 let argument_keys = argument_keys(&call.arguments);
                                 self.push_block(Block::Tool {
                                     call_id: call.id.as_str().to_owned(),

@@ -148,6 +148,13 @@ impl Provider for DeferredProvider {
         )
     }
 
+    fn loads_abilities_in_place(&self) -> bool {
+        self.request.provider.as_ref().map_or(
+            self.adapter == provider::Adapter::OpenAiCompatible,
+            |provider| provider.loads_abilities_in_place(),
+        )
+    }
+
     async fn stream(
         &self,
         request: ProviderRequest,

@@ -113,7 +113,7 @@ fn visible_parts(parts: &[ContentPart], redactor: &DefaultRedactor) -> Vec<Conte
                     .map(|detail| redact_text(detail, redactor)),
             }),
             ContentPart::ToolCall(call) => {
-                let mut call = call.clone();
+                let mut call = smith_tools::display::executed_call(call).into_owned();
                 call.id = ToolCallId::new(redact_text(call.id.as_str(), redactor));
                 call.name = redact_text(&call.name, redactor);
                 call.arguments = redactor.redacted_clone(&call.arguments);

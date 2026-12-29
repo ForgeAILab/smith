@@ -240,10 +240,15 @@ fn serve_one_openai_delta(listener: &TcpListener, delta: &str) -> Vec<u8> {
             continue;
         }
 
+        let finish = if delta.contains("tool_calls") {
+            "tool_calls"
+        } else {
+            "stop"
+        };
         let body = format!(
-            "data: {{\"choices\":[{{\"delta\":{delta}}}]}}\n\n{}",
+            "data: {{\"choices\":[{{\"delta\":{delta}}}]}}\n\n\
+             data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"{finish}\"}}],{}",
             concat!(
-                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],",
                 "\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":5,",
                 "\"prompt_tokens_details\":{\"cached_tokens\":3}}}\n\n",
                 "data: [DONE]\n\n",
@@ -539,57 +544,6 @@ fn parse_errors_name_the_argument_and_print_one_help_hint() {
         );
         assert_eq!(diagnostic.lines().count(), 2, "{diagnostic}");
     }
-}
-
-#[test]
-fn a_new_message_repeats_the_earlier_request_with_its_reasoning() {
-    const THOUGHT: &str = " exact\n  thought ";
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a provider listener");
-    let address = listener.local_addr().expect("a provider address");
-    let fixture = Fixture::with_private_user_config(&CONFIG.replace(
-        "kind = \"fake\"",
-        &format!(
-            "kind = \"openai-compatible\"\nbase_url = \"http://{address}/v1\"\n\
-             credential = \"env:ACME_API_KEY\""
-        ),
-    ));
-    let server = thread::spawn(move || {
-        let delta = serde_json::json!({"reasoning_content": THOUGHT, "content": "First answer."});
-        [(); 2].map(|()| {
-            let request = serve_one_openai_delta(&listener, &delta.to_string());
-            let start = request.windows(4).position(|b| b == b"\r\n\r\n").unwrap() + 4;
-            serde_json::from_slice::<serde_json::Value>(&request[start..]).expect("a JSON request")
-        })
-    });
-    let run = |arguments: &[&str]| {
-        let output = support::run_command(
-            fixture
-                .command()
-                .env("ACME_API_KEY", "fixture-key")
-                .args(arguments)
-                .args(["--output-format", "json"]),
-            support::Deadline::after(Duration::from_secs(30)),
-        );
-        assert!(output.status.success(), "{output:?}");
-        json(&output)
-    };
-    let first = run(&["-p", "hello"]);
-    run(&[
-        "-p",
-        "again",
-        "--resume",
-        first["session_id"].as_str().unwrap(),
-    ]);
-    let [first, second] = server.join().expect("two provider requests");
-    let sent = first["messages"].as_array().unwrap();
-    let repeated = second["messages"].as_array().unwrap();
-    assert_eq!(
-        &repeated[..sent.len()],
-        sent,
-        "a new message must only append"
-    );
-    assert_eq!(repeated[sent.len()]["reasoning_content"], THOUGHT);
-    assert_eq!(first["tools"], second["tools"]);
 }
 
 #[test]
@@ -1220,6 +1174,9 @@ mod mcp_stderr;
 
 #[path = "cli_contract/support.rs"]
 mod support;
+
+#[path = "cli_contract/request_prefix.rs"]
+mod request_prefix;
 
 #[cfg(unix)]
 #[path = "cli_contract/stand_in.rs"]

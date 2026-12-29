@@ -32,6 +32,7 @@ fn render_parts(parts: &[ContentPart], rendered: &mut String, current_call_id: &
                 } else {
                     ""
                 };
+                let call = smith_tools::display::executed_call(call);
                 let _ = writeln!(
                     rendered,
                     "Tool call: {} {}{current}",
