@@ -43,6 +43,10 @@ const DIAGNOSTIC_COMPONENT: &[u8] = include_bytes!("../tests/fixtures/diagnostic
 
 fn diagnostic_engine() -> wasmtime::Result<wasmtime::Engine> {
     let mut config = wasmtime::Config::new();
+    // Mach ports do not go together with fork, and Smith starts a process for
+    // every shell command: the handler thread aborted the program at random.
+    // Unix signals are what Linux uses anyway.
+    config.macos_use_mach_ports(false);
     config.wasm_component_model(true).epoch_interruption(true);
     wasmtime::Engine::new(&config)
 }
