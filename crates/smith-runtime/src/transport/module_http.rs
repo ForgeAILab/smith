@@ -49,7 +49,7 @@ impl ReqwestTransport {
             ModuleHttpMethod::Delete => reqwest::Method::DELETE,
             ModuleHttpMethod::Options => reqwest::Method::OPTIONS,
         };
-        let deadline = Instant::now() + request.timeout.min(self.config.request_deadline);
+        let deadline = Instant::now() + request.timeout.min(self.config.response_timeout);
         let response = tokio::time::timeout_at(
             deadline,
             self.client

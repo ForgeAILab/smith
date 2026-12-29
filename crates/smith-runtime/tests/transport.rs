@@ -474,6 +474,59 @@ async fn the_overall_deadline_ends_a_stream_that_never_finishes() {
 }
 
 #[tokio::test]
+async fn a_response_that_keeps_arriving_outlives_the_wait_for_its_start() {
+    let stub = stub(|_request, mut socket| async move {
+        let part = "data: more\n\n";
+        write_head(&mut socket, "200 OK", &[], 6 * part.len()).await;
+        for _ in 0..6 {
+            write_bytes(&mut socket, part.as_bytes()).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+
+    let transport = transport(TransportConfig {
+        response_timeout: Duration::from_millis(250),
+        ..TransportConfig::default()
+    });
+    let mut stream = within("the request", transport.post_stream(request_to(stub.addr)))
+        .await
+        .expect("a byte stream");
+    let mut body = Vec::new();
+    while let Some(chunk) = next_chunk(&mut stream).await {
+        body.extend(chunk.expect("a long response is not cut off"));
+    }
+    assert_eq!(body.len(), 6 * b"data: more\n\n".len());
+}
+
+#[tokio::test]
+async fn an_endpoint_that_never_begins_its_response_times_out() {
+    let stub = stub(|_request, socket| async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        drop(socket);
+    })
+    .await;
+
+    let transport = transport(TransportConfig {
+        response_timeout: Duration::from_millis(250),
+        ..TransportConfig::default()
+    });
+    let err = within("the request", transport.post_stream(request_to(stub.addr)))
+        .await
+        .err()
+        .expect("no response began");
+    assert_eq!(err.kind, ProviderErrorKind::Timeout);
+    assert!(err.retryable);
+}
+
+#[test]
+fn the_default_lets_a_model_stream_for_longer_than_five_minutes() {
+    let defaults = TransportConfig::default();
+    assert_eq!(defaults.response_timeout, Duration::from_secs(300));
+    assert!(defaults.request_deadline >= Duration::from_secs(30 * 60));
+}
+
+#[tokio::test]
 async fn a_stalled_stream_ends_with_a_timeout() {
     let stub = stub(|_request, mut socket| async move {
         stall_after(&mut socket, "data: partial\n\n").await;

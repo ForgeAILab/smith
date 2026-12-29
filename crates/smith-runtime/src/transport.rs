@@ -48,10 +48,14 @@ use tokio::time::Instant;
 /// The default time allowed to establish a connection.
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The default limit on the wait for a response to begin.
+const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// The default limit on one whole request, from the first byte sent to the last
-/// byte of the response body. Generous, because a reasoning model can legibly
-/// stream for minutes.
-const DEFAULT_REQUEST_DEADLINE: Duration = Duration::from_secs(300);
+/// byte of the response body. It only stops a stream that never ends: a model
+/// that writes a long file or thinks hard streams for well over five minutes,
+/// and cutting it off discards the answer and pays for it again.
+const DEFAULT_REQUEST_DEADLINE: Duration = Duration::from_secs(60 * 60);
 
 /// The default limit on silence *between* two response chunks. This is the
 /// bound that actually catches a wedged connection: the overall deadline is too
@@ -91,8 +95,11 @@ const MAX_DETAIL_CHARS: usize = 300;
 pub struct TransportConfig {
     /// How long a connection may take to establish. Defaults to 10 seconds.
     pub connect_timeout: Duration,
+    /// How long the endpoint may take to begin its response. Defaults to
+    /// 5 minutes.
+    pub response_timeout: Duration,
     /// How long one request may take end to end, including the streamed body.
-    /// Defaults to 5 minutes.
+    /// Defaults to 1 hour.
     pub request_deadline: Duration,
     /// How long the response may go without producing a byte before the stream
     /// fails. Defaults to 60 seconds.
@@ -108,6 +115,7 @@ impl Default for TransportConfig {
     fn default() -> Self {
         Self {
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            response_timeout: DEFAULT_RESPONSE_TIMEOUT,
             request_deadline: DEFAULT_REQUEST_DEADLINE,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
@@ -129,6 +137,7 @@ impl fmt::Debug for ReqwestTransport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ReqwestTransport")
             .field("connect_timeout", &self.config.connect_timeout)
+            .field("response_timeout", &self.config.response_timeout)
             .field("request_deadline", &self.config.request_deadline)
             .field("stall_timeout", &self.config.stall_timeout)
             .field("max_response_bytes", &self.config.max_response_bytes)
@@ -200,7 +209,9 @@ impl ReqwestTransport {
 
         // One absolute instant governs both the handshake and the body, so a
         // slow response cannot restart the clock by trickling.
-        let deadline = Instant::now() + self.config.request_deadline;
+        let started = Instant::now();
+        let deadline = started + self.config.request_deadline;
+        let respond_by = deadline.min(started + self.config.response_timeout);
         let send = self
             .client
             .post(url)
@@ -208,7 +219,7 @@ impl ReqwestTransport {
             .body(request.body)
             .send();
 
-        let mut response = match tokio::time::timeout_at(deadline, send).await {
+        let mut response = match tokio::time::timeout_at(respond_by, send).await {
             Ok(Ok(response)) => response,
             Ok(Err(err)) => return Err(send_error(&err, &endpoint)),
             Err(_) => {
