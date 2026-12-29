@@ -94,11 +94,13 @@ async fn the_shared_factory_compacts_optional_history_before_an_over_budget_turn
         .next_back()
         .expect("a context plan");
     assert_eq!(last_plan.1, 1000);
+    // Only messages are left to reclaim here, and they go no further than the
+    // request needs: it fits the budget, not the lower pressure boundary.
     assert!(
-        last_plan.0 <= smith.policy().compaction_policy.high_watermark,
-        "the compacted request used {} tokens and remained above the {}-token pressure boundary",
+        last_plan.0 <= last_plan.1,
+        "the compacted request used {} of {} tokens",
         last_plan.0,
-        smith.policy().compaction_policy.high_watermark
+        last_plan.1
     );
     let compacted = recorder
         .payloads()

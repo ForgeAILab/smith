@@ -558,7 +558,13 @@ async fn persistent_sessions_use_incremental_recoverable_semantic_summaries_with
         first_summary.tool_choice,
         agent_runtime_core::provider::ToolChoice::None
     );
-    assert_eq!(first_summary.max_output_tokens, Some(2_048));
+    // The model's own ceiling; Smith asks for up to 8,192.
+    assert_eq!(first_summary.max_output_tokens, Some(4_096));
+    assert_eq!(
+        first_summary.messages.len(),
+        2,
+        "the instruction and one quoted transcript"
+    );
     let first_summary_wire =
         serde_json::to_string(&first_summary.messages).expect("first summary request");
     assert!(first_summary_wire.contains("context.semantic_summary"));
@@ -584,8 +590,8 @@ async fn persistent_sessions_use_incremental_recoverable_semantic_summaries_with
         serde_json::to_string(&requests[8].messages).expect("second summary request");
     assert_eq!(
         requests[8].messages.len(),
-        4,
-        "the repeated summary request must contain only its adapter system message, prior protected summary, and one new canonical exchange"
+        2,
+        "the repeated summary request must contain only its instruction and one quoted transcript"
     );
     assert!(second_summary_wire.contains("Previously committed semantic summary"));
     assert!(second_summary_wire.contains("SUMMARY_ONE"));
