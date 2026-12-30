@@ -86,6 +86,16 @@ fn working_progress_keeps_token_provenance_and_interrupt_visible_when_narrow() {
         working_line(&app, theme, 100).to_string(),
         "✻ Working… (0s · ↓ 1.2k tokens · esc to interrupt)"
     );
+    let reports = app.account_reports.clone();
+    let waiting = reports.begin_summary();
+    let line = working_line(&app, theme, 100).to_string();
+    assert!(line.starts_with("✻ Summarizing earlier work… (0s"), "{line}");
+    drop(waiting);
+    assert!(
+        working_line(&app, theme, 100)
+            .to_string()
+            .contains("Working")
+    );
     app.turn_usage.output = crate::status::TokenCount::estimated(1_200);
     for width in [40, 44, 80, 100] {
         let line = working_line(&app, theme.without_motion().without_color(), width).to_string();

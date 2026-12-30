@@ -90,6 +90,12 @@ pub(super) const SETTINGS: &[(&str, ValueKind)] = &[
     ("model_sync.enabled", ValueKind::Flag),
     ("model_sync.interval_hours", ValueKind::Integer),
     ("context.cache.maintenance", ValueKind::Text),
+    (
+        "context.compaction.fallback_compact_above",
+        ValueKind::Integer,
+    ),
+    ("context.compaction.min_turns", ValueKind::Integer),
+    ("context.compaction.retain_turns", ValueKind::Integer),
     ("context.compaction.model", ValueKind::Text),
     ("context.compaction.instructions", ValueKind::Text),
     ("context.cache.inactivity_limit_ms", ValueKind::Integer),

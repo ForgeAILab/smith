@@ -827,6 +827,15 @@ impl ReasoningOnlyBehavior {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompactionSection {
+    /// Before a remembered fallback; zero disables proactive compaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_compact_above: Option<u64>,
+    /// Accepted only for migration to token-based compaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_turns: Option<u64>,
+    /// Accepted only for migration to token-based compaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retain_turns: Option<u64>,
     /// A configured profile or provider/model; omission uses the conversation route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

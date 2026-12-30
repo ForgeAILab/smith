@@ -177,10 +177,11 @@ fn tools_with_children(
         .unwrap_or_else(smith_tools::background::unavailable);
     let image_limits = super::image_limits_for_provider_kind(&request.config.provider.kind.value);
     let scrubbed_env_vars = super::provider::request_credential_env_vars(request);
-    let tool_options = smith_tools::BuiltInToolOptions::new(background, image_limits)
+    let mut tool_options = smith_tools::BuiltInToolOptions::new(background, image_limits)
         .with_audio_input(audio_input)
         .with_secrets(request.secrets())
         .with_scrubbed_env_vars(scrubbed_env_vars);
+    tool_options.reads = request.read_recorder.clone();
     let mut tools = if request.built_in_tools {
         match request.change_recorder.as_ref() {
             Some(recorder) => {

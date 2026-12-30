@@ -110,7 +110,12 @@ impl RedactingSessionStore {
             .map(|record| record.delta.clone())
             .unwrap_or_default();
         summary.usage = summary_usage.clone();
-        if summary.source_artifact.provenance.session != snapshot.id {
+        if summary.source_session != snapshot.id
+            || summary
+                .source_artifact
+                .as_ref()
+                .is_some_and(|source| source.provenance.session != snapshot.id)
+        {
             return None;
         }
         let bytes = serde_json::to_vec(state).ok()?;
@@ -151,7 +156,7 @@ impl RedactingSessionStore {
                     .put(ArtifactWrite {
                         bytes: body.as_bytes().to_vec(),
                         media_type: RESUME_SUMMARY_MEDIA_TYPE.to_owned(),
-                        sensitivity: summary.source_artifact.sensitivity,
+                        sensitivity: ArtifactSensitivity::Sensitive,
                         retention: ArtifactRetention::Session,
                         provenance: ArtifactProvenance::new(
                             snapshot.id.clone(),

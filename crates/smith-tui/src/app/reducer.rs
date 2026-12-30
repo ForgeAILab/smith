@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 use agent_runtime_core::clock::Timestamp;
 use agent_runtime_core::ids::TurnId;
 use agent_runtime_core::provider::FinishReason;
-use smith_client::NoticeKind;
+use agent_runtime_core::usage::SummaryReason;
+use smith_client::{NoticeKind, compact_tokens};
 use smith_runtime::client::{
     ChildPhase, ChildRecoveryState, PlanSensitivity, SmithEvent as EventEnvelope,
     SmithEventKind as RuntimeEvent, TurnFinish,
 };
+use smith_runtime::rotation::summary_notice;
 
 use crate::status::{Activity, ContextPlanUpdate, render_elapsed, render_terminal_elapsed};
 use crate::transcript::{Block, ToolStatus};
@@ -656,15 +658,22 @@ impl App {
                 ..
             } => {
                 self.status.record_compaction(*reclaimed_tokens);
-                self.transcript.push_notice(
-                    NoticeKind::Context,
-                    format!(
-                        "compacted context · reclaimed {reclaimed_tokens} tokens · \
-                         {} evicted · {} summaries",
-                        evicted.len(),
-                        summaries.len()
-                    ),
-                );
+                // A summary has its own line, from its usage record.
+                let what = match evicted.len() {
+                    0 if !summaries.is_empty() => None,
+                    0 => Some("Shortened older tool results".to_owned()),
+                    1 => Some("Left out one older part of the chat".to_owned()),
+                    n => Some(format!("Left out {n} older parts of the chat")),
+                };
+                if let Some(what) = what {
+                    self.transcript.push_notice(
+                        NoticeKind::Context,
+                        format!(
+                            "{what} to make room: {} tokens. The full chat stays on disk.",
+                            compact_tokens(u64::from(*reclaimed_tokens)),
+                        ),
+                    );
+                }
             }
             RuntimeEvent::PlanUpdated {
                 revision,
@@ -689,6 +698,18 @@ impl App {
             }
             RuntimeEvent::Usage { record } => {
                 self.status.record_usage_record(record);
+                if let Some(report) = &record.provenance.summary
+                    && !record.provenance.failed
+                    && matches!(
+                        report.reason,
+                        SummaryReason::InsideTurn | SummaryReason::AfterTurn
+                    )
+                {
+                    self.transcript.push_notice(
+                        NoticeKind::Context,
+                        summary_notice(report.tokens_before, report.tokens_after),
+                    );
+                }
                 if self.is_busy() && envelope.turn.as_ref() == self.live_turn.active_turn.as_ref() {
                     self.turn_usage.record(record);
                 }

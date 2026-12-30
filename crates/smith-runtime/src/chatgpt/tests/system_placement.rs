@@ -154,3 +154,18 @@ fn chatgpt_declares_closing_system_notes_in_place() {
         );
     }
 }
+
+#[test]
+fn the_summary_can_use_terra_without_changing_the_login_or_the_chat_model() {
+    let provider = provider("gpt-6.3-astra");
+    let request = ProviderRequest::new(ModelId::new("gpt-5.6-terra"), vec![Message::user("notes")]);
+    for (id, expected) in [
+        ("summary-fixture", "gpt-5.6-terra"),
+        ("chat", "gpt-6.3-astra"),
+    ] {
+        let (payload, _) = provider
+            .build_payload(&request, &agent_runtime_core::ids::SessionId::new(id))
+            .unwrap();
+        assert_eq!(payload["model"], expected);
+    }
+}

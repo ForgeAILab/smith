@@ -228,8 +228,18 @@ impl<T: HttpTransport> ChatGptProvider<T> {
         // cannot mark its stable prefix, and keyed by it those requests went
         // to a server that had never seen the conversation.
         let cache_key = session.as_str();
+        // A tool-free summary reuses this login and its renewable source, not
+        // the conversation model or its routing key.
+        let model = if session.as_str().starts_with("summary-")
+            && request.tools.is_empty()
+            && request.model.as_str() == crate::summary::TERRA
+        {
+            crate::summary::TERRA
+        } else {
+            self.config.model.as_str()
+        };
         let mut payload = json!({
-            "model": self.config.model.as_str(),
+            "model": model,
             // The instructions open `input` as a developer item instead, as
             // Codex sends them. With this field set, GPT-6.2 and later reuse
             // only the first ~1.6K tokens plus the history and bill the rest,

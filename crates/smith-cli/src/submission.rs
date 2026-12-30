@@ -302,6 +302,9 @@ pub(super) async fn dispatch_prepared_with_materialization(
             let mut submission = submission;
             submission.filter_text(|text| host.filter_text(text, "user input"));
             host.filter_input(&mut input);
+            if matches!(target, SubmissionTarget::WholeTurn) {
+                host.prepare_message().await;
+            }
             dispatch_prepared_submission(app, session, submission, target, input)
         }
         Err(error) => app.restore_submission(submission, error),

@@ -42,6 +42,53 @@ impl LiveSessionHistory {
         }
     }
 
+    pub(crate) fn outstanding_work(
+        &self,
+        background: Option<&crate::background_tasks::BackgroundServices>,
+        kept: &[Message],
+    ) -> String {
+        use agent_runtime::delegation::ChildState;
+        use std::fmt::Write;
+        // No independent contributor for these, unlike the todo plan. Do not
+        // repeat a status already included in the retained tool exchanges.
+        use agent_runtime_core::content::ContentPart;
+        let visible = |id: &str| {
+            kept.iter().flat_map(|m| &m.content).any(|part| {
+                let ContentPart::ToolResult(result) = part else {
+                    return false;
+                };
+                !result.is_error
+                    && result
+                        .content
+                        .iter()
+                        .any(|part| matches!(part, ContentPart::Text {text} if text.contains(id)))
+            })
+        };
+        let mut work = String::new();
+        if let Some(slot) = self.delegation.lock().expect("delegation").upgrade()
+            && let Some(coordinator) = slot.get()
+        {
+            for child in coordinator.list() {
+                if (matches!(child.state, ChildState::Running | ChildState::Idle)
+                    || child.last_result.is_some())
+                    && !visible(child.child.as_str())
+                {
+                    let _ = writeln!(work, "child {}: {:?}", child.child, child.state);
+                }
+            }
+        }
+        if let Some(tasks) = background {
+            for session in self.sessions.lock().expect("sessions").values() {
+                for task in tasks.registry().running_tasks(session.id()) {
+                    if !visible(&task.task_id) {
+                        let _ = writeln!(work, "background {}: running", task.task_id);
+                    }
+                }
+            }
+        }
+        work
+    }
+
     fn unregister(&self, key: &str) {
         self.sessions
             .lock()

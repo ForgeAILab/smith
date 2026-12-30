@@ -47,6 +47,8 @@ pub(super) fn working_line(app: &App, theme: Theme, width: u16) -> Line<'static>
         .unwrap_or_else(|| {
             if app.status.activity == Activity::Interrupting {
                 "Interrupting".to_owned()
+            } else if app.account_reports.summarizing() {
+                "Summarizing earlier work".to_owned()
             } else {
                 "Working".to_owned()
             }

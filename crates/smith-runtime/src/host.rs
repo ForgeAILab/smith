@@ -295,6 +295,11 @@ impl HostSession {
         &self.project_root
     }
 
+    /// Run at an idle user submission boundary, never on a steer.
+    pub async fn prepare_message(&self) {
+        self.runtime.prepare_handoff(&self.session, false).await;
+    }
+
     /// The shared Agent Runtime session handle.
     pub fn session(&self) -> &SessionHandle {
         &self.session

@@ -104,10 +104,15 @@ provider returns usage/cache evidence for an attempt.
 ## Conversation compaction
 
 Persisted sessions enable semantic summarization automatically. The standard
-policy starts considering summaries after four completed turns and triggers
-at 85% of the available budget after the stable prefix, preserving the two
-most recent turns. Structural compaction also remains active before
-over-budget requests. Idle compaction defaults to enabled after one hour
+policy triggers at 85% input pressure, even between steps of the first turn.
+It retains recent user messages and complete tool exchanges. The old
+`min_turns` and `retain_turns` settings are ignored. Each summary includes
+snapshots of up to eight working files, edits before reads, up to 5,000
+estimated tokens each and 25,000 total. Large files show excerpts only.
+While a summary is written in the middle of a job, the status line reads
+"Summarizing earlier work". One line then reports the tokens before and after.
+If a model switch would overflow the new window Smith tries a summary
+before structural trimming. Idle compaction defaults to enabled after one hour
 without meaningful activity; `context.cache.idle_compaction = false` disables
 that idle timer.
 
@@ -142,13 +147,21 @@ attempt. Set defaults in configuration or save them from an idle session:
 ```toml
 [context.compaction]
 model = "zai/glm-4.5-air"
+fallback_compact_above = 100000
 instructions = "Preserve decisions, constraints, test results, and next steps."
 
 [models."zai/glm-5.3".cache]
 inactivity_limit_ms = 900000
 ```
 
-Omitting `model` uses the conversation model. Omitting `instructions` uses
+Smith tries the configured writer, then a small model of the active login
+(`gpt-5.6-terra` on ChatGPT), then the conversation model. Long transcripts
+are summarized in parts with the previous notes. When a login is known to
+be used up before a message, `fallback_compact_above` sets the token count
+above which Smith first tries to summarize for the fallback. Set it to `0`
+to disable this proactive step, not the new model's window limit.
+
+Omitting `instructions` uses
 Smith's built-in prompt. Setting commands validate and preflight a candidate,
 then save it atomically while preserving other settings and comments. The
 active session adopts the change at the idle boundary. Higher config layers

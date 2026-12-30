@@ -317,6 +317,15 @@ impl ActiveAccounts {
         .map(|_| ())
     }
 
+    pub(crate) fn probed(&self, provider: &str, login: &str, session: &str, model: &str) -> bool {
+        let hash = Sha256::digest(format!("{session}\0model:{model}"));
+        let tag = agent_runtime::registry::hex_digest(&hash[..12]);
+        self.file
+            .plans
+            .iter()
+            .any(|p| p.provider == provider && p.login == login && p.marks.contains(&tag))
+    }
+
     // Notice and explicit-probe claims must survive `--resume` too. Keep only
     // opaque, bounded session tags for the lifetime of the limit.
     pub(crate) async fn claim(

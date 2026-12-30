@@ -39,7 +39,7 @@ use smith_host::rotation::{RotationDecision, RotationPolicy};
 use crate::pool::CredentialPool;
 mod plan;
 mod swap;
-pub use swap::{AccountReports, AccountSwitch};
+pub use swap::{AccountReports, AccountSwitch, Summarizing, summary_notice};
 
 /// Pool state shared between the credential source, the provider decorator,
 /// and whichever surface shows accounts to the user.

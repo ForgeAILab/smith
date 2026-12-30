@@ -21,6 +21,8 @@ pub struct AccountSwitch {
 #[derive(Default, Debug)]
 struct Reports {
     notices: Vec<String>,
+    summarized: Option<String>,
+    summarizing: bool,
     plan_switches: BTreeMap<String, usize>,
     session: Option<String>,
     switches: Vec<AccountSwitch>,
@@ -81,14 +83,34 @@ impl AccountReports {
         }
     }
 
+    pub(crate) fn summarized(&self, before: u64, after: u64) {
+        self.0.lock().expect("reports").summarized = Some(format!(
+            " (chat summarized: {} → {})",
+            rounded(before),
+            rounded(after)
+        ));
+    }
+
+    /// Notes are being written and the conversation waits for them.
+    pub fn summarizing(&self) -> bool {
+        self.0.lock().expect("reports").summarizing
+    }
+
+    /// Mark the wait until the guard goes, also when the user interrupts it.
+    pub fn begin_summary(&self) -> Summarizing {
+        self.0.lock().expect("reports").summarizing = true;
+        Summarizing(self.clone())
+    }
+
     fn plan_notice(&self, provider: &str, reset: u64, next: &str) {
         let mut reports = self.0.lock().expect("reports");
         let time = reports
             .timestamp
             .map_or_else(|| reset.to_string(), |f| f(reset));
         let time = time.get(11..16).unwrap_or(&time);
+        let suffix = reports.summarized.take().unwrap_or_default();
         reports.notices.push(format!(
-            "{provider} is used up until {time}. Continuing with {next}."
+            "{provider} is used up until {time}. Continuing with {next}{suffix}."
         ));
         reports.changed.notify_one();
     }
@@ -96,8 +118,13 @@ impl AccountReports {
     // Preflight, the main model and children can all see the same broken
     // profile before the session begins draining startup notices.
     pub(crate) fn warn_fallback(&self, reason: &str) {
+        self.notice(format!(
+            "warning: continuing without shared fallback: {reason}"
+        ));
+    }
+
+    pub(crate) fn notice(&self, line: String) {
         let mut reports = self.0.lock().expect("reports");
-        let line = format!("warning: continuing without shared fallback: {reason}");
         if !reports.notices.contains(&line) {
             reports.notices.push(line);
             reports.changed.notify_one();
@@ -118,6 +145,32 @@ impl AccountReports {
     /// Pending terminal lines, once each.
     pub fn take_notices(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().expect("reports").notices)
+    }
+}
+
+/// The conversation waits for its notes while this lives.
+#[derive(Debug)]
+pub struct Summarizing(AccountReports);
+impl Drop for Summarizing {
+    fn drop(&mut self) {
+        self.0.0.lock().expect("reports").summarizing = false;
+    }
+}
+
+/// The line for a summary that made room, for a terminal.
+pub fn summary_notice(before: u64, after: u64) -> String {
+    format!(
+        "Summarized earlier work: {} → {} tokens. The full chat stays on disk.",
+        rounded(before),
+        rounded(after)
+    )
+}
+
+fn rounded(tokens: u64) -> String {
+    if tokens < 1000 {
+        tokens.to_string()
+    } else {
+        format!("{}k", (tokens + 500) / 1000)
     }
 }
 

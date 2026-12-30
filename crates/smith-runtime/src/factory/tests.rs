@@ -208,6 +208,8 @@ exit 2
 
 fn context(output_reserve: Option<u32>, reasoning_reserve: u32) -> ResolvedContext {
     ResolvedContext {
+        fallback_compact_above: sourced(100_000),
+        obsolete_compaction_turns: false,
         compaction_model: None,
         compaction_instructions: None,
         inline_images: sourced(20),

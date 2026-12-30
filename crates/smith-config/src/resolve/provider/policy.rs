@@ -214,6 +214,19 @@ pub(in crate::resolve) fn resolve_context(
     // inactivity timer can be constructed downstream.
     let idle_compaction_ms = cache.inactivity_limit_ms.clone();
     Ok(ResolvedContext {
+        fallback_compact_above: bounded_u64_or_default(
+            provenance,
+            "context.compaction.fallback_compact_above",
+            0,
+            u64::MAX,
+            100_000,
+        )?,
+        obsolete_compaction_turns: [
+            "context.compaction.min_turns",
+            "context.compaction.retain_turns",
+        ]
+        .iter()
+        .any(|key| provenance.source(key).is_some()),
         compaction_model,
         compaction_instructions,
         inline_images: bounded_u32(provenance, "context.inline_images", 1, 100)?,

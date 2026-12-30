@@ -114,6 +114,7 @@ async fn run_inner(
     let history_start = session.history().len();
     let mut prompt = prompt;
     host.filter_input(&mut prompt);
+    host.prepare_message().await;
     let turn = match session.send(prompt) {
         Ok(turn) => turn,
         Err(error) => {

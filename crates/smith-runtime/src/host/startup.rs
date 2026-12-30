@@ -30,6 +30,13 @@ pub async fn start_with_modules(
             discover_project_instructions(&request.project_root)?;
     }
     let mut config = request.runtime.config.clone();
+    if config.context.obsolete_compaction_turns {
+        request.runtime.account_reports.notice(
+            "context.compaction.min_turns and retain_turns are ignored; compaction now uses \
+             tokens and complete exchanges."
+                .into(),
+        );
+    }
     if config.persistence.enabled.value && request.runtime.semantic_summary.is_none() {
         let mut summary = crate::summary::SmithSemanticSummaryConfig::standard();
         summary.instructions = Arc::new(crate::summary::SummaryInstructions::new(
@@ -500,6 +507,16 @@ pub async fn start_with_modules(
         }
     }
 
+    if let Some(files) = &runtime.summary_files
+        && let Some(state) = session
+            .snapshot()
+            .extension_state
+            .get(SEMANTIC_SUMMARY_COMPONENT_ID)
+        && let Ok(summary) = protected_semantic_summary_from_state(state, UsageDelta::new())
+    {
+        files.restore(&summary.attachments);
+    }
+
     // Root sessions get their delegation coordinator now that the session
     // exists: the `agent` tool starts answering, and completed child results
     // are routed into the session's safe-boundary inbox.
@@ -629,7 +646,17 @@ pub async fn start_with_modules(
     );
 
     let session_history_registration = runtime.session_history().register(session.clone());
-    let client = crate::client::SmithSession::new(session.clone());
+    if resume_snapshot_exists
+        && restored_interaction.is_none()
+        && session.interrupted_on_resume().is_none()
+    {
+        runtime.prepare_handoff(&session, true).await;
+    }
+    let mut client = crate::client::SmithSession::new(session.clone());
+    client.summary_diagnostic = runtime
+        .summary_files
+        .as_ref()
+        .map(|files| files.diagnostic.clone());
     let module_watchers = watchers::WatcherSchedule::start(
         &runtime,
         session.clone(),

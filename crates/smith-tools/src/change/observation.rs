@@ -34,7 +34,7 @@ pub fn observed_tools_with_options(
     recorder: Arc<ChangeRecorder>,
     options: crate::BuiltInToolOptions,
 ) -> Vec<Arc<dyn Tool>> {
-    observe_with_options(Some(recorder), ReadRecorder::new(), options)
+    observe_with_options(Some(recorder), options.reads.clone(), options)
 }
 
 pub(crate) fn observe_with_background(

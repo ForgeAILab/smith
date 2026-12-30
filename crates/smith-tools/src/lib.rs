@@ -91,6 +91,8 @@ use agent_runtime_core::tool::Tool;
 /// Host-supplied options for assembling Smith's built-in tool set.
 #[derive(Clone)]
 pub struct BuiltInToolOptions {
+    /// Session-local proof shared with committed summary attachments.
+    pub reads: Arc<ReadRecorder>,
     /// The owning session's shared marker registry.
     pub secrets: smith_host::secrets::SecretFilter,
     /// Session-owned background-task host for `shell`, `task_output`, and `task_stop`.
@@ -123,6 +125,7 @@ impl BuiltInToolOptions {
             image_limits,
             audio_input: Default::default(),
             scrubbed_env_vars: Arc::from([]),
+            reads: ReadRecorder::new(),
             secrets: Default::default(),
         }
     }
@@ -203,7 +206,7 @@ pub fn all_with_background_and_image_limits(
 
 /// Built-in tools assembled with explicit host options, including shell env scrubbing.
 pub fn all_with_options(options: BuiltInToolOptions) -> Vec<Arc<dyn Tool>> {
-    change::observe_with_options(None, ReadRecorder::new(), options)
+    change::observe_with_options(None, options.reads.clone(), options)
 }
 
 /// Only the tools that cannot change anything.

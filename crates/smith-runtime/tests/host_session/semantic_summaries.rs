@@ -1,5 +1,25 @@
 use super::*;
 
+// These transcripts have six-token replies. Keep the small scripts meaningful
+// without waiting for twenty thousand tokens of tool exchanges.
+fn compact_fixture(fixture: &Fixture, surface: HostSurface) -> HostSessionRequest {
+    let mut request = fixture.request(surface);
+    let mut summary = smith_runtime::summary::SmithSemanticSummaryConfig::standard();
+    summary.instructions = Arc::new(smith_runtime::summary::SummaryInstructions::new(
+        request
+            .runtime
+            .config
+            .context
+            .compaction_instructions
+            .as_ref()
+            .map(|x| x.value.as_str()),
+    ));
+    summary.policy.retain_user_tokens = 14;
+    summary.policy.retain_exchange_tokens = Some(12);
+    request.runtime.semantic_summary = Some(summary);
+    request
+}
+
 fn compaction_reply(text: &str, input: u64) -> ScriptedStream {
     ScriptedStream::new(vec![
         ProviderStreamEvent::TextDelta { text: text.into() },
@@ -30,7 +50,7 @@ async fn manual_instructions_apply_once_and_defaults_survive_cold_resume_changes
         Capabilities::basic_streaming(),
         scripts,
     ));
-    let mut request = fixture.request(HostSurface::Headless);
+    let mut request = compact_fixture(&fixture, HostSurface::Headless);
     request.runtime.provider = Some(provider.clone());
     let host = start(request).await.expect("host");
     for index in 0..4 {
@@ -67,7 +87,7 @@ async fn manual_instructions_apply_once_and_defaults_survive_cold_resume_changes
         format!("{CONFIG}\n[context.compaction]\ninstructions = \"NEW SUMMARY DEFAULT\"\n"),
     )
     .unwrap();
-    let mut request = fixture.request(HostSurface::Headless).resume(session);
+    let mut request = compact_fixture(&fixture, HostSurface::Headless).resume(session);
     request.runtime.provider = Some(Arc::new(FakeProvider::text_reply("continued")));
     let resumed = start(request)
         .await
@@ -124,7 +144,7 @@ max_output_tokens = 1024
             )),
     )
     .unwrap();
-    let mut request = fixture.request(HostSurface::Headless);
+    let mut request = compact_fixture(&fixture, HostSurface::Headless);
     request.runtime.provider = Some(main_provider.clone());
     request.runtime.persistence_redactor =
         Some(DefaultRedactor::new().with_secret("fixture-summary-input"));
@@ -166,7 +186,7 @@ max_output_tokens = 1024
         .unwrap()
         .replace("model = \"summaries/small\"", "");
     std::fs::write(&config_path, config).unwrap();
-    let mut request = fixture.request(HostSurface::Headless).resume(session);
+    let mut request = compact_fixture(&fixture, HostSurface::Headless).resume(session);
     request.runtime.provider = Some(Arc::new(FakeProvider::text_reply("continued")));
     let resumed = start(request)
         .await
@@ -189,13 +209,13 @@ async fn default_persisted_sessions_summarize_automatically_under_pressure() {
         vec![
             compaction_reply("answer 0", 100),
             compaction_reply("answer 1", 100),
-            compaction_reply("answer 2", 110_000),
+            compaction_reply("answer 2", 100),
             compaction_reply("answer 3", 110_000),
             compaction_reply("AUTOMATIC_SUMMARY", 100),
             compaction_reply("answer 4", 100),
         ],
     ));
-    let mut request = fixture.request(HostSurface::Headless);
+    let mut request = compact_fixture(&fixture, HostSurface::Headless);
     request.runtime.provider = Some(provider.clone());
     let host = start(request).await.expect("default summary host");
     assert!(host.cache_lifecycle().unwrap().policy.idle_compaction);
@@ -205,7 +225,7 @@ async fn default_persisted_sessions_summarize_automatically_under_pressure() {
             .await
             .expect("ordinary turn");
     }
-    assert_eq!(provider.requests().len(), 3, "minimum turn floor holds");
+    assert_eq!(provider.requests().len(), 3, "below the pressure threshold");
     host.session()
         .run(UserInput::text("request 3"))
         .await
@@ -245,7 +265,7 @@ async fn default_persisted_sessions_compact_once_after_inactivity() {
         Capabilities::basic_streaming(),
         scripts,
     ));
-    let mut request = fixture.request(HostSurface::Headless);
+    let mut request = compact_fixture(&fixture, HostSurface::Headless);
     request.runtime.clock = Some(clock.clone());
     request.runtime.provider = Some(provider.clone());
     let host = start(request).await.expect("default idle host");
@@ -286,7 +306,7 @@ async fn default_persisted_sessions_compact_once_after_inactivity() {
 
     // The durable gate keeps the resumed automatic timer from spending again.
     let resumed_provider = Arc::new(FakeProvider::text_reply("unused"));
-    let mut resume = fixture.request(HostSurface::Headless).resume(session);
+    let mut resume = compact_fixture(&fixture, HostSurface::Headless).resume(session);
     resume.runtime.clock = Some(clock.clone());
     resume.runtime.provider = Some(resumed_provider.clone());
     let resumed = start(resume).await.expect("resume compacted session");
@@ -348,7 +368,7 @@ async fn manual_compaction_bypasses_the_automatic_timer_and_persists_for_resume(
             compaction_reply("MANUAL_SUMMARY", 100),
         ],
     ));
-    let mut request = fixture.request(HostSurface::Terminal);
+    let mut request = compact_fixture(&fixture, HostSurface::Terminal);
     request.runtime.provider = Some(provider.clone());
     let host = start(request).await.expect("manual summary host");
     assert_eq!(
@@ -411,7 +431,7 @@ async fn manual_compaction_bypasses_the_automatic_timer_and_persists_for_resume(
         host.compact().await.unwrap(),
         IdleCompactionOutcome::Shutdown
     );
-    let mut resume = fixture.request(HostSurface::Headless).resume(session);
+    let mut resume = compact_fixture(&fixture, HostSurface::Headless).resume(session);
     let resumed_provider = Arc::new(FakeProvider::text_reply("continued"));
     resume.runtime.provider = Some(resumed_provider);
     let resumed = start(resume).await.expect("resume compacted session");
@@ -448,7 +468,7 @@ async fn failed_manual_compaction_preserves_history_and_retries_on_request() {
         Capabilities::basic_streaming(),
         scripts,
     ));
-    let mut request = fixture.request(HostSurface::Headless);
+    let mut request = compact_fixture(&fixture, HostSurface::Headless);
     request.runtime.provider = Some(provider.clone());
     let host = start(request).await.expect("host");
     for index in 0..4 {
@@ -494,6 +514,7 @@ async fn persistent_sessions_use_incremental_recoverable_semantic_summaries_with
             ProviderStreamEvent::TextDelta {
                 text: format!("answer {index}"),
             },
+            usage_event(if index >= 5 { 109_000 } else { 100 }, 5),
             ProviderStreamEvent::Finish {
                 reason: FinishReason::Stop,
             },
@@ -526,11 +547,10 @@ async fn persistent_sessions_use_incremental_recoverable_semantic_summaries_with
     let mut request = fixture.request(HostSurface::Headless);
     request.checkpoint_keys = Some(Arc::new(UnavailableCheckpointKeys));
     request.runtime.provider = Some(provider.clone());
-    // Pinned for the same reason as the fallback test: the scripted sequence
-    // encodes a cadence, and the scripted streams report no usage, so the
-    // completed-turn floor is what decides here.
+    // Cross the pressure threshold on the last two provider calls.
     let mut summary_config = smith_runtime::summary::SmithSemanticSummaryConfig::standard();
-    summary_config.policy.min_turns = 6;
+    summary_config.policy.retain_user_tokens = 14;
+    summary_config.policy.retain_exchange_tokens = Some(12);
     request.runtime.semantic_summary = Some(summary_config.clone());
     let host = start(request).await.expect("a hosted session");
     let summary_policy = host
@@ -540,9 +560,9 @@ async fn persistent_sessions_use_incremental_recoverable_semantic_summaries_with
         .as_ref()
         .expect("persistent hosts enable the standard summary policy");
     assert_eq!(summary_policy.purpose, "context.semantic_summary");
-    assert_eq!(summary_policy.min_turns, 6);
+    assert_eq!(summary_policy.retain_user_tokens, 14);
     assert_eq!(summary_policy.trigger_percent, 85);
-    assert_eq!(summary_policy.retain_turns, 2);
+    assert_eq!(summary_policy.retain_exchange_tokens, Some(12));
     // Resolved from the model's declared input ceiling rather than guessed, so
     // the pressure comparison has something authoritative to measure against.
     assert_eq!(summary_policy.input_budget_tokens, 124_000);
@@ -754,6 +774,7 @@ async fn custom_summary_route_is_attributed_without_replacing_parent_cache_ident
             ProviderStreamEvent::TextDelta {
                 text: format!("answer {index}"),
             },
+            usage_event(if index >= 5 { 109_000 } else { 100 }, 5),
             ProviderStreamEvent::Finish {
                 reason: FinishReason::Stop,
             },
@@ -797,7 +818,8 @@ async fn custom_summary_route_is_attributed_without_replacing_parent_cache_ident
     let mut request = fixture.request(HostSurface::Headless);
     request.runtime.provider = Some(main_provider.clone());
     let mut summary_config = smith_runtime::summary::SmithSemanticSummaryConfig::standard();
-    summary_config.policy.min_turns = 6;
+    summary_config.policy.retain_user_tokens = 14;
+    summary_config.policy.retain_exchange_tokens = Some(12);
     summary_config.provider = Some("summary-provider".to_owned());
     summary_config.model = Some(Arc::new(summary_model));
     request.runtime.semantic_summary = Some(summary_config);
@@ -863,6 +885,7 @@ async fn a_failed_semantic_summary_preserves_the_structural_history_plan() {
             ProviderStreamEvent::TextDelta {
                 text: format!("answer {index}"),
             },
+            usage_event(if index >= 5 { 109_000 } else { 100 }, 5),
             ProviderStreamEvent::Finish {
                 reason: FinishReason::Stop,
             },
@@ -892,12 +915,10 @@ async fn a_failed_semantic_summary_preserves_the_structural_history_plan() {
     let mut request = fixture.request(HostSurface::Headless);
     request.runtime.provider = Some(provider.clone());
     request.runtime.observers.push(observer.clone());
-    // This test scripts an exact provider sequence, so it pins the cadence it
-    // depends on instead of inheriting the product default. Pressure is not
-    // measurable here — the scripted streams report no usage — so the floor is
-    // what decides, and it must match the script.
+    // Cross the pressure threshold on the last two provider calls.
     let mut summary_config = smith_runtime::summary::SmithSemanticSummaryConfig::standard();
-    summary_config.policy.min_turns = 6;
+    summary_config.policy.retain_user_tokens = 14;
+    summary_config.policy.retain_exchange_tokens = Some(12);
     request.runtime.semantic_summary = Some(summary_config);
     let host = start(request).await.expect("a hosted session");
 
@@ -938,6 +959,18 @@ async fn a_failed_semantic_summary_preserves_the_structural_history_plan() {
         })
         .count();
     assert_eq!(fallbacks, 2);
+    let diagnostics: Vec<_> = observer
+        .events()
+        .iter()
+        .filter_map(|e| e.metadata.get("summary.failure").map(|v| format!("{v:?}")))
+        .collect();
+    assert_eq!(diagnostics.len(), 2);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.contains("local/example-model") && d.contains("Transient")),
+        "{diagnostics:?}"
+    );
 
     host.shutdown().await.expect("clean shutdown");
 }
@@ -991,7 +1024,7 @@ max_output_tokens = 4096
     let summary = make("glm-4.5-air", 1);
     let backup = make("spare", 5);
     let clock = agent_runtime_testkit::ManualClock::shared(0);
-    let mut request = fixture.request(HostSurface::Headless);
+    let mut request = compact_fixture(&fixture, HostSurface::Headless);
     let state = fixture.home.path().join(".smith");
     request.runtime.active_accounts = Some(ActiveAccounts::load(&state).await);
     request.runtime.clock = Some(clock.clone());
@@ -1032,3 +1065,5 @@ max_output_tokens = 4096
     assert_eq!(primary.requests().len(), 1);
     host.shutdown().await.unwrap();
 }
+
+mod continuation;

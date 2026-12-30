@@ -84,6 +84,21 @@ impl Auxiliary {
         })
     }
 
+    pub(super) async fn remembered(&self, session: &str, explicit: Option<&str>) -> Option<usize> {
+        let now = self.clock.now().as_millis();
+        let state = self.accounts.reload().await;
+        let (login, _) = state.login_reset(&self.primary, now, true)?;
+        if let Some(model) = explicit
+            && !state.probed(&self.primary.name.value, &login, session, model)
+        {
+            return None;
+        }
+        self.choices
+            .iter()
+            .position(|c| state.login_reset(&c.declaration, now, true).is_none())
+            .map(|i| i + 1)
+    }
+
     pub(crate) async fn select(&self, images: bool) -> Option<&Alternative> {
         let now = self.clock.now().as_millis();
         let state = self.accounts.reload().await;
@@ -263,14 +278,16 @@ pub(super) fn prepare(
         let reason = if let Some(warning) = &fallback.warning {
             warning.clone()
         } else {
-            match prepare_inner(request).await {
-                Err(error)
-                    if let [candidate] = fallback.models.as_slice()
-                        && let Some(name) = &candidate.profile =>
-                {
-                    format!("`{name}`: {error}")
-                }
-                result => return result,
+            let error = match prepare_inner(request).await {
+                Ok(routes) => return Ok(routes),
+                Err(error) => error,
+            };
+            match fallback.models.as_slice() {
+                [candidate] => match &candidate.profile {
+                    Some(name) => format!("`{name}`: {error}"),
+                    None => return Err(error),
+                },
+                _ => return Err(error),
             }
         };
         request.account_reports.warn_fallback(&reason);

@@ -177,6 +177,7 @@ mod context_policy;
 mod delegation;
 mod errors;
 mod fallback;
+pub(crate) mod handoff;
 pub(crate) mod modules;
 mod persistence;
 mod provider;
@@ -398,6 +399,8 @@ pub struct RuntimeRequest {
     pub background_services: Option<BackgroundServices>,
     /// Optional host-owned recorder wrapped around built-in mutating tools.
     pub change_recorder: Option<Arc<smith_tools::ChangeRecorder>>,
+    /// Session-local file observations shared by tools and summaries.
+    pub read_recorder: Arc<smith_tools::ReadRecorder>,
     /// Smith-owned, descriptor-first skill sources.
     pub skills: SmithSkillSources,
     /// Exact skill selections to admit through the shared activation machinery.
@@ -506,6 +509,7 @@ impl RuntimeRequest {
             mcp: None,
             background_services: None,
             change_recorder: None,
+            read_recorder: smith_tools::ReadRecorder::new(),
             skills: crate::built_in_skills::built_in_sources(),
             requested_skills: Vec::new(),
             plugin_profiles: BTreeMap::new(),
@@ -764,6 +768,8 @@ pub struct SmithRuntime {
     /// Account switch notices across all serving routes.
     pub account_reports: crate::rotation::AccountReports,
     chatgpt_usage: Option<Arc<crate::chatgpt::ChatGptUsage>>,
+    handoff: Option<Arc<handoff::Handoff>>,
+    pub(crate) summary_files: Option<Arc<crate::summary::files::WorkingSet>>,
     summary_instructions: Option<Arc<crate::summary::SummaryInstructions>>,
     runtime: Runtime,
     policy: Arc<RuntimePolicy>,
@@ -1038,10 +1044,13 @@ struct DurabilityStage {
     status: MidTurnDurability,
 }
 
-type SummaryStage = Option<(
-    Arc<SemanticSummaryCoordinator>,
-    SemanticSummaryRuntimePolicy,
-)>;
+struct SummaryStage {
+    hook: Arc<handoff::Handoff>,
+    coordinator: Arc<SemanticSummaryCoordinator>,
+    child: Arc<SemanticSummaryCoordinator>,
+    policy: SemanticSummaryRuntimePolicy,
+    files: Arc<crate::summary::files::WorkingSet>,
+}
 
 fn summary_route_provider(config: &SmithSemanticSummaryConfig, active_provider: &str) -> String {
     config

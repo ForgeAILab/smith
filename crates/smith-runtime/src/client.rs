@@ -631,6 +631,7 @@ pub type SmithEventStream = Pin<Box<dyn Stream<Item = SmithEvent> + Send>>;
 /// Event adapter over one canonical Agent Runtime session.
 #[derive(Debug, Clone)]
 pub struct SmithSession {
+    pub(crate) summary_diagnostic: Option<std::sync::Arc<crate::summary::diagnostic::Diagnostic>>,
     canonical: SessionHandle,
     module_notifications: tokio::sync::broadcast::Sender<ModuleNotification>,
 }
@@ -640,6 +641,7 @@ impl SmithSession {
         let (module_notifications, _) = tokio::sync::broadcast::channel(64);
         Self {
             canonical,
+            summary_diagnostic: None,
             module_notifications,
         }
     }
@@ -651,11 +653,13 @@ impl SmithSession {
 
     /// Subscribes to the Smith-owned deterministic event projection.
     pub fn events(&self) -> SmithEventStream {
-        Box::pin(
-            self.canonical
-                .subscribe()
-                .map(|canonical| SmithEvent::project_or_unknown(&canonical)),
-        )
+        let diagnostic = self.summary_diagnostic.clone();
+        Box::pin(self.canonical.subscribe().map(move |mut canonical| {
+            if let Some(diagnostic) = &diagnostic {
+                diagnostic.enrich(&mut canonical);
+            }
+            SmithEvent::project_or_unknown(&canonical)
+        }))
     }
 
     /// Subscribes to immediate module notifications without altering canonical events.

@@ -143,10 +143,11 @@ pub(super) fn prepare_prompt_stage(
 fn prepare_summary_stage(
     request: &RuntimeRequest,
     route: provider::CompactionRoute,
-    limits: ModelLimits,
+    configured: Option<provider::CompactionRoute>,
     clock: Arc<dyn Clock>,
     alternatives: &[Arc<fallback::Alternative>],
-) -> Result<SummaryStage, FactoryError> {
+    history: Arc<crate::session_history::LiveSessionHistory>,
+) -> Result<Option<SummaryStage>, FactoryError> {
     let Some(config) = request.semantic_summary.clone() else {
         return Ok(None);
     };
@@ -154,10 +155,16 @@ fn prepare_summary_stage(
     // discover for itself. Smith already refuses to guess a model's limits, so
     // the resolved input ceiling is the only honest source for it.
     let mut config = config;
-    config.max_output_tokens = config.max_output_tokens.min(route.max_output_tokens);
+    let limits = route.limits;
     if config.policy.input_budget_tokens == 0 {
         config.policy.input_budget_tokens = u64::from(limits.max_input_tokens);
     }
+    let budget = config.policy.input_budget_tokens;
+    config.policy.retain_user_tokens = config.policy.retain_user_tokens.min(budget / 10);
+    config
+        .policy
+        .retain_exchange_tokens
+        .get_or_insert_with(|| (budget / 10).max(20_000).min(budget / 5));
     if config.policy.max_usage_tokens == 0 {
         config.policy.max_usage_tokens =
             config.policy.input_budget_tokens + u64::from(config.max_output_tokens);
@@ -168,56 +175,120 @@ fn prepare_summary_stage(
             "semantic summaries require a protected artifact store for originals",
         ))
     })?;
-    let session_model = SmithProviderSummaryModel::new(
-        route.provider,
-        route.provider_name.clone(),
-        route.model,
-        clock,
-        config.max_output_tokens,
-        config.timeout_ms,
-    )
-    .map(|mut model| {
-        let primary = request
-            .compaction_profile
-            .as_ref()
-            .map_or(&request.config.provider, |r| &r.config.provider);
-        model.alternatives = Auxiliary::new(request, primary, alternatives);
-        Arc::new(model.with_instructions(config.instructions.clone()))
-    });
-    let summary_model: Arc<dyn SummaryModel> = match (config.model.clone(), session_model) {
-        (Some(configured), Ok(session)) => Arc::new(SummaryModelWithFallback {
-            configured,
-            session,
-        }),
-        // A session on an installed agent has no model to fall back to.
-        (Some(configured), Err(_)) => configured,
-        (None, session) => session.map_err(FactoryError::Runtime)?,
+    let selection = Arc::new(handoff::Selection::new(alternatives));
+    let writer = |route: provider::CompactionRoute,
+                  session: bool|
+     -> Result<Arc<dyn SummaryModel>, RuntimeError> {
+        let limits = route.limits;
+        let output = config.max_output_tokens.min(limits.max_output_tokens);
+        let mut model = SmithProviderSummaryModel::new(
+            route.provider,
+            route.provider_name,
+            route.model,
+            clock.clone(),
+            output,
+            config.timeout_ms,
+        )?;
+        model.input_tokens = limits
+            .max_input_tokens
+            .min(limits.context_tokens.saturating_sub(output));
+        if session {
+            model.selection = Some(selection.clone());
+            model.chatgpt = request.config.provider.kind.value == KIND_CHATGPT_RESPONSES;
+            model.alternatives = Auxiliary::new(request, &request.config.provider, alternatives);
+        } else if let (Some(state), Some(binding)) =
+            (&request.active_accounts, &request.compaction_profile)
+        {
+            model.login = Some((state.clone(), binding.config.provider.clone()));
+        }
+        Ok(Arc::new(
+            model.with_instructions(config.instructions.clone()),
+        ))
     };
-    // The standard adapter is bound to the active run provider. A custom
-    // summary adapter is an independent route and must carry the explicit
-    // provider identity validated above; never infer it from the parent.
-    let summary_provider = summary_route_provider(&config, &route.provider_name);
+    let summary_provider = summary_route_provider(
+        &config,
+        configured
+            .as_ref()
+            .map_or(&route.provider_name, |r| &r.provider_name),
+    );
+    let configured = match configured {
+        Some(custom) => Some(writer(custom, false).map_err(FactoryError::Runtime)?),
+        None => config.model.clone(),
+    };
+    let summary_model: Arc<dyn SummaryModel> = match (configured, writer(route, true)) {
+        (Some(configured), Ok(session)) if configured.id() != session.id() => {
+            Arc::new(SummaryModelWithFallback {
+                configured,
+                session,
+            })
+        }
+        (Some(configured), Err(_)) => configured,
+        (_, session) => session.map_err(FactoryError::Runtime)?,
+    };
     let policy = SemanticSummaryRuntimePolicy {
         purpose: agent_runtime::harness::SEMANTIC_SUMMARY_PURPOSE.into(),
         provider: summary_provider,
         model: summary_model.id().to_owned(),
         revision: config.policy.revision.clone(),
-        min_turns: config.policy.min_turns,
+        retain_user_tokens: config.policy.retain_user_tokens,
         trigger_percent: config.policy.trigger_percent,
         input_budget_tokens: config.policy.input_budget_tokens,
-        retain_turns: config.policy.retain_turns,
+        retain_exchange_tokens: config.policy.retain_exchange_tokens,
         max_usage_tokens: config.policy.max_usage_tokens,
         retention: config.policy.retention,
     };
-    let summary_model = Arc::new(crate::summary::FilteredSummary(
-        summary_model,
-        request.secrets(),
+    let files = Arc::new(crate::summary::files::WorkingSet::new(
+        request,
+        history,
+        config.policy.clone(),
     ));
-    let coordinator = Arc::new(
-        SemanticSummaryCoordinator::new(store, summary_model, config.policy)
-            .map_err(FactoryError::Runtime)?,
-    );
-    Ok(Some((coordinator, policy)))
+    // A child must not use the parent's workspace or confer read evidence on it.
+    let coordinator = |working, policy: agent_runtime::harness::SemanticSummaryPolicy| {
+        let model = Arc::new(crate::summary::FilteredSummary(
+            summary_model.clone(),
+            request.secrets(),
+            working,
+            policy.input_budget_tokens,
+        ));
+        SemanticSummaryCoordinator::new(store.clone(), model, policy)
+            .map(Arc::new)
+            .map_err(FactoryError::Runtime)
+    };
+    let primary = coordinator(Some(files.clone()), config.policy.clone())?;
+    let child = coordinator(None, config.policy.clone())?;
+    let mut windows = vec![primary.clone()];
+    for route in alternatives {
+        let mut policy = config.policy.clone();
+        let window = u64::from(
+            ContextBudget::from_limits(
+                &route.policy.model_profile.limits,
+                &route.policy.context_policy,
+            )
+            .input_budget,
+        );
+        policy.input_budget_tokens = window;
+        policy.trigger_percent = 100;
+        policy.retain_user_tokens = policy.retain_user_tokens.min(window / 10);
+        policy.retain_exchange_tokens = policy
+            .retain_exchange_tokens
+            .map(|n| n.min((window / 10).max(20_000).min(window / 5)));
+        windows.push(coordinator(Some(files.clone()), policy)?);
+    }
+    let hook = Arc::new(handoff::Handoff {
+        selection,
+        windows,
+        accounts: Auxiliary::new(request, &request.config.provider, alternatives),
+        above: request.config.context.fallback_compact_above.value,
+        explicit: request.config.model.source.layer >= smith_config::resolve::Layer::CommandLine,
+        attempted: Default::default(),
+    });
+    Ok(Some(SummaryStage {
+        coordinator: primary,
+        child,
+        policy,
+        files,
+        hook,
+    }))
 }
 
 /// Builds the runtime one resolved Smith run needs.
@@ -337,19 +408,20 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
             model: route.model.clone(),
         })
         .collect();
-    let summary_route = provider::prepare_compaction_route(&request).await?;
-    let summary_route = summary_route.unwrap_or_else(|| provider::CompactionRoute {
+    let configured = provider::prepare_compaction_route(&request).await?;
+    let summary_route = provider::CompactionRoute {
         provider: provider.clone(),
         provider_name: provider_name.clone(),
         model: model.clone(),
-        max_output_tokens: profile.profile.limits.max_output_tokens,
-    });
+        limits: profile.profile.limits,
+    };
     let semantic_summary = prepare_summary_stage(
         &request,
         summary_route,
-        profile.profile.limits,
+        configured,
         clock.clone(),
         &alternatives,
+        session_history.clone(),
     )?;
     let web = web::prepare(
         &request,
@@ -467,7 +539,9 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
             .map(|ability| ability.name().to_owned())
             .collect(),
         memory_revision: request.memory.as_ref().map(|source| source.revision()),
-        semantic_summary: semantic_summary.as_ref().map(|(_, policy)| policy.clone()),
+        semantic_summary: semantic_summary
+            .as_ref()
+            .map(|summary| summary.policy.clone()),
         event_buffer: request.event_buffer,
         shutdown_timeout_ms: request.shutdown_timeout_ms,
         mid_turn_durability: durability.status,
@@ -692,8 +766,12 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     ) {
         builder = builder.context_contributor(Arc::new(index));
     }
-    if let Some((coordinator, _)) = &semantic_summary {
-        builder = builder.semantic_summary(coordinator.clone());
+    if let Some(summary) = &semantic_summary {
+        builder = builder
+            .history_projector(summary.coordinator.clone())
+            .turn_commit_hook(summary.hook.clone())
+            .observer(summary.hook.clone())
+            .observer(summary.files.clone());
     }
     for descriptor in capabilities.abilities.descriptors() {
         builder = builder.tool_ability_descriptor(descriptor);
@@ -735,6 +813,13 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         builder = builder.tool_output_processor(Arc::new(offloader));
     }
     for observer in request.observers.iter().cloned() {
+        let observer: Arc<dyn EventObserver> = match &semantic_summary {
+            Some(summary) => Arc::new(crate::summary::diagnostic::Observed(
+                summary.files.diagnostic.clone(),
+                observer,
+            )),
+            None => observer,
+        };
         builder = builder.observer(observer);
     }
 
@@ -827,7 +912,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
                 memory: prompt.memory,
                 semantic_summary: semantic_summary
                     .as_ref()
-                    .map(|(coordinator, _)| coordinator.clone()),
+                    .map(|summary| summary.child.clone()),
                 scrubbed_env_vars,
             }),
             slot,
@@ -839,6 +924,8 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     Ok(SmithRuntime {
         account_reports: request.account_reports,
         chatgpt_usage: provider_stage.chatgpt_usage,
+        handoff: semantic_summary.as_ref().map(|s| s.hook.clone()),
+        summary_files: semantic_summary.map(|s| s.files),
         summary_instructions: request
             .semantic_summary
             .as_ref()

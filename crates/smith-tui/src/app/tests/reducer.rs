@@ -518,3 +518,53 @@ mod usage;
 mod bridge {
     include!("reducer/bridge.rs");
 }
+
+    #[test]
+    fn a_summary_and_a_trim_each_say_what_happened_once() {
+        let mut app = app();
+        let report: agent_runtime_core::usage::SummaryReport = serde_json::from_value(serde_json::json!({
+            "reason": "inside_turn", "turn": "turn-1", "history_len": 99, "covered_messages": 96,
+            "tokens_before": 46_788, "tokens_after": 13_791, "original_stored": true
+        }))
+        .expect("a report");
+        let usage = |failed| RuntimeEvent::Usage {
+            record: agent_runtime_core::usage::UsageRecord {
+                source: agent_runtime_core::usage::UsageSource::ProviderAttempt,
+                provenance: agent_runtime_core::usage::Provenance {
+                    summary: Some(Box::new(report.clone())),
+                    failed,
+                    ..Default::default()
+                },
+                delta: agent_runtime_core::usage::UsageDelta::new(),
+            },
+        };
+        let compacted = |value: serde_json::Value| -> RuntimeEvent {
+            serde_json::from_value(value).expect("an event")
+        };
+        app.apply(&event(usage(true)));
+        app.apply(&event(usage(false)));
+        app.apply(&event(compacted(serde_json::json!({
+            "event": "context_compacted", "context": "c", "reason": "budget_exceeded", "evicted": [],
+            "summaries": [{"summary": "s", "covered": ["a"]}], "reclaimed_tokens": 0
+        }))));
+        app.apply(&event(compacted(serde_json::json!({
+            "event": "context_compacted", "context": "c", "reason": "budget_exceeded", "evicted": ["a", "b"],
+            "summaries": [], "reclaimed_tokens": 21_536
+        }))));
+        let notices: Vec<_> = app
+            .transcript
+            .blocks()
+            .iter()
+            .filter_map(|block| match block {
+                Block::Notice { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                "Summarized earlier work: 47k → 14k tokens. The full chat stays on disk.",
+                "Left out 2 older parts of the chat to make room: 21.5k tokens. The full chat stays on disk.",
+            ]
+        );
+    }

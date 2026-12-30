@@ -51,11 +51,13 @@ pub(super) fn resolve(
         file_layers,
         common_timeout,
     );
-    match resolved {
-        Err(error)
-            if provenance.winner("fallback.models").is_none()
-                && let Some(source) = provenance.source("fallback_profile") =>
-        {
+    let shared = provenance
+        .winner("fallback.models")
+        .is_none()
+        .then(|| provenance.source("fallback_profile"))
+        .flatten();
+    match (resolved, shared) {
+        (Err(error), Some(source)) => {
             let warning = match &error {
                 ConfigError::InvalidValue { source: origin, .. } if origin == source => {
                     error.to_string()
@@ -67,7 +69,7 @@ pub(super) fn resolve(
                 ..Default::default()
             })
         }
-        result => result,
+        (result, _) => result,
     }
 }
 

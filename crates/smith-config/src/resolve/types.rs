@@ -762,6 +762,10 @@ pub struct ResolvedModelReasoning {
 /// Resolved context policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedContext {
+    /// Token threshold for proactive fallback summaries (zero disables).
+    pub fallback_compact_above: Sourced<u64>,
+    /// Notify the user that turn-based settings no longer apply.
+    pub obsolete_compaction_turns: bool,
     /// Optional profile or provider/model used for summaries.
     pub compaction_model: Option<Sourced<String>>,
     /// Optional default summary instructions.
@@ -770,8 +774,7 @@ pub struct ResolvedContext {
     pub inline_images: Sourced<u32>,
     /// Serialized tool-outcome offload threshold, independent of capture limits.
     pub tool_output_inline_bytes: Sourced<u32>,
-    /// Tokens held back for the response. Model-dependent, so it has no
-    /// built-in default.
+    /// Model-dependent response reserve; no built-in default.
     pub output_reserve: Option<Sourced<u32>>,
     /// Tokens held back for reasoning and continuation input.
     pub reasoning_reserve: Sourced<u32>,

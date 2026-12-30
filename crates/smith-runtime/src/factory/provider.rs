@@ -23,7 +23,7 @@ pub(super) struct CompactionRoute {
     pub provider: Arc<dyn Provider>,
     pub provider_name: String,
     pub model: ModelId,
-    pub max_output_tokens: u32,
+    pub limits: ModelLimits,
 }
 
 pub(super) fn prepare_compaction_route(
@@ -87,7 +87,7 @@ async fn prepare_compaction_route_inner(
         provider,
         provider_name: prepared.provider_name,
         model: prepared.model,
-        max_output_tokens: prepared.profile.profile.limits.max_output_tokens,
+        limits: prepared.profile.profile.limits,
     }))
 }
 
