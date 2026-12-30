@@ -15,12 +15,12 @@ pub(crate) fn outcome_report(
     match outcome {
         Ok(IdleCompactionOutcome::Completed) => MessageReport::Notice {
             title,
-            message: "Context compacted. Older history is summarized; recent turns are retained."
+            message: "Context compacted. Earlier work is summarized; your recent messages, the latest exchange and the files still needed are kept."
                 .to_owned(),
         },
         Ok(IdleCompactionOutcome::NoSummary) => MessageReport::Empty {
             title,
-            message: "No eligible history to compact yet. Continue the conversation first."
+            message: "Nothing to compact: there is nothing before the latest exchange that is not summarized already."
                 .to_owned(),
         },
         Ok(IdleCompactionOutcome::NotIdle) => MessageReport::Empty {

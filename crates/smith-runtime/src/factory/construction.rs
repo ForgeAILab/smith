@@ -256,7 +256,14 @@ fn prepare_summary_stage(
     };
     let primary = coordinator(Some(files.clone()), config.policy.clone())?;
     let child = coordinator(None, config.policy.clone())?;
+    // Automatic compaction keeps recent exchanges exact because work goes on
+    // from them. `/compact` is a request for room, whatever the window size.
+    let manual = |mut policy: agent_runtime::harness::SemanticSummaryPolicy| {
+        policy.retain_exchange_tokens = Some(0);
+        coordinator(Some(files.clone()), policy)
+    };
     let mut windows = vec![primary.clone()];
+    let mut manual_windows = vec![manual(config.policy.clone())?];
     for route in alternatives {
         let mut policy = config.policy.clone();
         let window = u64::from(
@@ -272,11 +279,14 @@ fn prepare_summary_stage(
         policy.retain_exchange_tokens = policy
             .retain_exchange_tokens
             .map(|n| n.min((window / 10).max(20_000).min(window / 5)));
+        manual_windows.push(manual(policy.clone())?);
         windows.push(coordinator(Some(files.clone()), policy)?);
     }
     let hook = Arc::new(handoff::Handoff {
         selection,
         windows,
+        manual_windows,
+        instructions: config.instructions.clone(),
         accounts: Auxiliary::new(request, &request.config.provider, alternatives),
         above: request.config.context.fallback_compact_above.value,
         explicit: request.config.model.source.layer >= smith_config::resolve::Layer::CommandLine,

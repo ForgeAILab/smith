@@ -7,7 +7,7 @@ use agent_runtime::harness::{
     SemanticSummaryPolicy, SummaryAttachment, SummaryModelRequest, SummaryModelResponse,
 };
 use agent_runtime::registry::RegistryRevision;
-use agent_runtime_core::content::{ContentPart, Message, ToolCall, ToolResultBlock};
+use agent_runtime_core::content::{ContentPart, Message, Role, ToolCall, ToolResultBlock};
 use agent_runtime_core::event::{EventEnvelope, RuntimeEvent};
 use agent_runtime_core::observer::EventObserver;
 use agent_runtime_core::workspace::Workspace;
@@ -22,6 +22,9 @@ const MAX_BYTES: usize = smith_tools::support::MAX_READ_BYTES as usize;
 // Same text estimate as SmithRequestSizer (CharRatioSizer).
 const PER_FILE: usize = 5000 * 4;
 const TOTAL: usize = 25000 * 4;
+const MAX_OFFERED: usize = 60;
+const OPEN: &str = "<keep-files>";
+const CLOSE: &str = "</keep-files>";
 const STAMP: &str = " (as of this summary; version ";
 
 pub(crate) struct WorkingSet {
@@ -89,11 +92,37 @@ impl WorkingSet {
         }
     }
 
+    /// The name a file has in a summary, or `None` when it must not appear.
+    fn display(&self, ws: &ProjectWorkspace, path: &Path) -> Option<String> {
+        let name = path
+            .strip_prefix(ws.root())
+            .unwrap_or(path)
+            .to_string_lossy();
+        (!name.contains(char::is_control)
+            && self.secrets.filter(&name, "summary file path").is_none())
+        .then(|| name.into_owned())
+    }
+
+    /// Files the summarized part worked on, the likeliest first.
+    pub(super) fn candidates(&self, request: &SummaryModelRequest) -> Vec<String> {
+        let Some(ws) = &self.workspace else {
+            return vec![];
+        };
+        let mut seen = HashSet::new();
+        newest_edits_first(&exchanges(ws, &request.omitted))
+            .into_iter()
+            .filter(|e| seen.insert(&e.path))
+            .filter_map(|e| self.display(ws, &e.path))
+            .take(MAX_OFFERED)
+            .collect()
+    }
+
     pub(super) fn attach(
         &self,
         request: &SummaryModelRequest,
         response: &mut SummaryModelResponse,
         input_budget: u64,
+        chosen: Option<&[String]>,
     ) {
         let mut pending = self.pending.lock().expect("summary reads");
         pending.clear();
@@ -128,11 +157,26 @@ impl WorkingSet {
         let kept = exchanges(ws, &request.kept);
         let omitted = exchanges(ws, &request.omitted);
         let newest = || omitted.iter().rev();
+        let mut order = newest_edits_first(&omitted);
+        // The writer read the work, so its choice comes first. It can only
+        // name files this session already opened; a name never opens another.
+        // A list of nothing but unknown names is no answer.
+        if let Some(chosen) = chosen {
+            let known: Vec<_> = chosen
+                .iter()
+                .filter_map(|name| {
+                    order
+                        .iter()
+                        .find(|e| self.display(ws, &e.path).as_ref() == Some(name))
+                        .copied()
+                })
+                .collect();
+            if chosen.is_empty() || !known.is_empty() {
+                order = known;
+            }
+        }
         let mut seen = HashSet::new();
-        for entry in newest()
-            .filter(|e| e.edit())
-            .chain(newest().filter(|e| !e.edit()))
-        {
+        for entry in order {
             if left < 128 || slots == 0 {
                 break;
             }
@@ -153,15 +197,9 @@ impl WorkingSet {
             if kept.iter().any(|e| e.path == *path && e.shows(&text)) {
                 continue;
             }
-            let display = path
-                .strip_prefix(ws.root())
-                .unwrap_or(path)
-                .to_string_lossy();
-            if display.contains(char::is_control)
-                || self.secrets.filter(&display, "summary file path").is_some()
-            {
+            let Some(display) = self.display(ws, path) else {
                 continue;
-            }
+            };
             let mut label = label(&display, &file.version);
             let space = left.min(PER_FILE).saturating_sub(label.chars().count() + 4);
             if space < 64 {
@@ -204,6 +242,47 @@ impl EventObserver for WorkingSet {
 fn label(display: &str, version: &FileVersion) -> String {
     let proof = RegistryRevision::from_content(serde_json::to_vec(version).expect("file version"));
     format!("{display}{STAMP}{proof})")
+}
+
+/// Tells the writer which files it may keep.
+pub(super) fn offer(candidates: &[String]) -> Message {
+    Message::text(
+        Role::System,
+        format!("Files that can be kept:\n{}", candidates.join("\n")),
+    )
+}
+
+/// Removes the writer's list from its notes. `None` means it did not answer,
+/// which is different from an empty list.
+pub(super) fn take_choice(notes: &mut String) -> Option<Vec<String>> {
+    let start = notes.rfind(OPEN)?;
+    let body = &notes[start + OPEN.len()..];
+    let (list, rest) = body.split_once(CLOSE)?;
+    let chosen = list
+        .lines()
+        .map(|line| {
+            let line = line.trim();
+            line.strip_prefix("- ").unwrap_or(line).trim_matches('`')
+        })
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let rest = rest.trim().to_owned();
+    notes.truncate(start);
+    notes.truncate(notes.trim_end().len());
+    if !rest.is_empty() {
+        notes.push_str("\n\n");
+        notes.push_str(&rest);
+    }
+    Some(chosen)
+}
+
+fn newest_edits_first<'a, 'b>(exchanges: &'b [Exchange<'a>]) -> Vec<&'b Exchange<'a>> {
+    let newest = || exchanges.iter().rev();
+    newest()
+        .filter(|e| e.edit())
+        .chain(newest().filter(|e| !e.edit()))
+        .collect()
 }
 
 struct Exchange<'a> {

@@ -260,6 +260,7 @@ async fn default_persisted_sessions_compact_once_after_inactivity() {
         .map(|index| compaction_reply(&format!("answer {index}"), 100))
         .collect::<Vec<_>>();
     scripts.push(compaction_reply("IDLE_SUMMARY", 100));
+    scripts.push(compaction_reply("MANUAL_SUMMARY", 100));
     let provider = Arc::new(FakeProvider::new(
         "example-model",
         Capabilities::basic_streaming(),
@@ -294,13 +295,17 @@ async fn default_persisted_sessions_compact_once_after_inactivity() {
         host.session().snapshot().extension_state["harness.semantic_summary"].value["summary"],
         "IDLE_SUMMARY"
     );
-    // An explicit request reaches Runtime in the same interval, and the new
-    // summary already covers this history.
+    // An explicit request reaches Runtime in the same interval. It keeps less
+    // than the timer did, so it has more to summarize, but only once.
+    assert_eq!(
+        host.compact().await.unwrap(),
+        IdleCompactionOutcome::Completed
+    );
     assert_eq!(
         host.compact().await.unwrap(),
         IdleCompactionOutcome::NoSummary
     );
-    assert_eq!(provider.requests().len(), 5);
+    assert_eq!(provider.requests().len(), 6);
     let session = host.session().id().clone();
     host.shutdown().await.expect("shutdown");
 

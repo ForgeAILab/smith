@@ -38,6 +38,9 @@ impl Selection {
 pub(crate) struct Handoff {
     pub(super) selection: Arc<Selection>,
     pub(super) windows: Vec<Arc<SemanticSummaryCoordinator>>,
+    /// The same windows for `/compact`, which keeps only the latest exchange.
+    pub(super) manual_windows: Vec<Arc<SemanticSummaryCoordinator>>,
+    pub(super) instructions: Arc<crate::summary::SummaryInstructions>,
     pub(super) accounts: Option<Auxiliary>,
     pub(super) above: u64,
     pub(super) explicit: bool,
@@ -68,7 +71,12 @@ impl TurnCommitHook for Handoff {
         TurnCommitHook::descriptor(self.windows[0].as_ref())
     }
     fn flat_summary(&self) -> Option<&SemanticSummaryCoordinator> {
-        Some(&self.windows[self.selection.index.load(Ordering::Acquire)])
+        let windows = if self.instructions.is_manual() {
+            &self.manual_windows
+        } else {
+            &self.windows
+        };
+        Some(&windows[self.selection.index.load(Ordering::Acquire)])
     }
     async fn after_commit(&self, view: &TurnCommitView) -> Result<TurnCommitPatch, RuntimeError> {
         self.windows[0].after_commit(view).await

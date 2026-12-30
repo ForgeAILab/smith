@@ -107,8 +107,9 @@ Persisted sessions enable semantic summarization automatically. The standard
 policy triggers at 85% input pressure, even between steps of the first turn.
 It retains recent user messages and complete tool exchanges. The old
 `min_turns` and `retain_turns` settings are ignored. Each summary includes
-snapshots of up to eight working files, edits before reads, up to 5,000
-estimated tokens each and 25,000 total. Large files show excerpts only.
+snapshots of up to eight working files, up to 5,000 estimated tokens each and
+25,000 total. The summary model chooses them from the files the conversation
+opened; if it names none in the expected form, edits come before reads. Large files show excerpts only.
 While a summary is written in the middle of a job, the status line reads
 "Summarizing earlier work". One line then reports the tokens before and after.
 If a model switch would overflow the new window Smith tries a summary
@@ -119,12 +120,14 @@ that idle timer.
 Use `/compact` during an idle turn to request compaction
 immediately. The command uses the same protected summary operation and
 `cache_idle_compaction` usage attribution, even when the automatic idle timer
-is disabled. It does not add a conversation turn. The existing minimum
-history and recent-turn retention still apply. The automatic timer makes one
+is disabled. It does not add a conversation turn. It runs whatever the size of
+the conversation or of the model's window: it keeps your recent messages (up to
+20,000 tokens) and the latest exchange, and summarizes the rest. Automatic
+compaction keeps more, a tenth of the window. The automatic timer makes one
 attempt per idle interval, and a new completed turn opens another interval. An
 explicit `/compact` may run again in the same interval, for example after a
 failed summary or after the timer already ran; with nothing new to summarize
-it reports no eligible history and sends no summary request. The automatic
+it says so and sends no summary request. The automatic
 timer itself never retries. When
 compaction cannot run, the notice names the cause (a running turn, a busy
 session, a pending request, or missed session events) and when to retry.

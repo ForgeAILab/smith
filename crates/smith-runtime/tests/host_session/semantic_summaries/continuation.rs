@@ -634,3 +634,147 @@ async fn working_set_prioritizes_recent_edits_then_reads_and_stops_at_both_caps(
         host.shutdown().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn compact_runs_on_a_small_chat_that_the_idle_timer_left_alone() {
+    use smith_runtime::cache_controller::IdleCompactionOutcome;
+
+    // The standard policy: the whole chat fits in what automatic compaction keeps.
+    let fixture = Fixture::with_config(&format!(
+        "{CONFIG}\n[context.cache]\ninactivity_limit_ms = 1000\nkeepalive_margin_ms = 0\n"
+    ));
+    let clock = agent_runtime_testkit::ManualClock::shared(0);
+    let build = |provider: Arc<FakeProvider>| {
+        let mut request = fixture.request(HostSurface::Headless);
+        request.runtime.clock = Some(clock.clone());
+        request.runtime.provider = Some(provider);
+        request
+    };
+    let provider = fake(vec![
+        compaction_reply("answer 0", 10),
+        compaction_reply("answer 1", 10),
+    ]);
+    let host = start(build(provider.clone())).await.unwrap();
+    host.session()
+        .run(UserInput::text("request 0"))
+        .await
+        .unwrap();
+    assert_eq!(
+        host.compact().await.unwrap(),
+        IdleCompactionOutcome::NoSummary,
+        "one exchange has nothing before it"
+    );
+    host.session()
+        .run(UserInput::text("request 1"))
+        .await
+        .unwrap();
+    clock.advance(1000);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while host.cache_lifecycle().unwrap().idle_compaction_outcome
+            != Some(IdleCompactionOutcome::NoSummary)
+            || !host
+                .resume_capsule()
+                .unwrap()
+                .cache
+                .idle_compaction_attempted
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the idle timer finds nothing to do");
+    assert_eq!(provider.requests().len(), 2);
+    let session = host.session().id().clone();
+    host.shutdown().await.unwrap();
+
+    let provider = fake(vec![
+        compaction_reply("SMALL SUMMARY", 10),
+        compaction_reply("answer 2", 10),
+    ]);
+    let host = start(build(provider.clone()).resume(session))
+        .await
+        .unwrap();
+    assert_eq!(
+        host.compact().await.unwrap(),
+        IdleCompactionOutcome::Completed
+    );
+    assert_eq!(
+        host.compact().await.unwrap(),
+        IdleCompactionOutcome::NoSummary,
+        "nothing new since the summary"
+    );
+    host.session()
+        .run(UserInput::text("request 2"))
+        .await
+        .unwrap();
+    let calls = provider.requests();
+    assert_eq!(calls.len(), 2);
+    let wire = serde_json::to_string(&calls[1].messages).unwrap();
+    for kept in ["SMALL SUMMARY", "request 0", "request 1", "answer 1"] {
+        assert!(wire.contains(kept), "{kept} is missing: {wire}");
+    }
+    assert!(!wire.contains("answer 0"));
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_summary_model_decides_which_files_stay() {
+    for (list, kept) in [
+        (
+            "\n<keep-files>\n- read.txt\nunopened.txt\n../outside.txt\nnew.txt\n</keep-files>",
+            vec!["read.txt", "new.txt"],
+        ),
+        ("\n<keep-files>\n</keep-files>", vec![]),
+        ("", vec!["new.txt", "old.txt", "read.txt"]),
+        (
+            "\n<keep-files>\nunopened.txt\n</keep-files>",
+            vec!["new.txt", "old.txt", "read.txt"],
+        ),
+    ] {
+        let fixture = Fixture::new();
+        for name in ["read.txt", "old.txt", "new.txt", "unopened.txt"] {
+            std::fs::write(fixture.project.path().join(name), format!("text of {name}")).unwrap();
+        }
+        let provider = fake(vec![
+            tool("r", "read", json!({"path":"read.txt"})),
+            tool(
+                "o",
+                "edit",
+                json!({"path":"old.txt","old_string":"text","new_string":"edited"}),
+            ),
+            tool(
+                "n",
+                "edit",
+                json!({"path":"new.txt","old_string":"text","new_string":"edited"}),
+            ),
+            compaction_reply("done", 10),
+            compaction_reply("answer", 10),
+            compaction_reply(&format!("the notes{list}"), 10),
+        ]);
+        let mut request = fixture.request(HostSurface::Headless);
+        request.runtime.provider = Some(provider.clone());
+        let host = start(request).await.unwrap();
+        for prompt in ["work", "finish"] {
+            host.session().run(UserInput::text(prompt)).await.unwrap();
+        }
+        assert_eq!(
+            host.compact().await.unwrap(),
+            smith_runtime::cache_controller::IdleCompactionOutcome::Completed
+        );
+        let asked = provider.requests().last().unwrap().messages[1].joined_text();
+        assert!(asked.contains("Files that can be kept:"), "{asked}");
+        assert!(!asked.contains("unopened.txt"));
+        let state = host.session().snapshot();
+        let value = &state.extension_state["harness.semantic_summary"].value;
+        assert_eq!(value["summary"], "the notes");
+        let names: Vec<_> = value["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["label"].as_str()?.split_once(" (as of this summary"))
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, kept, "list: {list:?}");
+        host.shutdown().await.unwrap();
+    }
+}

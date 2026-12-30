@@ -709,7 +709,7 @@ async fn run_controller(
         }
         if let Some(request) = manual_request {
             if let Some(instructions) = &config.summary_instructions {
-                instructions.manual(request.instructions);
+                instructions.begin_manual(request.instructions);
             }
             let outcome = run_manual_compaction(
                 &session,
@@ -723,7 +723,7 @@ async fn run_controller(
             )
             .await;
             if let Some(instructions) = &config.summary_instructions {
-                instructions.manual(None);
+                instructions.end_manual();
             }
             let _ = request.reply.send(outcome);
         } else if idle_due {
