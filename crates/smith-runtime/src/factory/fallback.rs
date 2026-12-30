@@ -36,10 +36,99 @@ pub struct ModelFallbackPolicy {
     pub first_response_timeout_ms: Option<u64>,
 }
 
+#[derive(Default)]
 pub(super) struct PreparedFallbacks {
+    pub(super) alternatives: Vec<Arc<Alternative>>,
     pub(super) routes: Vec<agent_runtime::runtime::ModelRoute>,
     pub(super) policies: Vec<ModelFallbackPolicy>,
     pub(super) observers: Vec<Arc<dyn EventObserver>>,
+}
+
+/// Reuse the same lazy bindings as the turn planner for one-shot calls. No
+/// credential is acquired until a selected alternative actually runs.
+#[derive(Debug)]
+pub(crate) struct Alternative {
+    pub(crate) provider: Arc<dyn Provider>,
+    pub(crate) policy: ModelFallbackPolicy,
+    declaration: ResolvedProvider,
+    label: String,
+}
+
+#[derive(Debug)]
+pub(crate) struct Auxiliary {
+    accounts: crate::pool_state::ActiveAccounts,
+    primary: ResolvedProvider,
+    choices: Vec<Arc<Alternative>>,
+    clock: Arc<dyn Clock>,
+    reports: crate::rotation::AccountReports,
+}
+
+impl Auxiliary {
+    pub(super) fn new(
+        request: &RuntimeRequest,
+        primary: &ResolvedProvider,
+        choices: &[Arc<Alternative>],
+    ) -> Option<Self> {
+        if choices.is_empty() || primary.kind.value != KIND_OPENAI_COMPATIBLE {
+            return None;
+        }
+        Some(Self {
+            accounts: request.active_accounts.clone()?,
+            primary: primary.clone(),
+            choices: choices.to_vec(),
+            clock: request
+                .clock
+                .clone()
+                .unwrap_or_else(|| Arc::new(SystemClock)),
+            reports: request.account_reports.clone(),
+        })
+    }
+
+    pub(crate) async fn select(&self, images: bool) -> Option<&Alternative> {
+        let now = self.clock.now().as_millis();
+        let state = self.accounts.reload().await;
+        let (login, at) = state.login_reset(&self.primary, now, true)?;
+        let choice = self.choices.iter().find(|c| {
+            (!images
+                || c.policy.endpoint.is_some()
+                    && c.policy
+                        .model_profile
+                        .input_modalities
+                        .contains(&Modality::Image))
+                && state.login_reset(&c.declaration, now, true).is_none()
+        })?;
+        self.reports
+            .auxiliary_switch(
+                &state,
+                &self.primary.name.value,
+                &login,
+                now,
+                at,
+                &choice.label,
+            )
+            .await;
+        Some(choice)
+    }
+}
+
+impl smith_module::VisionFallback for Auxiliary {
+    fn select<'a>(
+        &'a self,
+        current: &'a smith_module::VisionBinding,
+    ) -> futures_util::future::BoxFuture<'a, Option<smith_module::VisionBinding>> {
+        Box::pin(async move {
+            let choice = self.select(true).await?;
+            Some(smith_module::VisionBinding {
+                provider: choice.provider.clone(),
+                provider_name: choice.policy.provider_name.clone(),
+                model: choice.policy.model.clone(),
+                endpoint: choice.policy.endpoint.clone()?,
+                output_token_cap: choice.policy.max_output_tokens.unwrap_or(1024).min(1024),
+                usage: current.usage.clone(),
+                fallback: None,
+            })
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -164,20 +253,53 @@ impl Provider for DeferredProvider {
     }
 }
 
+// A shared profile is optional. An explicit list, including one that
+// overrides a shared profile, must still validate every entry.
 pub(super) fn prepare(
     request: &RuntimeRequest,
 ) -> futures_util::future::BoxFuture<'_, Result<PreparedFallbacks, FactoryError>> {
-    Box::pin(prepare_inner(request))
+    Box::pin(async move {
+        let fallback = &request.config.fallback;
+        let reason = if let Some(warning) = &fallback.warning {
+            warning.clone()
+        } else {
+            match prepare_inner(request).await {
+                Err(error)
+                    if let [candidate] = fallback.models.as_slice()
+                        && let Some(name) = &candidate.profile =>
+                {
+                    format!("`{name}`: {error}")
+                }
+                result => return result,
+            }
+        };
+        request.account_reports.warn_fallback(&reason);
+        Ok(PreparedFallbacks::default())
+    })
+}
+
+pub(super) async fn prepare_for_run(
+    request: &mut RuntimeRequest,
+) -> Result<PreparedFallbacks, FactoryError> {
+    let prepared = prepare(request).await?;
+    if prepared.routes.is_empty() && !request.config.fallback.models.is_empty() {
+        // Plan probes, reasoning and the first-response timer must all see the
+        // routes that actually built, not the original declaration.
+        request.config.fallback = Default::default();
+    }
+    Ok(prepared)
 }
 
 async fn prepare_inner(request: &RuntimeRequest) -> Result<PreparedFallbacks, FactoryError> {
-    let mut result = PreparedFallbacks {
-        routes: Vec::new(),
-        policies: Vec::new(),
-        observers: Vec::new(),
-    };
-    for candidate in &request.config.fallback.models {
+    let mut result = PreparedFallbacks::default();
+    for (index, candidate) in request.config.fallback.models.iter().enumerate() {
         let mut route = RuntimeRequest::new((*candidate.config).clone(), HostSurface::Child);
+        // A deferred route may itself have another candidate behind it.
+        route
+            .config
+            .fallback
+            .models
+            .extend(request.config.fallback.models.get(index + 1).cloned());
         route.workspace = request.workspace.clone();
         route.approval = request.approval.clone();
         route.credentials = request.credentials.clone();
@@ -222,13 +344,16 @@ async fn prepare_inner(request: &RuntimeRequest) -> Result<PreparedFallbacks, Fa
         {
             route.catalog_sources.push(source);
         }
-        provider::validate_pool_references(&route)?;
-        let prepared = provider::prepare_metadata(&route).await.map_err(|error| {
+        let at_source = |error: FactoryError| {
             FactoryError::Runtime(RuntimeError::config(format!(
                 "{}: {error}",
                 candidate.source
             )))
-        })?;
+        };
+        provider::validate_pool_references(&route).map_err(at_source)?;
+        let prepared = provider::prepare_metadata(&route)
+            .await
+            .map_err(at_source)?;
         let timeout = candidate
             .first_response_timeout_ms
             .as_ref()
@@ -249,7 +374,7 @@ async fn prepare_inner(request: &RuntimeRequest) -> Result<PreparedFallbacks, Fa
             adapter: prepared.adapter,
             inner: OnceCell::new(),
         });
-        let backoff = Arc::new(crate::provider_backoff::ProviderBackoff::new(lazy));
+        let backoff = Arc::new(crate::provider_backoff::ProviderBackoff::new(lazy.clone()));
         let mut builder = RuntimeBuilder::new(prepared.model.clone())
             // The candidate plans images at its own provider's rates, as the
             // primary and child routes do.
@@ -292,15 +417,13 @@ async fn prepare_inner(request: &RuntimeRequest) -> Result<PreparedFallbacks, Fa
         if let Some(identity) = endpoint_identity {
             builder = builder.cache_endpoint_identity(identity);
         }
-        let runtime = builder.build().map_err(|error| {
-            FactoryError::Runtime(RuntimeError::config(format!(
-                "{}: {error}",
-                candidate.source
-            )))
-        })?;
+        let runtime = builder
+            .build()
+            .map_err(FactoryError::Runtime)
+            .map_err(at_source)?;
         result.routes.push(runtime.model_route(timeout));
         result.observers.push(backoff);
-        result.policies.push(ModelFallbackPolicy {
+        let policy = ModelFallbackPolicy {
             provider_name: prepared.provider_name,
             provider_kind: prepared.provider_kind,
             endpoint: prepared.endpoint,
@@ -313,7 +436,17 @@ async fn prepare_inner(request: &RuntimeRequest) -> Result<PreparedFallbacks, Fa
             compaction_policy: prepared.compaction_policy,
             max_output_tokens: prepared.loop_config.max_output_tokens,
             first_response_timeout_ms: timeout,
-        });
+        };
+        result.alternatives.push(Arc::new(Alternative {
+            provider: lazy,
+            declaration: candidate.config.provider.clone(),
+            label: candidate
+                .profile
+                .clone()
+                .unwrap_or_else(|| policy.provider_name.clone()),
+            policy: policy.clone(),
+        }));
+        result.policies.push(policy);
     }
     Ok(result)
 }

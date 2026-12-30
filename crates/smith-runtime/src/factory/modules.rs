@@ -54,6 +54,7 @@ pub async fn module_report(
         Box::pin(super::provider::prepare_vision_route(
             request,
             Arc::new(crate::vision::VisionAccounting::default()),
+            &[],
         ))
         .await?
         .map(|vision| vision.binding),

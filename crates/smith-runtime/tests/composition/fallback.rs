@@ -555,3 +555,182 @@ credentials = ["authfile:chatgpt", "authfile:chatgpt-2"]"#,
         ["backup account chatgpt was rejected. Continuing with chatgpt-2."]
     );
 }
+
+#[tokio::test]
+async fn spent_plan_prefers_a_pool_login_but_probes_and_clears_the_only_route() {
+    use smith_runtime::pool::CredentialPool;
+    use smith_runtime::pool_state::ActiveAccounts;
+    use smith_runtime::rotation::SharedPool;
+    for (pool, ask) in [(true, false), (false, false), (true, true)] {
+        let rotate = pool && !ask;
+        let mut config = FALLBACK_CONFIG.replacen(
+            "kind = \"fake\"",
+            r#"kind = "openai-compatible"
+base_url = "https://api.z.ai/api/coding/paas/v4"
+credentials = ["env:MAIN", "env:BACKUP"]"#,
+            1,
+        );
+        if !pool {
+            config = config.replace(", \"env:BACKUP\"", "");
+        }
+        if ask {
+            config = config.replace("credentials =", "rotate = \"ask\"\ncredentials =");
+        }
+        let fixture = Fixture::new(&config);
+        let dir = fixture.home.path();
+        std::fs::write(
+            dir.join("accounts.json"),
+            r#"{"plans":[{"provider":"local","login":"env:MAIN","until_ms":60000}]}"#,
+        )
+        .unwrap();
+        let mut req = request(&fixture, HostSurface::Child);
+        if !rotate {
+            req.config.fallback = Default::default();
+        }
+        req.clock = Some(agent_runtime_testkit::ManualClock::shared(0));
+        req.active_accounts = Some(ActiveAccounts::load(dir).await);
+        let logins = SharedPool::new(CredentialPool::configured(
+            &req.config.provider,
+            req.active_accounts.as_ref(),
+            0,
+        ));
+        if pool {
+            req.credential_pool = Some(logins.clone());
+        }
+        let primary = Arc::new(FakeProvider::text_reply("answer"));
+        req.provider = Some(primary.clone());
+        let runtime = factory::build_request(req).await.unwrap();
+        let session = runtime
+            .runtime()
+            .start_session(StartSession::new())
+            .await
+            .unwrap();
+        session.run(UserInput::text("hello")).await.unwrap();
+        assert_eq!(primary.requests().len(), 1);
+        assert_eq!(
+            logins.read(CredentialPool::active_position),
+            usize::from(rotate)
+        );
+        assert_eq!(
+            ActiveAccounts::load(dir)
+                .await
+                .used_until("local", "env:MAIN", 1)
+                .is_some(),
+            rotate
+        );
+    }
+}
+
+#[tokio::test]
+async fn spent_plan_explicit_probe_is_once_and_stream_rejection_rotates_before_output() {
+    use smith_runtime::pool_state::ActiveAccounts;
+    const RESET: u64 = 1_798_546_433_000;
+    for pooled in [true, false] {
+        let config = FALLBACK_CONFIG.replacen(
+            "kind = \"fake\"",
+            r#"kind="openai-compatible"
+base_url="https://api.z.ai/api/coding/paas/v4"
+credentials=["env:MAIN", "env:SECOND"]"#,
+            1,
+        );
+        let fixture = Fixture::new(&config);
+        let dir = fixture.home.path();
+        let mut req = request(&fixture, HostSurface::Headless);
+        if !pooled {
+            req.config.provider.credentials.truncate(1);
+            req.config.provider.accounts.truncate(1);
+            req.config.model.source.layer = Layer::CommandLine;
+            std::fs::write(
+                dir.join("accounts.json"),
+                r#"{"plans":[{"provider":"local","login":"env:MAIN","until_ms":1798546433000}]}"#,
+            )
+            .unwrap();
+        }
+        req.clock = Some(agent_runtime_testkit::ManualClock::shared(RESET - 60_000));
+        req.active_accounts = Some(ActiveAccounts::load(dir).await);
+        let primary = Arc::new(FakeProvider::new(
+            "primary",
+            Capabilities::basic_streaming(),
+            vec![
+                ScriptedStream::new(vec![ProviderStreamEvent::Error {
+                    error: ProviderError::new(
+                        ProviderErrorKind::LimitExhausted,
+                        "1308: Usage limit reached for 5 hour. Your limit will reset at 2026-12-29 20:13:53",
+                    ),
+                }]),
+                ScriptedStream::new(agent_runtime_testkit::scenarios::stop_events("second")),
+            ],
+        ));
+        req.provider = Some(primary.clone());
+        let backup = Arc::new(FakeProvider::new(
+            "secondary",
+            Capabilities::basic_streaming(),
+            (0..2)
+                .map(|_| {
+                    ScriptedStream::new(agent_runtime_testkit::scenarios::stop_events("backup"))
+                })
+                .collect(),
+        ));
+        req.fallback_providers
+            .insert(("backup".into(), "secondary".into()), backup.clone());
+        let runtime = factory::build_request(req).await.unwrap();
+        let session = runtime
+            .runtime()
+            .start_session(StartSession::new())
+            .await
+            .unwrap();
+        session.run(UserInput::text("first")).await.unwrap();
+        if pooled {
+            assert_eq!(primary.requests().len(), 2);
+            assert!(backup.requests().is_empty());
+        } else {
+            session.run(UserInput::text("again")).await.unwrap();
+            assert_eq!(primary.requests().len(), 1);
+            assert_eq!(backup.requests().len(), 2);
+        }
+        assert_eq!(runtime.account_reports.take_notices().len(), 1);
+        assert_eq!(
+            ActiveAccounts::load(dir)
+                .await
+                .used_until("local", "env:MAIN", RESET - 1),
+            Some(RESET)
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalid_shared_fallback_leaves_no_timer_or_unusable_route_for_a_spent_login() {
+    let fixture = Fixture::new(&format!(r#"fallback_profile = "sol"
+{}
+[profiles.sol]
+provider = "backup"
+model = "secondary"
+context_window = "wrong"
+"#, FALLBACK_CONFIG.replace("models = [{ provider = \"backup\", model = \"secondary\", max_output_tokens = 256 }]", "")
+        .replacen("kind = \"fake\"", "kind = \"openai-compatible\"\nbase_url = \"https://api.z.ai/api/coding/paas/v4\"\ncredential = \"env:MAIN\"", 1)));
+    let mut req = request(&fixture, HostSurface::Headless);
+    let dir = fixture.home.path();
+    std::fs::write(
+        dir.join("accounts.json"),
+        r#"{"plans":[{"provider":"local","login":"env:MAIN","until_ms":60000}]}"#,
+    )
+    .unwrap();
+    req.clock = Some(agent_runtime_testkit::ManualClock::shared(0));
+    req.active_accounts = Some(smith_runtime::pool_state::ActiveAccounts::load(dir).await);
+    let primary = Arc::new(FakeProvider::text_reply("answer"));
+    req.provider = Some(primary.clone());
+    factory::preflight(&req).await.unwrap();
+    let runtime = factory::build_request(req).await.unwrap();
+    assert!(runtime.policy().fallback_models.is_empty());
+    assert!(runtime.policy().first_response_timeout_ms.is_none());
+    let session = runtime
+        .runtime()
+        .start_session(StartSession::new())
+        .await
+        .unwrap();
+    session.run(UserInput::text("hello")).await.unwrap();
+    assert_eq!(primary.requests().len(), 1);
+    let notices = runtime.account_reports.take_notices();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("warning") && notices[0].contains("wrong"));
+}

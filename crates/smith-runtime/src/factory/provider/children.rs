@@ -10,6 +10,7 @@ use super::credentials;
 /// A single tool-free reviewer binding prepared exactly like a child binding.
 pub(in crate::factory) async fn prepare_advisor_route(
     request: &RuntimeRequest,
+    alternatives: &[Arc<fallback::Alternative>],
 ) -> Result<Option<Arc<AdvisorRoute>>, FactoryError> {
     if matches!(request.surface, HostSurface::Child) {
         return Ok(None);
@@ -85,6 +86,7 @@ pub(in crate::factory) async fn prepare_advisor_route(
         provider.clone(),
     );
     Ok(Some(Arc::new(AdvisorRoute {
+        alternatives: Auxiliary::new(request, &route_request.config.provider, alternatives),
         execution,
         provider,
         provider_name: prepared.provider_name,
@@ -116,6 +118,7 @@ pub(in crate::factory) async fn prepare_advisor_route(
 pub(in crate::factory) async fn prepare_vision_route(
     request: &RuntimeRequest,
     accounting: Arc<crate::vision::VisionAccounting>,
+    alternatives: &[Arc<fallback::Alternative>],
 ) -> Result<Option<crate::vision::VisionRoute>, FactoryError> {
     if request.config.model_image_input.value == smith_config::resolve::ImageInput::Accepts
         || !request.built_in_tools
@@ -211,6 +214,8 @@ pub(in crate::factory) async fn prepare_vision_route(
             endpoint,
             output_token_cap: prepared.output_budget.request_tokens.min(1024),
             usage: accounting,
+            fallback: Auxiliary::new(request, &route_request.config.provider, alternatives)
+                .map(|a| Arc::new(a) as Arc<dyn smith_module::VisionFallback>),
         },
         price,
     }))
@@ -242,9 +247,11 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
         route_request.fallback_providers = request.fallback_providers.clone();
         credentials::inherit_accounts(request, &mut route_request)?;
 
+        let fallbacks = super::super::fallback::prepare_for_run(&mut route_request).await?;
         let vision = Box::pin(prepare_vision_route(
             &route_request,
             vision_accounting.clone(),
+            &fallbacks.alternatives,
         ))
         .await?;
         let PreparedFactoryInputs {
@@ -269,7 +276,6 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
             endpoint.as_deref(),
             credentials::active_credential_reference(&route_request).as_deref(),
         );
-        let fallbacks = super::super::fallback::prepare(&route_request).await?;
         if let (Some(secret), Some(redactor)) = (&secret, &route_request.persistence_redactor) {
             redactor.register_named(&provider_name, secret);
         }

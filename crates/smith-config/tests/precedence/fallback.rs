@@ -182,15 +182,12 @@ fn explicit_candidate_reasoning_replaces_incompatible_profile_controls() {
         ..Default::default()
     }))
     .unwrap();
+    assert_eq!(invocation.config.reasoning.effort.unwrap().value, "max");
+    let models = invocation.config.fallback.models;
+    assert!(models[0].config.reasoning.effort.is_none());
     assert_eq!(
-        invocation.config.fallback.models[0]
-            .config
-            .reasoning
-            .effort
-            .as_ref()
-            .unwrap()
-            .value,
-        "max"
+        models[1].config.reasoning.effort.as_ref().unwrap().value,
+        "high"
     );
 }
 
@@ -223,23 +220,85 @@ fn exact_provider_or_model_selection_disables_fallback() {
 }
 
 #[test]
-fn invocation_controls_outrank_candidate_controls() {
+fn invocation_and_session_controls_are_primary_only() {
     let fixture = Fixture::new();
-    fixture.write_project(CONFIG);
-    let result = resolve(&fixture.request().with_cli(Overrides {
-        max_output_tokens: Some(128),
-        reasoning_enabled: Some(true),
-        context_window: Some("invocation-window".into()),
-        ..Overrides::default()
-    }))
-    .unwrap();
-    let candidate = &result.config.fallback.models[0].config;
-    assert_eq!(candidate.max_output_tokens.as_ref().unwrap().value, 128);
-    assert!(candidate.reasoning.enabled.as_ref().unwrap().value);
-    assert_eq!(
-        candidate.context_window.as_ref().unwrap().value,
-        "invocation-window"
+    let named = format!(
+        r#"fallback_profile = "spare"
+{}
+[profiles.spare]
+provider = "second"
+model = "backup"
+max_output_tokens = 512
+context_window = "own"
+[profiles.spare.reasoning]
+enabled = false
+"#,
+        CONFIG.split("[profiles.work.fallback]").next().unwrap()
     );
+    let list = CONFIG.replace(
+        "max_output_tokens = 512,",
+        "context_window = \"own\", max_output_tokens = 512,",
+    );
+    for config in [&named, &list] {
+        fixture.write_project(config);
+        for session in [false, true] {
+            let controls = Overrides {
+                max_output_tokens: Some(128),
+                reasoning_enabled: Some(true),
+                reasoning_effort: Some("high".into()),
+                context_window: Some("60k".into()),
+                ..Overrides::default()
+            };
+            let request = if session {
+                fixture.request().with_session(controls)
+            } else {
+                fixture.request().with_cli(controls)
+            };
+            let primary = resolve(&request).unwrap().config;
+            assert_eq!(primary.context_window.unwrap().value, "60k");
+            assert_eq!(primary.reasoning.effort.unwrap().value, "high");
+            assert_eq!(primary.max_output_tokens.unwrap().value, 128);
+            let candidate = &primary.fallback.models[0].config;
+            assert_eq!(candidate.max_output_tokens.as_ref().unwrap().value, 512);
+            assert!(!candidate.reasoning.enabled.as_ref().unwrap().value);
+            assert!(candidate.reasoning.effort.is_none());
+            assert_eq!(candidate.context_window.as_ref().unwrap().value, "own");
+        }
+    }
+}
+
+#[test]
+fn spent_explicit_session_model_does_not_rebind_the_shared_profile() {
+    let fixture = Fixture::new();
+    fixture.write_project(&format!(
+        r#"fallback_profile = "spare"
+{}
+[profiles.spare]
+provider = "second"
+model = "backup"
+[profiles.spare.reasoning]
+effort = "low"
+"#,
+        CONFIG.split("[profiles.work.fallback]").next().unwrap()
+    ));
+    let mut request = fixture.request().with_session(Overrides {
+        provider: Some("first".into()),
+        model: Some("manual".into()),
+        reasoning_effort: Some("high".into()),
+        max_output_tokens: Some(128),
+        context_window: Some("60k".into()),
+        ..Default::default()
+    });
+    assert!(resolve(&request).unwrap().config.fallback.models.is_empty());
+    request.exhausted_selection = true;
+    let primary = resolve(&request).unwrap().config;
+    assert_eq!(primary.model.value, "manual");
+    let candidate = &primary.fallback.models[0].config;
+    assert_eq!(candidate.provider.name.value, "second");
+    assert_eq!(candidate.model.value, "backup");
+    assert_eq!(candidate.reasoning.effort.as_ref().unwrap().value, "low");
+    assert!(candidate.context_window.is_none());
+    assert!(candidate.max_output_tokens.is_none());
 }
 
 #[test]
@@ -332,11 +391,20 @@ extends = "base"
             .len(),
         2
     );
-    assert!(
-        resolve_project(&config.replace(
-            "fallback_profile = \"spare\"",
-            "fallback_profile = \"missing\""
-        ))
-        .is_err()
+    let missing = resolve_project(&config.replace(
+        "fallback_profile = \"spare\"",
+        "fallback_profile = \"missing\"",
+    ))
+    .unwrap();
+    assert!(missing.config.fallback.models.is_empty());
+    let warning = missing.config.fallback.warning.unwrap();
+    assert!(warning.contains("fallback_profile") && warning.contains("missing"));
+    assert_eq!(
+        missing
+            .provenance
+            .explain("fallback.inactive_reason")
+            .unwrap()
+            .value,
+        SettingValue::Text(warning)
     );
 }

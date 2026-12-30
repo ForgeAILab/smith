@@ -63,6 +63,32 @@ pub const GEMINI_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1b
 /// The exact normalized Z.AI Coding Plan endpoint Smith binds to its catalog.
 pub const ZAI_CODING_PLAN_ENDPOINT: &str = "https://api.z.ai/api/coding/paas/v4";
 
+/// Z.ai's plan clock is China Standard Time, including on the international API.
+/// Never apply this interpretation to a compatible proxy's local time.
+pub fn zai_reset_ms(endpoint: &str, message: &str, now: u64) -> Option<u64> {
+    let url = Url::parse(endpoint).ok()?;
+    let host = url.domain()?.trim_end_matches('.');
+    if !(matches!(host, "z.ai" | "bigmodel.cn")
+        || host.ends_with(".z.ai")
+        || host.ends_with(".bigmodel.cn"))
+    {
+        return None;
+    }
+    let (_, date) = message.split_once("Your limit will reset at ")?;
+    let date = date.trim().trim_end_matches('.');
+    let (day, clock) = date.split_once(' ')?;
+    if day.len() != 10 || clock.len() != 8 {
+        return None;
+    }
+    let timestamp = time::OffsetDateTime::parse(
+        &format!("{day}T{clock}+08:00"),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .ok()?;
+    let ms = u64::try_from(timestamp.unix_timestamp()).ok()? * 1000;
+    (ms > now && ms - now <= 8 * 86_400_000).then_some(ms)
+}
+
 /// One trusted alternative on an endpoint-bound model's context-window ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SelectableContextWindow {
@@ -532,6 +558,34 @@ pub(crate) fn normalized_endpoint(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zai_plan_reset_is_a_bounded_utc_plus_eight_instant() {
+        const AT: u64 = 1_798_546_433_000; // 2026-12-29 12:13:53 UTC
+        const WINDOW: u64 = 8 * 86_400_000;
+        let message =
+            "1308: Usage limit reached for 5 hour. Your limit will reset at 2026-12-29 20:13:53";
+        for endpoint in [
+            ZAI_CODING_PLAN_ENDPOINT,
+            "https://open.bigmodel.cn/api/paas/v4",
+        ] {
+            assert_eq!(zai_reset_ms(endpoint, message, AT - WINDOW), Some(AT));
+            for now in [AT - WINDOW - 1, AT, AT + 1] {
+                assert_eq!(zai_reset_ms(endpoint, message, now), None);
+            }
+            assert_eq!(
+                zai_reset_ms(endpoint, &message.replace("12-29", "02-29"), AT - 1),
+                None
+            );
+        }
+        for endpoint in [
+            "https://notz.ai",
+            "https://api.z.ai.example/",
+            "https://example/bigmodel.cn",
+        ] {
+            assert_eq!(zai_reset_ms(endpoint, message, AT - 1), None);
+        }
+    }
 
     fn priced_model() -> CatalogModel {
         CatalogModel {

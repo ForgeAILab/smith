@@ -29,6 +29,7 @@ pub(super) async fn seed_app(
     let policy = host.runtime().policy();
     let snapshot = host.snapshot();
     let mut app = App::new(policy.model.as_str(), project_label(project));
+    app.account_reports = host.runtime().account_reports.clone();
     let mut hosted = Vec::new();
     if let Ok(events) = host.client_timeline_events().await {
         let events = events

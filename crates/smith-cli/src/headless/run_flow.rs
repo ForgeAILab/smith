@@ -146,7 +146,7 @@ async fn run_inner(
     let write_notices = |stderr: &mut dyn Write| -> std::io::Result<()> {
         if let Some(children) = delegation {
             for event in children.take_model_switches() {
-                if let Some(line) = smith_client::notice::model_fallback_notice(&event) {
+                if let Some(line) = smith_client::notice::account_fallback_notice(&event, reports) {
                     writeln!(stderr, "smith: Child: {line}")?;
                 }
             }
@@ -201,7 +201,8 @@ async fn run_inner(
             }
         };
         fold.apply(&event);
-        if let Some(notice) = smith_client::notice::model_fallback_notice(&event.payload) {
+        if let Some(notice) = smith_client::notice::account_fallback_notice(&event.payload, reports)
+        {
             writeln!(stderr, "smith: {notice}").context("writing model fallback notice")?;
         }
 

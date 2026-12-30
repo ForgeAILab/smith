@@ -43,10 +43,47 @@ pub(super) fn resolve(
             )),
         })
         .transpose()?;
+    let resolved = resolve_routes(
+        provenance,
+        primary,
+        declared,
+        request,
+        file_layers,
+        common_timeout,
+    );
+    match resolved {
+        Err(error)
+            if provenance.winner("fallback.models").is_none()
+                && let Some(source) = provenance.source("fallback_profile") =>
+        {
+            let warning = match &error {
+                ConfigError::InvalidValue { source: origin, .. } if origin == source => {
+                    error.to_string()
+                }
+                _ => format!("{source}: {error}"),
+            };
+            Ok(ResolvedModelFallback {
+                warning: Some(warning),
+                ..Default::default()
+            })
+        }
+        result => result,
+    }
+}
+
+fn resolve_routes(
+    provenance: &Provenance,
+    primary: &ResolvedConfig,
+    declared: &Declarations,
+    request: &ResolveRequest,
+    file_layers: &[Vec<Contribution>],
+    common_timeout: Option<Sourced<u64>>,
+) -> Result<ResolvedModelFallback, ConfigError> {
     let exact = request.cli.provider.is_some()
         || request.cli.model.is_some()
         || request.session.provider.is_some()
         || request.session.model.is_some();
+    let exact = exact && !request.exhausted_selection;
     let shared = provenance.winner("fallback.models").is_none();
     let Some(entry) = provenance
         .winner("fallback.models")
@@ -154,6 +191,12 @@ pub(super) fn resolve(
                 format!("fallback provider `{}` is not declared", model.provider),
             ));
         }
+        if request.exhausted_selection
+            && model.provider == primary.provider.name.value
+            && model.model == primary.model.value
+        {
+            continue;
+        }
         if !seen.insert((model.provider.clone(), model.model.clone())) {
             return Err(invalid(
                 &source,
@@ -179,28 +222,20 @@ pub(super) fn resolve(
         let mut candidate = provenance.clone();
         candidate.remove("fallback.models");
         candidate.remove("fallback.first_response_timeout_ms");
-        if model.reasoning.is_some() {
-            for key in ["reasoning.enabled", "reasoning.effort"] {
-                if candidate
-                    .source(key)
-                    .is_some_and(|source| source.layer < Layer::Environment)
-                {
-                    candidate.remove(key);
-                }
-            }
-        }
-        if shared
-            && candidate
-                .source("max_output_tokens")
-                .is_some_and(|source| source.layer < Layer::Environment)
-        {
+        // A window always names one model. List entries may inherit file
+        // settings for output and reasoning, never the current run's choices.
+        candidate.remove("context_window");
+        if shared {
             candidate.remove("max_output_tokens");
+        } else {
+            candidate.remove_invocation("max_output_tokens");
         }
-        if candidate
-            .source("context_window")
-            .is_some_and(|source| source.layer < Layer::Environment)
-        {
-            candidate.remove("context_window");
+        for key in ["reasoning.enabled", "reasoning.effort"] {
+            if model.reasoning.is_some() {
+                candidate.remove(key);
+            } else {
+                candidate.remove_invocation(key);
+            }
         }
         let mut overrides = vec![
             Contribution {
@@ -221,11 +256,7 @@ pub(super) fn resolve(
             },
         ];
         let mut control = |key: &str, value: Option<SettingValue>| {
-            if let Some(value) = value
-                && provenance
-                    .source(key)
-                    .is_none_or(|source| source.layer < Layer::Environment)
-            {
+            if let Some(value) = value {
                 overrides.push(Contribution {
                     key: key.to_owned(),
                     value,
@@ -271,6 +302,7 @@ pub(super) fn resolve(
             config.provider.account = account.take();
         }
         resolved.push(ResolvedFallbackModel {
+            profile: shared.then(|| value.clone()),
             config: Box::new(config),
             first_response_timeout_ms,
             source,
@@ -279,7 +311,7 @@ pub(super) fn resolve(
     Ok(ResolvedModelFallback {
         models: resolved,
         first_response_timeout_ms: common_timeout,
-        inactive_reason: None,
+        ..Default::default()
     })
 }
 
@@ -297,7 +329,11 @@ pub(super) fn explain(provenance: &mut Provenance, fallback: &ResolvedModelFallb
         value: SettingValue::Flag(!fallback.models.is_empty()),
         source: source.clone(),
     }];
-    if let Some(reason) = &fallback.inactive_reason {
+    if let Some(reason) = fallback
+        .inactive_reason
+        .as_ref()
+        .or(fallback.warning.as_ref())
+    {
         contributions.push(Contribution {
             key: "fallback.inactive_reason".to_owned(),
             value: SettingValue::Text(reason.clone()),

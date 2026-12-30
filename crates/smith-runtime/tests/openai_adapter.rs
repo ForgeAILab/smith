@@ -845,6 +845,22 @@ async fn a_body_cut_inside_a_multibyte_character_is_reported_rather_than_patched
 }
 
 #[tokio::test]
+async fn plan_codes_survive_the_stream_adapter() {
+    let events = events_from(vec![frame(r#"{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-29 20:13:53"}}"#)]).await;
+    assert!(
+        matches!(events.first(), Some(ProviderStreamEvent::Error { .. })),
+        "{events:?}"
+    );
+    let failure = error(&events).expect("plan exhaustion");
+    assert_eq!(failure.kind, ProviderErrorKind::LimitExhausted);
+    assert!(!failure.retryable);
+    assert!(
+        failure.message.contains("2026-12-29 20:13:53"),
+        "{failure:?}"
+    );
+}
+
+#[tokio::test]
 async fn an_in_stream_provider_error_is_terminal_and_never_looks_successful() {
     // Compatible endpoints may report a mid-stream failure as a named
     // `event: error` frame. The adapter must terminate on that frame rather

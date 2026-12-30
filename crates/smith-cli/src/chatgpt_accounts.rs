@@ -113,6 +113,32 @@ pub(super) async fn run(action: Action, user_dir: &Path, out: &mut impl Write) -
     let mut listed = false;
     let mut choices = Vec::new();
     for (name, provider) in &config.providers {
+        if action == Action::List {
+            let now = smith_client::time_display::now_ms();
+            let mut logins = provider
+                .account_entries()
+                .into_iter()
+                .map(|(_, a)| a.credential)
+                .collect::<Vec<_>>();
+            if let Some(key) = &provider.api_key {
+                logins.push(smith_runtime::pool_state::inline_login(&key.to_secret()));
+            }
+            for (index, login) in logins.iter().enumerate() {
+                if let Some(at) = state.used_until(name, login, now) {
+                    let account = if logins.len() > 1 {
+                        format!(" account {}", index + 1)
+                    } else {
+                        String::new()
+                    };
+                    writeln!(
+                        out,
+                        "{name}{account} is used up until {}.",
+                        smith_client::time_display::local_timestamp(at)
+                    )?;
+                    listed = true;
+                }
+            }
+        }
         if provider.kind.as_deref() != Some(KIND_CHATGPT_RESPONSES) {
             continue;
         }
@@ -276,6 +302,39 @@ pub(crate) mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[tokio::test]
+    async fn setup_account_shows_only_current_plan_resets() {
+        let home = tempfile::tempdir().unwrap();
+        let user = home.path();
+        let now = smith_client::time_display::now_ms();
+        std::fs::write(
+            user.join("config.toml"),
+            r#"[providers.zai]
+kind="openai-compatible"
+credentials=["env:FIRST", "env:SECOND"]
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            user.join("accounts.json"),
+            serde_json::json!({"plans":[
+                {"provider":"zai", "login":"env:FIRST", "until_ms": now-1},
+                {"provider":"zai", "login":"env:SECOND", "until_ms": now+60_000}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        run(Action::List, user, &mut out).await.unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!(
+                "zai account 2 is used up until {}.\n",
+                smith_client::time_display::local_timestamp(now + 60_000)
+            )
+        );
     }
 
     #[tokio::test]

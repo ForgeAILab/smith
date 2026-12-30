@@ -412,6 +412,17 @@ impl Provenance {
     pub(super) fn remove(&mut self, key: &str) {
         self.entries.remove(key);
     }
+
+    /// Restore the file/profile value shadowed by this run, if any.
+    pub(super) fn remove_invocation(&mut self, key: &str) {
+        if let Some(entries) = self.entries.get_mut(key) {
+            entries.retain(|entry| entry.source.layer < Layer::Environment);
+            if entries.is_empty() {
+                self.remove(key);
+            }
+        }
+    }
+
     /// Every configured key, in deterministic order.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)

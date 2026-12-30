@@ -142,12 +142,10 @@ pub(super) fn prepare_prompt_stage(
 
 fn prepare_summary_stage(
     request: &RuntimeRequest,
-    provider: Arc<dyn Provider>,
-    provider_name: &str,
-    model: &ModelId,
+    route: provider::CompactionRoute,
     limits: ModelLimits,
     clock: Arc<dyn Clock>,
-    summary_output_limit: u32,
+    alternatives: &[Arc<fallback::Alternative>],
 ) -> Result<SummaryStage, FactoryError> {
     let Some(config) = request.semantic_summary.clone() else {
         return Ok(None);
@@ -156,7 +154,7 @@ fn prepare_summary_stage(
     // discover for itself. Smith already refuses to guess a model's limits, so
     // the resolved input ceiling is the only honest source for it.
     let mut config = config;
-    config.max_output_tokens = config.max_output_tokens.min(summary_output_limit);
+    config.max_output_tokens = config.max_output_tokens.min(route.max_output_tokens);
     if config.policy.input_budget_tokens == 0 {
         config.policy.input_budget_tokens = u64::from(limits.max_input_tokens);
     }
@@ -171,14 +169,21 @@ fn prepare_summary_stage(
         ))
     })?;
     let session_model = SmithProviderSummaryModel::new(
-        provider,
-        provider_name.to_owned(),
-        model.clone(),
+        route.provider,
+        route.provider_name.clone(),
+        route.model,
         clock,
         config.max_output_tokens,
         config.timeout_ms,
     )
-    .map(|model| Arc::new(model.with_instructions(config.instructions.clone())));
+    .map(|mut model| {
+        let primary = request
+            .compaction_profile
+            .as_ref()
+            .map_or(&request.config.provider, |r| &r.config.provider);
+        model.alternatives = Auxiliary::new(request, primary, alternatives);
+        Arc::new(model.with_instructions(config.instructions.clone()))
+    });
     let summary_model: Arc<dyn SummaryModel> = match (config.model.clone(), session_model) {
         (Some(configured), Ok(session)) => Arc::new(SummaryModelWithFallback {
             configured,
@@ -191,7 +196,7 @@ fn prepare_summary_stage(
     // The standard adapter is bound to the active run provider. A custom
     // summary adapter is an independent route and must carry the explicit
     // provider identity validated above; never infer it from the parent.
-    let summary_provider = summary_route_provider(&config, provider_name);
+    let summary_provider = summary_route_provider(&config, &route.provider_name);
     let policy = SemanticSummaryRuntimePolicy {
         purpose: agent_runtime::harness::SEMANTIC_SUMMARY_PURPOSE.into(),
         provider: summary_provider,
@@ -246,10 +251,11 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     let approval = authority.approval;
     request.workspace = Some(workspace.clone());
     let fallback::PreparedFallbacks {
+        alternatives,
         routes: fallback_routes,
         policies: fallback_policies,
         observers: fallback_observers,
-    } = fallback::prepare(&request).await?;
+    } = fallback::prepare_for_run(&mut request).await?;
     let PreparedFactoryInputs {
         provider_name,
         provider_kind,
@@ -308,6 +314,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     let vision = Box::pin(provider::prepare_vision_route(
         &request,
         vision_accounting.clone(),
+        &alternatives,
     ))
     .await?;
     let child_profile_routes = Box::pin(provider::prepare_child_profile_routes(
@@ -317,7 +324,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         vision_accounting.clone(),
     ))
     .await?;
-    let advisor_route = Box::pin(provider::prepare_advisor_route(&request)).await?;
+    let advisor_route = Box::pin(provider::prepare_advisor_route(&request, &alternatives)).await?;
     // Built from the exact same routes `SmithChildFactory.profile_routes`
     // resolves below, so the model-facing `agent` tool can never advertise or
     // accept a profile name the factory would fail to route.
@@ -331,12 +338,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         })
         .collect();
     let summary_route = provider::prepare_compaction_route(&request).await?;
-    let provider::CompactionRoute {
-        provider: summary_provider,
-        provider_name: summary_provider_name,
-        model: summary_model,
-        max_output_tokens: summary_output_limit,
-    } = summary_route.unwrap_or_else(|| provider::CompactionRoute {
+    let summary_route = summary_route.unwrap_or_else(|| provider::CompactionRoute {
         provider: provider.clone(),
         provider_name: provider_name.clone(),
         model: model.clone(),
@@ -344,12 +346,10 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     });
     let semantic_summary = prepare_summary_stage(
         &request,
-        summary_provider,
-        &summary_provider_name,
-        &summary_model,
+        summary_route,
         profile.profile.limits,
         clock.clone(),
-        summary_output_limit,
+        &alternatives,
     )?;
     let web = web::prepare(
         &request,

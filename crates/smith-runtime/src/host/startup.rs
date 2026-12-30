@@ -54,6 +54,13 @@ pub async fn start_with_modules(
     reject_project_controlled_persistence(&config, &request.project_root)?;
     let persistence = config.persistence.enabled.value;
     let session_id = request.session_id.clone().unwrap_or_else(mint_session_id);
+    request
+        .runtime
+        .account_reports
+        .set_session(session_id.to_string());
+    if let Some(pool) = &request.runtime.credential_pool {
+        pool.reports.set_session(session_id.to_string());
+    }
     let host_clock: Arc<dyn Clock> = request
         .runtime
         .clock

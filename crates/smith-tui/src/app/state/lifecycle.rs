@@ -10,6 +10,7 @@ impl App {
             status: Status::new(model, project),
             module_status: Vec::new(),
             cache_miss_notices: false,
+            account_reports: Default::default(),
             hosted_search_notices: Default::default(),
             image_input_notices: Default::default(),
             composer: Composer::new(),

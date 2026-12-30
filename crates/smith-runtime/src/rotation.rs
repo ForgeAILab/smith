@@ -11,11 +11,8 @@
 //!
 //! [`PooledProvider`] checks reserves at request boundaries and handles
 //! pre-stream quota and credential failures before model fallback.
-//! The replay fence is deliberately coarse and deliberately safe: once the
-//! adapter has returned a stream, this type never replays, whatever the stream
-//! goes on to say. A stream that was accepted may already have produced output
-//! the user has seen, and re-running the turn underneath that is worse than
-//! reporting the failure.
+//! A first-frame plan rejection is still a refusal. Once any output has been
+//! accepted the stream can update account state but can never trigger replay.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,6 +37,7 @@ use smith_config::credential::{CredentialRef, CredentialResolver};
 use smith_host::rotation::{RotationDecision, RotationPolicy};
 
 use crate::pool::CredentialPool;
+mod plan;
 mod swap;
 pub use swap::{AccountReports, AccountSwitch};
 
@@ -294,6 +292,7 @@ impl ProviderCredentialSource for PoolCredentialSource {
 /// Applies the configured policy before replaying an exhausted request.
 #[derive(Debug)]
 pub struct PooledProvider {
+    plan: Option<Arc<plan::Plan>>,
     inner: Arc<dyn Provider>,
     // A refreshed credential can itself be rejected. Give the runtime its
     // one replay, then try the next login rather than skipping the pool.
@@ -313,6 +312,7 @@ impl PooledProvider {
     ) -> Self {
         Self {
             inner,
+            plan: None,
             renewal: Mutex::new(None),
             pool,
             policy,
@@ -398,6 +398,9 @@ impl Provider for PooledProvider {
         self.inner.pre_output_replay_safe(request)
     }
     fn describe(&self) -> Vec<ModelDescriptor> {
+        if self.plan.is_some() && !self.pool.read(CredentialPool::has_pool) {
+            return self.inner.describe();
+        }
         self.inner
             .describe()
             .into_iter()
@@ -409,6 +412,9 @@ impl Provider for PooledProvider {
     }
 
     fn capabilities(&self, model: &ModelId) -> Option<Capabilities> {
+        if self.plan.is_some() && !self.pool.read(CredentialPool::has_pool) {
+            return self.inner.capabilities(model);
+        }
         self.inner.capabilities(model).map(|mut capabilities| {
             disable_rotating_partition_cache(&mut capabilities);
             capabilities
@@ -425,19 +431,73 @@ impl Provider for PooledProvider {
         self.offer_threshold().await;
         self.ready().await?;
         loop {
+            let mut plan = match &self.plan {
+                Some(plan) => Some(self.plan_attempt(plan, &ctx).await),
+                None => None,
+            };
+            if let Some(plan) = &mut plan
+                && let Some(at) = plan.skipped()
+            {
+                if self.pool.read(CredentialPool::has_pool)
+                    && self.rotate(false, Some(plan)).await.is_ok()
+                {
+                    continue;
+                }
+                if plan.has_fallback() {
+                    plan.fallback().await;
+                    return Err(ProviderError::new(
+                        ProviderErrorKind::LimitExhausted,
+                        "plan is used up",
+                    )
+                    .limit_resets_at(at));
+                }
+                // No usable replacement (including a declined rotation). Probe
+                // the original login rather than trusting a stale memory.
+            }
             let attempt = self.inner.stream(request.clone(), ctx.clone()).await;
-            let error = match attempt {
-                // The adapter accepted a stream. From here the fence is
-                // absolute: whatever the stream reports, this attempt is the
-                // one the user gets.
-                Ok(stream) => return Ok(self.observe(stream)),
+            let mut error = match attempt {
+                // A compatible endpoint may answer with a single error frame
+                // and HTTP 200. Only inspect it before handing off the stream.
+                Ok(stream)
+                    if plan.is_some()
+                        && self.pool.read(CredentialPool::has_pool)
+                        && self.inner.pre_output_replay_safe(&request) =>
+                {
+                    let mut stream = Box::pin(stream.peekable());
+                    match stream.as_mut().peek().await {
+                        Some(ProviderStreamEvent::Error { error })
+                            if error.kind == ProviderErrorKind::LimitExhausted =>
+                        {
+                            error.clone()
+                        }
+                        _ => return Ok(self.observe(stream, plan)),
+                    }
+                }
+                Ok(stream) => return Ok(self.observe(stream, plan)),
                 Err(error) => error,
             };
 
             match error.kind {
                 ProviderErrorKind::LimitExhausted => {
+                    if let Some(plan) = &mut plan
+                        && (error.metadata.get("plan.exhausted").is_some()
+                            || error.message.contains("Your limit will reset at "))
+                    {
+                        plan.record(&mut error).await;
+                        if plan.skipped().is_none()
+                            && self.pool.read(CredentialPool::has_pool)
+                            && self.rotate(false, Some(plan)).await.is_ok()
+                        {
+                            continue;
+                        }
+                        plan.fallback().await;
+                        return Err(error);
+                    }
+                    if plan.is_some() && !self.pool.read(CredentialPool::has_pool) {
+                        return Err(error);
+                    }
                     self.record_exhaustion(&error);
-                    self.rotate(false).await?;
+                    self.rotate(false, None).await?;
                 }
                 // Leave renewable credentials to the runtime's bounded refresh.
                 // When no account remains keep Auth, not a synthetic quota error.
@@ -449,7 +509,7 @@ impl Provider for PooledProvider {
                             return Err(error);
                         }
                     }
-                    self.rotate(true).await.map_err(|_| error)?;
+                    self.rotate(true, None).await.map_err(|_| error)?;
                 }
                 _ => return Err(error),
             }
@@ -474,18 +534,25 @@ impl PooledProvider {
     /// Nothing here can replay. It exists so a snapshot reaches the pool (and
     /// so the surfaces have a meter to draw), and so a member that reports
     /// exhaustion mid-stream still enters cooldown for the *next* attempt.
-    fn observe(&self, mut inner: ProviderStream) -> ProviderStream {
+    fn observe(
+        &self,
+        mut inner: ProviderStream,
+        mut plan: Option<plan::Attempt>,
+    ) -> ProviderStream {
         let pool = self.pool.clone();
         let clock = Arc::clone(&self.clock);
         let position = pool.read(CredentialPool::active_position);
         Box::pin(stream! {
-            while let Some(event) = inner.next().await {
+            let mut progress = false;
+            while let Some(mut event) = inner.next().await {
+                if let Some(plan) = &mut plan { plan.observe(&mut event, progress).await; }
+                progress |= !matches!(event, ProviderStreamEvent::RateLimit { .. });
                 match &event {
                     ProviderStreamEvent::RateLimit { snapshot } => {
                         pool.write(|pool| pool.measure(position, snapshot.clone(),clock.now().as_millis()));
                     }
                     ProviderStreamEvent::Error { error }
-                        if error.kind == ProviderErrorKind::LimitExhausted =>
+                        if plan.is_none() && error.kind == ProviderErrorKind::LimitExhausted =>
                     {
                         let now_ms = clock.now().as_millis();
                         pool.write(|pool| pool.exhaust(position, error.limit_resets_at_ms, now_ms));

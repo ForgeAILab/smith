@@ -616,6 +616,7 @@ async fn jobs(
     let mut jobs = Vec::new();
     let mut reports = Vec::new();
     let mut public = false;
+    let accounts = smith_runtime::pool_state::ActiveAccounts::load(user_dir).await;
     for name in names
         .into_iter()
         .filter(|name| selected.is_none_or(|selected| selected == name))
@@ -636,6 +637,9 @@ async fn jobs(
                 failed: false,
                 metadata: None,
             });
+            continue;
+        }
+        if !explicit && accounts.spent(&provider, smith_client::time_display::now_ms()) {
             continue;
         }
         let resolved = if explicit {
@@ -972,6 +976,23 @@ base_url = "https://api.openai.com/v1"
             assert_eq!(reports.len(), 1);
             assert_eq!(reports[0].name, "builtin");
         }
+    }
+
+    #[tokio::test]
+    async fn background_listing_avoids_a_spent_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join(".smith");
+        configuration(
+            &user,
+            "https://example.test/v1",
+            "credential = \"authfile:key\"",
+        );
+        OwnerOnlyAuthFile::new(&user)
+            .store("key", &Secret::new("sample"))
+            .unwrap();
+        assert_eq!(jobs(&user, None, false).await.unwrap().0.len(), 1);
+        std::fs::write(user.join("accounts.json"),serde_json::json!({"plans":[{"provider":"xiaoge","login":"authfile:key","until_ms":smith_client::time_display::now_ms()+60_000}]}).to_string()).unwrap();
+        assert!(jobs(&user, None, false).await.unwrap().0.is_empty());
     }
 
     #[tokio::test]

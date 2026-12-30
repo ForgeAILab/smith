@@ -118,7 +118,8 @@ impl Tool for ViewImageTool {
                 .ok_or_else(|| RuntimeError::tool("`image` must be 8 lowercase hex characters"))?;
             id.to_owned()
         };
-        let effects = effects(&self.binding.endpoint, is_path);
+        let binding = self.selected().await;
+        let effects = effects(&binding.endpoint, is_path);
         let (permissions, resource) =
             effects.authorization_request("view_image", ctx.workspace.root());
         Ok(PreparedToolCall::new(
@@ -154,6 +155,15 @@ impl Tool for ViewImageTool {
 }
 
 impl ViewImageTool {
+    async fn selected(&self) -> VisionBinding {
+        if let Some(routes) = &self.binding.fallback
+            && let Some(binding) = routes.select(&self.binding).await
+        {
+            return binding;
+        }
+        self.binding.clone()
+    }
+
     async fn answer(
         &self,
         prepared: PreparedToolCall,
@@ -162,6 +172,17 @@ impl ViewImageTool {
         if ctx.should_stop() {
             return Err(RuntimeError::tool(
                 "vision call stopped before the request began",
+            ));
+        }
+        let binding = self.selected().await;
+        if prepared.effects()
+            != &effects(
+                &binding.endpoint,
+                prepared.arguments().get("path").is_some(),
+            )
+        {
+            return Err(RuntimeError::tool(
+                "vision route changed after approval; try again",
             ));
         }
         let arguments = prepared.into_arguments();
@@ -236,14 +257,14 @@ impl ViewImageTool {
             request_id,
             attempt_id,
         );
-        request.max_output_tokens = Some(self.binding.output_token_cap);
+        request.max_output_tokens = Some(binding.output_token_cap);
         request.output_char_limit = Some(ctx.output_limit);
         request.cancel = ctx.cancel.clone();
         request.deadline = ctx.deadline;
         request.clock = ctx.clock.clone();
         let executor = OneShotExecutor::Provider {
-            provider: self.binding.provider.clone(),
-            model: self.binding.model.clone(),
+            provider: binding.provider.clone(),
+            model: binding.model.clone(),
         };
         let answer = run_one_shot(&executor, request, &mut usage.delta)
             .await

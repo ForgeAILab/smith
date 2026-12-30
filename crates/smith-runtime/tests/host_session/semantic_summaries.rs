@@ -941,3 +941,94 @@ async fn a_failed_semantic_summary_preserves_the_structural_history_plan() {
 
     host.shutdown().await.expect("clean shutdown");
 }
+
+#[tokio::test]
+async fn spent_plan_covers_the_other_summary_model_until_reset() {
+    use smith_config::resolve::{AdvisorTarget, Source, Sourced};
+    use smith_runtime::cache_controller::IdleCompactionOutcome;
+    use smith_runtime::factory::VisionProfileRequest;
+    use smith_runtime::pool_state::ActiveAccounts;
+    let fixture = Fixture::with_config(&format!(r#"fallback_profile = "sol"
+{}
+[profiles.sol]
+provider = "backup"
+model = "spare"
+[providers.backup]
+kind = "fake"
+[models."backup/spare"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+[context.compaction]
+model = "local/glm-4.5-air"
+[models."local/glm-4.5-air"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+"#, CONFIG.replace("kind = \"fake\"", "kind = \"openai-compatible\"\nbase_url = \"https://api.z.ai/api/coding/paas/v4\"\ncredential = \"env:ZAI_KEY\"")));
+    let small = resolve(
+        &ResolveRequest::new(fixture.project.path())
+            .with_home_dir(fixture.home.path())
+            .with_advisor_route(Sourced::new(
+                AdvisorTarget::Model {
+                    provider: "local".into(),
+                    model: "glm-4.5-air".into(),
+                },
+                Source::built_in("test compaction"),
+            )),
+    )
+    .unwrap();
+    let make = |name, n| {
+        Arc::new(FakeProvider::new(
+            name,
+            Capabilities::basic_streaming(),
+            (0..n)
+                .map(|_| compaction_reply("backup answer", 100))
+                .collect(),
+        ))
+    };
+    let primary = make("example-model", 1);
+    let summary = make("glm-4.5-air", 1);
+    let backup = make("spare", 5);
+    let clock = agent_runtime_testkit::ManualClock::shared(0);
+    let mut request = fixture.request(HostSurface::Headless);
+    let state = fixture.home.path().join(".smith");
+    request.runtime.active_accounts = Some(ActiveAccounts::load(&state).await);
+    request.runtime.clock = Some(clock.clone());
+    request.runtime.provider = Some(primary.clone());
+    request.runtime.compaction_profile = Some(Box::new(VisionProfileRequest {
+        config: small.config,
+        catalog_sources: vec![],
+        provider: Some(summary.clone()),
+    }));
+    request
+        .runtime
+        .fallback_providers
+        .insert(("backup".into(), "spare".into()), backup.clone());
+    let host = start(request).await.unwrap();
+    // A different process discovers the plan limit after this host is built.
+    std::fs::write(
+        state.join("accounts.json"),
+        r#"{"plans":[{"provider":"local","login":"env:ZAI_KEY","until_ms":60000}]}"#,
+    )
+    .unwrap();
+    for _ in 0..4 {
+        host.session().run(UserInput::text("hello")).await.unwrap();
+    }
+    assert_eq!(
+        host.compact().await.unwrap(),
+        IdleCompactionOutcome::Completed
+    );
+    assert!(primary.requests().is_empty());
+    assert!(summary.requests().is_empty());
+    assert_eq!(backup.requests().len(), 5);
+    assert_eq!(backup.requests()[4].model.as_str(), "spare");
+    assert_eq!(host.runtime().account_reports.take_notices().len(), 1);
+    clock.advance(60_000);
+    host.session()
+        .run(UserInput::text("hello again"))
+        .await
+        .unwrap();
+    assert_eq!(primary.requests().len(), 1);
+    host.shutdown().await.unwrap();
+}

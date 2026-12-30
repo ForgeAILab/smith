@@ -301,6 +301,32 @@ async fn a_request_timeout_response_is_a_retryable_timeout() {
 }
 
 #[tokio::test]
+async fn plan_codes_override_http_status_but_short_throttles_still_retry() {
+    for (status, body) in [
+        (
+            "429 Too Many Requests",
+            r#"{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-29 20:13:53"}}"#,
+        ),
+        ("500 Internal Server Error", r#"{"error":{"code":1309}}"#),
+        ("401 Unauthorized", r#"{"error":{"code":"1310"}}"#),
+        ("400 Bad Request", r#"{"error":{"code":1113}}"#),
+    ] {
+        let err = classify_with_body(status, &[("retry-after", "2")], body).await;
+        assert_eq!(err.kind, ProviderErrorKind::LimitExhausted);
+        assert!(!err.retryable);
+        assert_eq!(err.retry_after_ms, None);
+    }
+    let err = classify_with_body(
+        "429 Too Many Requests",
+        &[],
+        r#"{"error":{"code":"1302","message":"Rate limit reached for requests"}}"#,
+    )
+    .await;
+    assert_eq!(err.kind, ProviderErrorKind::RateLimited);
+    assert!(err.retryable);
+}
+
+#[tokio::test]
 async fn a_rate_limited_response_honors_retry_after() {
     let err = classify("429 Too Many Requests", &[("retry-after", "7")]).await;
     assert_eq!(err.kind, ProviderErrorKind::RateLimited);
@@ -831,4 +857,110 @@ async fn module_http_refuses_redirects_and_oversized_requests_before_sending() {
         client.request(oversized).await.unwrap_err().kind,
         ProviderErrorKind::BadRequest
     );
+}
+
+/// Keep the provider's configured origin for time interpretation, but inject
+/// the real OpenAI adapter with a loopback transport destination only.
+#[tokio::test]
+async fn plan_reset_is_persisted_from_http_and_streamed_rejections() {
+    use agent_runtime::provider::openai::{OpenAiConfig, OpenAiProvider};
+    use agent_runtime_core::approval::AllowAll;
+    use agent_runtime_core::content::UserInput;
+    use agent_runtime_testkit::ManualClock;
+    use smith_config::resolve::{ResolveRequest, resolve};
+    use smith_runtime::factory::{HostSurface, RuntimeRequest};
+    use smith_runtime::host::{HostSessionRequest, start};
+    use smith_runtime::pool_state::ActiveAccounts;
+    use std::sync::Arc;
+    const AT: u64 = 1_798_546_433_000;
+    const BODY: &str = r#"{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-29 20:13:53"}}"#;
+    for status in ["429 Too Many Requests", "200 OK"] {
+        let server = stub(move |_, mut socket| async move {
+            if status.starts_with("200") {
+                respond(
+                    &mut socket,
+                    status,
+                    &[("content-type", "text/event-stream")],
+                    &format!("data: {BODY}\n\n"),
+                )
+                .await;
+            } else {
+                respond(&mut socket, status, &[], BODY).await;
+            }
+        })
+        .await;
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let state = home.path().join(".smith");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::write(
+            state.join("config.toml"),
+            r#"
+default_profile = "work"
+fallback_profile = "sol"
+[profiles.work]
+provider = "zai"
+model = "primary"
+[profiles.sol]
+provider = "backup"
+model = "second"
+[providers.zai]
+kind = "openai-compatible"
+base_url = "https://api.z.ai/api/coding/paas/v4"
+credential = "env:LOCAL_KEY"
+[providers.backup]
+kind = "fake"
+[models."zai/primary"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+[models."backup/second"]
+context_tokens = 128000
+max_input_tokens = 124000
+max_output_tokens = 4096
+[persistence]
+enabled = false
+"#,
+        )
+        .unwrap();
+        let config = resolve(&ResolveRequest::new(project.path()).with_home_dir(home.path()))
+            .unwrap()
+            .config;
+        let mut request = RuntimeRequest::new(config, HostSurface::Headless);
+        request.active_accounts = Some(ActiveAccounts::load(&state).await);
+        request.approval = Some(Arc::new(AllowAll));
+        request.workspace = Some(Arc::new(
+            smith_host::ProjectWorkspace::new(project.path()).unwrap(),
+        ));
+        request.clock = Some(ManualClock::shared(AT - 60_000));
+        request.provider = Some(Arc::new(OpenAiProvider::new(
+            transport(TransportConfig::default()),
+            OpenAiConfig::new(format!("http://{}/v1", server.addr), "primary"),
+        )));
+        let host = start(HostSessionRequest::new(request, project.path()))
+            .await
+            .unwrap();
+        within(
+            "plan fallback",
+            host.session().run(UserInput::text("hello")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ActiveAccounts::load(&state)
+                .await
+                .used_until("zai", "env:LOCAL_KEY", AT - 1),
+            Some(AT),
+            "{status}"
+        );
+        assert!(
+            host.runtime()
+                .account_reports
+                .take_notices()
+                .iter()
+                .any(|line| line.ends_with("Continuing with sol."))
+        );
+        host.shutdown().await.unwrap();
+        server.served.await.unwrap();
+    }
 }

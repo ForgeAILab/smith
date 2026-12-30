@@ -8,6 +8,23 @@ use smith_runtime::client::{BudgetCategory, SmithEvent, SmithEventKind};
 
 use crate::format::compact_tokens;
 
+/// Don't repeat the generic fallback line for a remembered plan switch.
+pub fn account_fallback_notice(
+    event: &SmithEventKind,
+    reports: &smith_runtime::rotation::AccountReports,
+) -> Option<String> {
+    if let SmithEventKind::ModelFallback {
+        from_provider,
+        reason: smith_runtime::client::ModelFallbackReason::QuotaExhausted,
+        ..
+    } = event
+        && reports.take_plan_switch(from_provider)
+    {
+        return None;
+    }
+    model_fallback_notice(event)
+}
+
 /// The same fallback decision text for interactive, replay, and headless output.
 pub fn model_fallback_notice(event: &SmithEventKind) -> Option<String> {
     let SmithEventKind::ModelFallback {

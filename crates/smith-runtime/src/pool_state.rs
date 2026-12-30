@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use agent_runtime_core::error::{ErrorKind, RuntimeError};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::private_storage::{ensure_private_directory, read_private, write_private_atomically};
 
@@ -31,6 +32,30 @@ struct AccountsFile {
     active: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     swaps: BTreeMap<String, Swap>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plans: Vec<Spent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Spent {
+    provider: String,
+    login: String,
+    until_ms: u64,
+    #[serde(default)]
+    marks: Vec<String>,
+}
+
+/// Stable identity for a key with no credential reference. Never use the key
+/// itself as a map key, account label or persistence value.
+pub fn inline_login(secret: &agent_runtime_core::store::Secret) -> String {
+    format!(
+        "inline:{}",
+        agent_runtime::registry::hex_digest(&Sha256::digest(secret.expose()))
+    )
+}
+
+fn live(until: u64, now: u64) -> bool {
+    until > now && until - now <= 8 * 86_400_000
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +80,7 @@ impl Default for AccountsFile {
             revision: current_revision(),
             active: BTreeMap::new(),
             swaps: BTreeMap::new(),
+            plans: Vec::new(),
         }
     }
 }
@@ -197,6 +223,132 @@ impl ActiveAccounts {
         latest.save().await
     }
 
+    /// True when the login the route would start on has a live plan record.
+    pub fn spent(&self, provider: &smith_config::resolve::ResolvedProvider, now: u64) -> bool {
+        self.login_reset(provider, now, false).is_some()
+    }
+
+    pub(crate) fn login_reset(
+        &self,
+        provider: &smith_config::resolve::ResolvedProvider,
+        now: u64,
+        rotate: bool,
+    ) -> Option<(String, u64)> {
+        let name = &provider.name.value;
+        if !self.file.plans.iter().any(|p| p.provider == *name) {
+            return None;
+        }
+        let pool = crate::pool::CredentialPool::configured(provider, Some(self), now);
+        if rotate
+            && !pool.pinned
+            && pool.mode != crate::pool::RotationMode::Off
+            && pool.eligible_others(now).iter().any(|m| {
+                self.used_until(name, &pool.members()[m.position].reference, now)
+                    .is_none()
+            })
+        {
+            return None;
+        }
+        let login = provider
+            .api_key
+            .as_ref()
+            .map(|k| inline_login(&k.value))
+            .or_else(|| pool.active().map(|m| m.reference.clone()))?;
+        let at = self.used_until(name, &login, now)?;
+        Some((login, at))
+    }
+
+    /// A known plan reset, independent of the selected model and pool order.
+    pub fn used_until(&self, provider: &str, login: &str, now: u64) -> Option<u64> {
+        self.file
+            .plans
+            .iter()
+            .find(|p| p.provider == provider && p.login == login && live(p.until_ms, now))
+            .map(|p| p.until_ms)
+    }
+
+    // Never write a stale snapshot over another process's choice or swap.
+    async fn edit_plans(
+        &self,
+        now: u64,
+        edit: impl FnOnce(&mut Vec<Spent>) -> bool,
+    ) -> Result<bool, RuntimeError> {
+        let _lock = self.lock().await?;
+        let mut latest = self.reload().await;
+        let plans = &mut latest.file.plans;
+        plans.retain(|p| live(p.until_ms, now));
+        if !edit(plans) {
+            return Ok(false);
+        }
+        latest.save().await?;
+        Ok(true)
+    }
+
+    pub(crate) async fn set_reset(
+        &self,
+        provider: &str,
+        login: &str,
+        reset: Option<u64>,
+        now: u64,
+    ) -> Result<(), RuntimeError> {
+        self.edit_plans(now, |plans| {
+            let current = plans
+                .iter()
+                .position(|p| p.provider == provider && p.login == login);
+            if let Some(until_ms) = reset.filter(|&at| live(at, now)) {
+                if let Some(i) = current {
+                    plans[i].until_ms = until_ms;
+                } else {
+                    plans.push(Spent {
+                        provider: provider.into(),
+                        login: login.into(),
+                        until_ms,
+                        marks: Vec::new(),
+                    });
+                }
+            } else if let Some(i) = current {
+                plans.swap_remove(i);
+            } else {
+                return false;
+            }
+            true
+        })
+        .await
+        .map(|_| ())
+    }
+
+    // Notice and explicit-probe claims must survive `--resume` too. Keep only
+    // opaque, bounded session tags for the lifetime of the limit.
+    pub(crate) async fn claim(
+        &self,
+        provider: &str,
+        login: &str,
+        now: u64,
+        session: &str,
+        action: &str,
+    ) -> bool {
+        let hash = Sha256::digest(format!("{session}\0{action}"));
+        let tag = agent_runtime::registry::hex_digest(&hash[..12]);
+        self.edit_plans(now, |plans| {
+            let Some(plan) = plans
+                .iter_mut()
+                .find(|p| p.provider == provider && p.login == login)
+            else {
+                return false;
+            };
+            if plan.marks.contains(&tag) {
+                return false;
+            }
+            if plan.marks.len() >= 256 {
+                plan.marks.remove(0);
+            }
+            plan.marks.push(tag);
+            true
+        })
+        .await
+        .unwrap_or(true)
+    }
+
     /// Writes the remembered accounts, owner-only and atomically.
     ///
     /// A store built by [`ActiveAccounts::ephemeral`] writes nothing.
@@ -214,6 +366,11 @@ impl ActiveAccounts {
                 format!("the remembered accounts could not be encoded: {error}"),
             )
         })?;
+        if bytes.len() > MAX_ACCOUNTS_BYTES {
+            return Err(RuntimeError::config(
+                "remembered accounts exceed the file size limit",
+            ));
+        }
         write_private_atomically(&self.path, &bytes).await
     }
 }
@@ -221,6 +378,36 @@ impl ActiveAccounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn plan_survives_resume_but_not_a_key_change_reset_or_success() {
+        use agent_runtime_core::store::Secret;
+        let dir = tempfile::tempdir().unwrap();
+        let state = ActiveAccounts::load(dir.path()).await;
+        let login = inline_login(&Secret::new("my-private-key"));
+        let mut other = state.clone();
+        other.choose("other", "env:SECOND").await.unwrap();
+        state.set_reset("zai", &login, Some(100), 10).await.unwrap();
+        assert!(state.claim("zai", &login, 10, "session", "notice").await);
+        let resumed = state.reload().await;
+        assert!(!resumed.claim("zai", &login, 10, "session", "notice").await);
+        assert!(resumed.claim("zai", &login, 10, "other", "notice").await);
+        assert_eq!(resumed.active("other"), Some("env:SECOND"));
+        assert_eq!(resumed.used_until("zai", &login, 99), Some(100));
+        assert_eq!(resumed.used_until("zai", &login, 100), None);
+        assert_eq!(resumed.used_until("other", &login, 99), None);
+        assert_eq!(
+            resumed.used_until("zai", &inline_login(&Secret::new("new")), 99),
+            None
+        );
+        assert!(
+            !std::fs::read_to_string(&resumed.path)
+                .unwrap()
+                .contains("my-private-key")
+        );
+        state.set_reset("zai", &login, None, 99).await.unwrap();
+        assert_eq!(state.reload().await.used_until("zai", &login, 99), None);
+    }
 
     fn pool() -> Vec<String> {
         vec![

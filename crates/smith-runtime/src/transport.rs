@@ -281,7 +281,8 @@ impl ReqwestTransport {
             // provider documents. Anything else is dropped exactly as it was
             // before this path read anything at all.
             let secrets = sent_secrets(&request.headers, &url_secrets);
-            if let Some(detail) = error_detail(&mut response, deadline, &secrets).await {
+            let error = response_error(&mut response, deadline).await;
+            if let Some(detail) = error.as_ref().and_then(|e| error_detail(e, &secrets)) {
                 // The same composition the Gemini adapter uses upstream: the
                 // fixed message bounds what this transport asserts, and the
                 // provider's own reason makes the rejection one a reader can
@@ -296,6 +297,18 @@ impl ReqwestTransport {
                 detail = err.metadata.get(DETAIL_KEY).map(|value| value.to_string()),
                 "the provider rejected the request"
             );
+            // Inspect the structured code, not the rendered (possibly redacted)
+            // reason. A spent plan overrides even an auth or server status.
+            if let Some(code) = error.as_ref().and_then(|e| e.get("code"))
+                && (matches!(code.as_str(), Some("1308" | "1309" | "1310" | "1113"))
+                    || matches!(code.as_u64(), Some(1308 | 1309 | 1310 | 1113)))
+            {
+                err.metadata.insert("plan.exhausted", true);
+                err.kind = ProviderErrorKind::LimitExhausted;
+                err.retryable = false;
+                err.retry_after_ms = None;
+                return Err(err);
+            }
             return Err(exhaustion_aware(err, status.as_u16(), &observed));
         }
 
@@ -671,11 +684,10 @@ fn header_map(headers: &[(String, String)], endpoint: &str) -> Result<HeaderMap,
 /// adds a symbolic `status` such as `INVALID_ARGUMENT`. The echoed request that
 /// motivated dropping these bodies lives in neither field, and an unparseable
 /// or unrecognized body yields `None` rather than a raw excerpt.
-async fn error_detail(
+async fn response_error(
     response: &mut reqwest::Response,
     deadline: Instant,
-    secrets: &[String],
-) -> Option<String> {
+) -> Option<serde_json::Value> {
     let mut body = Vec::new();
     loop {
         let chunk = tokio::time::timeout_at(deadline, response.chunk()).await;
@@ -693,7 +705,7 @@ async fn error_detail(
             Ok(Err(_)) | Err(_) => return None,
         }
     }
-    detail_from_body(&body, secrets)
+    error_object(&body)
 }
 
 /// Every value this request carried that must not come back out.
@@ -745,8 +757,7 @@ fn url_secrets(url: &Url) -> Vec<String> {
 /// Gemini Interactions answers a rejected streaming request with an SSE
 /// `error` frame, not a bare JSON document. The symbolic label is `status`,
 /// or a string `code` where the provider sends no status.
-fn detail_from_body(body: &[u8], secrets: &[String]) -> Option<String> {
-    let error = error_object(body)?;
+fn error_detail(error: &serde_json::Value, secrets: &[String]) -> Option<String> {
     let message = error.get("message").and_then(serde_json::Value::as_str);
     let status = error
         .get("status")
@@ -799,6 +810,11 @@ fn truncate_chars(value: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn detail_from_body(body: &[u8], secrets: &[String]) -> Option<String> {
+        error_detail(&error_object(body)?, secrets)
+    }
+
     #[tokio::test]
     async fn image_request_limit_checks_the_whole_wire_body_before_sending() {
         let transport = ReqwestTransport::new(TransportConfig::default())

@@ -70,6 +70,7 @@ impl AdvisorExecution {
 /// Frozen reviewer binding derived through the factory's ordinary preparation path.
 #[derive(Debug)]
 pub struct AdvisorRoute {
+    pub(crate) alternatives: Option<crate::factory::Auxiliary>,
     /// Uses the same execution choice as main and child turns.
     pub(crate) execution: AdvisorExecution,
     /// Constructed provider retained for accounting and capability queries.
@@ -228,10 +229,19 @@ impl AdvisorRoute {
             }
         }
         let system = Message::system(prompt);
-        let input_budget =
-            ContextBudget::from_limits(&self.model_profile.limits, &self.context_policy)
-                .input_budget
-                .saturating_sub(self.context_policy.max_estimated_slack.unwrap_or(0));
+        let alternative = match &self.alternatives {
+            Some(routes) if matches!(self.execution, AdvisorExecution::Provider(_)) => {
+                routes.select(false).await
+            }
+            _ => None,
+        };
+        let (profile, policy) = alternative
+            .map_or((&self.model_profile, &self.context_policy), |r| {
+                (&r.policy.model_profile, &r.policy.context_policy)
+            });
+        let input_budget = ContextBudget::from_limits(&profile.limits, policy)
+            .input_budget
+            .saturating_sub(policy.max_estimated_slack.unwrap_or(0));
         let sizer = CharRatioSizer::new();
         let transcript = match render_transcript_with_observations(
             history,
@@ -255,8 +265,8 @@ impl AdvisorRoute {
                 plan.backend(std::path::PathBuf::from(ctx.workspace.root()), false),
             ),
             AdvisorExecution::Provider(provider) => OneShotExecutor::Provider {
-                provider: provider.clone(),
-                model: self.model.clone(),
+                provider: alternative.map_or(provider, |r| &r.provider).clone(),
+                model: alternative.map_or(&self.model, |r| &r.policy.model).clone(),
             },
         };
         let mut request = OneShotRequest::new(
@@ -266,8 +276,15 @@ impl AdvisorRoute {
             request_id,
             attempt_id,
         );
-        request.max_output_tokens = Some(self.output_budget.request_tokens);
-        request.reasoning = self.reasoning.request_config();
+        request.max_output_tokens = Some(
+            alternative
+                .and_then(|r| r.policy.max_output_tokens)
+                .unwrap_or(self.output_budget.request_tokens)
+                .min(profile.limits.max_output_tokens),
+        );
+        request.reasoning = alternative
+            .map_or(&self.reasoning, |r| &r.policy.reasoning)
+            .request_config();
         request.output_char_limit = Some(ctx.output_limit);
         request.cancel = ctx.cancel.clone();
         request.deadline = ctx.deadline;
@@ -516,6 +533,7 @@ mod tests {
 
     fn route(provider: Arc<dyn Provider>) -> AdvisorRoute {
         AdvisorRoute {
+            alternatives: None,
             execution: AdvisorExecution::Provider(provider.clone()),
             provider,
             provider_name: "fake".to_owned(),

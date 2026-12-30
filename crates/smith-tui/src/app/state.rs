@@ -819,6 +819,8 @@ pub struct App {
     pub(crate) module_status: Vec<ModuleStatusItem>,
     /// Whether significant local cache-miss notices are enabled.
     pub cache_miss_notices: bool,
+    /// Shared session account notices, including plan fallback deduplication.
+    pub account_reports: smith_runtime::rotation::AccountReports,
     /// Account-disabled hosted-search notices retained across rebuilds.
     pub hosted_search_notices: smith_client::notice::HostedSearchNotices,
     /// Missing image-input metadata notices already shown for this session.

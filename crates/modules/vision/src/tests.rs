@@ -135,6 +135,7 @@ fn context() -> ModuleContext {
         image_capable_profiles: Vec::new(),
         main_model_accepts_images: false,
         vision: Some(VisionBinding {
+            fallback: None,
             provider: Arc::new(agent_runtime::provider::fake::FakeProvider::text_reply(
                 "answer",
             )),

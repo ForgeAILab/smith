@@ -768,3 +768,51 @@ async fn missing_or_broken_advisor_route_fails_startup() {
 #[cfg(unix)]
 #[path = "advisor/installed_agent.rs"]
 mod installed_agent;
+
+#[tokio::test]
+async fn spent_plan_skips_the_advisor_login() {
+    let config = CONFIG.replace(
+        "[providers.reviewer]\nkind = \"fake\"",
+        r#"[providers.reviewer]
+kind="openai-compatible"
+base_url="https://api.z.ai/api/coding/paas/v4"
+credential="env:KEY"
+[profiles.work.fallback]
+models=[{provider="local",model="spare"}]
+[models."local/spare"]
+context_tokens=32000
+max_input_tokens=30000
+max_output_tokens=512"#,
+    );
+    let fixture = Fixture::new(&config);
+    let main = Arc::new(FakeProvider::new(
+        "worker",
+        Capabilities::basic_streaming(),
+        vec![
+            step("ask", "advisor", "{}"),
+            ScriptedStream::new(stop_events("done")),
+        ],
+    ));
+    let advisor = advisor_provider(stop_events("wrong"));
+    let backup = Arc::new(FakeProvider::text_reply("review"));
+    let mut request = fixture.request(HostSurface::Headless, main, advisor.clone());
+    request.clock = Some(agent_runtime_testkit::ManualClock::shared(0));
+    request.active_accounts =
+        Some(smith_runtime::pool_state::ActiveAccounts::load(fixture.home.path()).await);
+    request
+        .fallback_providers
+        .insert(("local".into(), "spare".into()), backup.clone());
+    let host = start(HostSessionRequest::new(request, fixture.project.path()))
+        .await
+        .unwrap();
+    std::fs::write(
+        fixture.home.path().join("accounts.json"),
+        r#"{"plans":[{"provider":"reviewer","login":"env:KEY","until_ms":60000}]}"#,
+    )
+    .unwrap();
+    host.session().run(UserInput::text("review")).await.unwrap();
+    assert!(advisor.requests().is_empty());
+    assert_eq!(backup.requests().len(), 1);
+    assert_eq!(backup.requests()[0].model.as_str(), "spare");
+    host.shutdown().await.unwrap();
+}

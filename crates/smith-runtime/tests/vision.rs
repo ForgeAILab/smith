@@ -824,3 +824,60 @@ async fn unset_vision_hint_reaches_requests_stably_and_respects_opt_out_and_post
         host.shutdown().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn spent_plan_selects_an_image_capable_alternative_before_approval() {
+    let fixture = Fixture::new(&CONFIG.replace(
+        "[providers.camera]",
+        r#"[profiles.work.fallback]
+models=[{provider="spare",model="eyes"}]
+[providers.spare]
+kind="openai-compatible"
+base_url="https://spare.example/v1"
+[models."spare/eyes"]
+context_tokens=32000
+max_input_tokens=30000
+max_output_tokens=2048
+input_modalities=["text","image"]
+[providers.camera]
+credential="env:CAMERA""#,
+    ));
+    std::fs::write(fixture.project.path().join("mockup.png"), png()).unwrap();
+    let vision = vision_provider();
+    let backup = vision_provider();
+    let main = provider(
+        "worker",
+        vec![
+            activate(&["tool:view_image"]),
+            step(
+                "view",
+                "view_image",
+                json!({"path":"mockup.png","question":"Where is Save?"}),
+            ),
+            ScriptedStream::new(stop_events("done")),
+        ],
+    );
+    let mut request = fixture.request("worker", main, vision.clone());
+    request.config = resolve(&fixture.resolution()).unwrap().config;
+    request.clock = Some(agent_runtime_testkit::ManualClock::shared(0));
+    request.active_accounts =
+        Some(smith_runtime::pool_state::ActiveAccounts::load(fixture.home.path()).await);
+    request
+        .fallback_providers
+        .insert(("spare".into(), "eyes".into()), backup.clone());
+    let host = start(HostSessionRequest::new(request, fixture.project.path()))
+        .await
+        .unwrap();
+    std::fs::write(
+        fixture.home.path().join("accounts.json"),
+        r#"{"plans":[{"provider":"camera","login":"env:CAMERA","until_ms":60000}]}"#,
+    )
+    .unwrap();
+    host.session()
+        .run(UserInput::text("inspect"))
+        .await
+        .unwrap();
+    assert!(vision.requests().is_empty());
+    assert_eq!(backup.requests().len(), 1);
+    host.shutdown().await.unwrap();
+}

@@ -224,7 +224,19 @@ async fn start_host_with_modules(
         prepared = prepare_with_catalog(selection, Some(active_catalog))?;
     }
     let project = prepared.project;
-    let resolution = prepared.resolution;
+    let mut resolution = prepared.resolution;
+    let accounts = ActiveAccounts::load(&resolution.layout.user_dir).await;
+    if selection.model.is_some()
+        && accounts.spent(
+            &resolution.config.provider,
+            smith_client::time_display::now_ms(),
+        )
+    {
+        let mut request =
+            resolution_request_with_catalog(selection, Some(prepared.catalog.clone()))?;
+        request.exhausted_selection = true;
+        resolution = resolve(&request).map_err(|error| anyhow::anyhow!("{error}"))?;
+    }
     let cache_miss_notices = resolution.cache_miss_notices.value;
     let web_search = (
         resolution.config.web.search.mode.value,
@@ -442,7 +454,9 @@ async fn start_host_with_modules(
             headless_approval = Some(approval);
         }
     }
-    let accounts = ActiveAccounts::load(&resolution.layout.user_dir).await;
+    runtime
+        .account_reports
+        .reporting(smith_client::time_display::local_timestamp);
     // Fallback models on another pooled provider start on that provider's
     // remembered account too.
     runtime.active_accounts = Some(accounts.clone());

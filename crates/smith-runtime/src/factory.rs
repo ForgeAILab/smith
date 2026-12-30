@@ -184,6 +184,7 @@ mod resolve;
 mod skill_activation;
 mod web;
 
+pub(crate) use fallback::Auxiliary;
 pub use fallback::ModelFallbackPolicy;
 pub use web::WebSearchSession;
 

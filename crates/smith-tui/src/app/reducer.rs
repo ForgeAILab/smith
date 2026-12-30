@@ -367,7 +367,12 @@ impl App {
         {
             self.transcript.bind_shell_shortcut(*echo, call.as_str());
         }
-        self.conversation().apply(&envelope.payload);
+        if !matches!(&envelope.payload, RuntimeEvent::ModelFallback {
+            from_provider, reason: smith_runtime::client::ModelFallbackReason::QuotaExhausted, ..
+        } if self.account_reports.take_plan_switch(from_provider))
+        {
+            self.conversation().apply(&envelope.payload);
+        }
         if self.is_busy()
             && envelope.turn.as_ref() == self.live_turn.active_turn.as_ref()
             && self.transcript.append_revision() != revision

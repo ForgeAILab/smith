@@ -245,6 +245,7 @@ pub struct SemanticSummaryRuntimePolicy {
 
 /// Provider/model adapter used only by the semantic-summary hook.
 pub struct SmithProviderSummaryModel {
+    pub(crate) alternatives: Option<crate::factory::Auxiliary>,
     instructions: Arc<SummaryInstructions>,
     provider: Arc<dyn Provider>,
     provider_name: String,
@@ -283,6 +284,7 @@ impl SmithProviderSummaryModel {
              {max_output_tokens}\n{timeout_ms}\n{SUMMARY_INSTRUCTION}"
         ));
         Ok(Self {
+            alternatives: None,
             instructions: Arc::new(SummaryInstructions::default()),
             provider,
             provider_name,
@@ -362,9 +364,22 @@ impl SummaryModel for SmithProviderSummaryModel {
         call.output_char_limit = Some(request.max_output_chars.saturating_add(1));
         call.deadline = Deadline::after(self.clock.as_ref(), self.timeout_ms);
         call.clock = self.clock.clone();
-        let executor = OneShotExecutor::Provider {
-            provider: self.provider.clone(),
-            model: self.model.clone(),
+        let executor = if let Some(routes) = &self.alternatives
+            && let Some(route) = routes.select(false).await
+        {
+            call.max_output_tokens = Some(
+                self.max_output_tokens
+                    .min(route.policy.model_profile.limits.max_output_tokens),
+            );
+            OneShotExecutor::Provider {
+                provider: route.provider.clone(),
+                model: route.policy.model.clone(),
+            }
+        } else {
+            OneShotExecutor::Provider {
+                provider: self.provider.clone(),
+                model: self.model.clone(),
+            }
         };
         let mut usage = UsageDelta::new();
         let answer =

@@ -566,3 +566,66 @@ credential = "authfile:chatgpt"
     assert_eq!(parent.reasoning_effort.as_deref(), Some("ultra"));
     assert_eq!(parent.effort.as_deref(), Some("persistent"));
 }
+
+#[test]
+fn shared_fallback_keeps_its_controls_after_palette_and_cli_selections() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir(project.path().join(".smith")).unwrap();
+    std::fs::write(
+        project.path().join(".smith/config.toml"),
+        r#"
+fallback_profile = "spare"
+[profiles.work]
+provider = "local"
+model = "original"
+[profiles.spare]
+provider = "other"
+model = "backup"
+context_window = "large"
+[profiles.spare.reasoning]
+effort = "low"
+[providers.local]
+kind = "fake"
+[providers.other]
+kind = "fake"
+"#,
+    )
+    .unwrap();
+    let mut selection = Selection {
+        profile: Some("work".into()),
+        effort: Some("high".into()),
+        context_window_flag: Some("60k".into()),
+        ..Default::default()
+    };
+    let check = |selection: &Selection, model: &str, effort: &str, window: &str| {
+        let mut request = ResolveRequest::new(project.path())
+            .with_home_dir(home.path())
+            .with_cli(selection.overrides())
+            .with_session(selection.session_overrides());
+        // A selected model only has a fallback when its login is spent.
+        request.exhausted_selection = selection.model.is_some();
+        let config = resolve(&request).unwrap().config;
+        assert_eq!(config.model.value, model);
+        assert_eq!(config.reasoning.effort.unwrap().value, effort);
+        assert_eq!(config.context_window.unwrap().value, window);
+        let backup = &config.fallback.models[0].config;
+        assert_eq!(backup.provider.name.value, "other");
+        assert_eq!(backup.model.value, "backup");
+        assert_eq!(backup.reasoning.effort.as_ref().unwrap().value, "low");
+        assert_eq!(backup.context_window.as_ref().unwrap().value, "large");
+    };
+    check(&selection, "original", "high", "60k");
+    let mut resume = None;
+    for command in [
+        SelectionCommand::Model {
+            provider: Some("local".into()),
+            model: "manual".into(),
+        },
+        SelectionCommand::Effort(Some("medium".into())),
+        SelectionCommand::ContextWindow(Some("32k".into())),
+    ] {
+        apply_palette_command(&mut selection, &mut resume, "session".into(), command);
+    }
+    check(&selection, "manual", "medium", "32k");
+}

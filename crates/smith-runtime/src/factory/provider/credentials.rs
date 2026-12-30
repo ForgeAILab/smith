@@ -214,6 +214,7 @@ pub(in crate::factory) fn inherit_accounts(
     parent: &RuntimeRequest,
     child: &mut RuntimeRequest,
 ) -> Result<(), FactoryError> {
+    child.clock = parent.clock.clone();
     child.active_accounts = parent.active_accounts.clone();
     child.account_reports = parent.account_reports.clone();
     if child.config.provider.name.value == parent.config.provider.name.value
@@ -242,8 +243,22 @@ pub(super) fn apply_credential_pool(
     pool: Option<SharedPool>,
 ) -> Arc<dyn Provider> {
     // A single reserved login still needs request-boundary checks.
-    let Some(pool) = pool else {
-        return provider;
+    let pool = match pool {
+        Some(pool) => pool,
+        None if request.active_accounts.is_some()
+            && request.config.provider.kind.value == KIND_OPENAI_COMPATIBLE
+            && (request.config.provider.api_key.is_some()
+                || request.config.provider.credential().is_some()) =>
+        {
+            let mut pool = SharedPool::new(CredentialPool::configured(
+                &request.config.provider,
+                None,
+                0,
+            ));
+            pool.reports = request.account_reports.clone();
+            pool
+        }
+        None => return provider,
     };
     pool.write(|p| p.cold_after_ms = request.config.context.cache.inactivity_limit_ms.value);
     // No surface to ask means declining, which `HeadlessRotation` does while
@@ -252,15 +267,18 @@ pub(super) fn apply_credential_pool(
         .rotation
         .clone()
         .unwrap_or_else(|| Arc::new(HeadlessRotation::new()) as Arc<dyn RotationPolicy>);
-    Arc::new(PooledProvider::new(
-        provider,
-        pool,
-        policy,
-        request
-            .clock
-            .clone()
-            .unwrap_or_else(|| Arc::new(SystemClock) as Arc<dyn Clock>),
-    )) as Arc<dyn Provider>
+    Arc::new(
+        PooledProvider::new(
+            provider,
+            pool,
+            policy,
+            request
+                .clock
+                .clone()
+                .unwrap_or_else(|| Arc::new(SystemClock) as Arc<dyn Clock>),
+        )
+        .with_plan(request),
+    ) as Arc<dyn Provider>
 }
 
 /// Parses every declared pool member's reference, resolving none of them.

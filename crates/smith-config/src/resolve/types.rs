@@ -93,6 +93,8 @@ pub struct ResolveRequest {
     /// The process environment, injected rather than read, so that tests never
     /// mutate process-wide state.
     pub env: BTreeMap<String, String>,
+    /// Permit the configured alternatives for a remembered spent model selection.
+    pub exhausted_selection: bool,
     /// Values from parsed command-line flags.
     pub cli: Overrides,
     /// Values set explicitly for this session.
@@ -356,6 +358,8 @@ pub struct ResolvedModelFallback {
     pub models: Vec<ResolvedFallbackModel>,
     /// Startup budget for the primary and entries without an override.
     pub first_response_timeout_ms: Option<Sourced<u64>>,
+    /// An optional shared profile could not be resolved; report at startup.
+    pub warning: Option<String>,
     /// Why a declared chain is inactive for an exact selection.
     pub inactive_reason: Option<String>,
 }
@@ -363,6 +367,8 @@ pub struct ResolvedModelFallback {
 /// One resolved alternative, retaining the profile's policy and authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedFallbackModel {
+    /// Display name of a shared fallback, without adopting its authority.
+    pub profile: Option<String>,
     /// Complete model-bound configuration; nested fallback is disabled.
     pub config: Box<ResolvedConfig>,
     /// Effective candidate startup budget.

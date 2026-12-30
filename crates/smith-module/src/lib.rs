@@ -109,9 +109,20 @@ pub trait VisionUsageRecorder: agent_runtime::harness::TurnCommitHook {
     fn record(&self, session: &SessionId, record: agent_runtime_core::usage::UsageRecord);
 }
 
+/// Choose an eligible image route before declaring the endpoint for approval.
+pub trait VisionFallback: Send + Sync + fmt::Debug {
+    /// None keeps the configured binding.
+    fn select<'a>(
+        &'a self,
+        current: &'a VisionBinding,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<VisionBinding>> + Send + 'a>>;
+}
+
 /// Tool-free vision route resolved independently of the main model.
 #[derive(Debug, Clone)]
 pub struct VisionBinding {
+    /// Optional alternatives explicitly configured by the host.
+    pub fallback: Option<Arc<dyn VisionFallback>>,
     /// Constructed provider, including credentials and response policy.
     pub provider: Arc<dyn agent_runtime_core::provider::Provider>,
     /// Provider identity for usage attribution.

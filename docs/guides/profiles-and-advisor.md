@@ -76,8 +76,11 @@ An unfinished turn saved by an older version finishes with its original
 execution policy; new turns can use fallback.
 Entries can override `reasoning`, `max_output_tokens`, and `context_window`.
 An explicit `reasoning` table replaces inherited profile reasoning controls;
-`reasoning = {}` uses the model's defaults. Invocation overrides still win.
-Unsupported explicit controls fail preflight. A smaller model is skipped if
+`reasoning = {}` uses the model's defaults. Window, effort and output
+choices for a run or session apply only to its primary model. A shared
+fallback uses its own profile's controls or its model defaults. If that
+profile cannot be built, Smith warns and starts without it. Errors in an
+explicit fallback list still fail preflight. A smaller model is skipped if
 the pending request cannot fit without losing protected history.
 
 The list inherits through `extends`; a new `models` list replaces it, and

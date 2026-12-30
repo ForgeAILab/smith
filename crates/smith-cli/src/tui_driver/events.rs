@@ -495,7 +495,10 @@ impl TuiLoop<'_> {
         }
         if let Some(delegation) = self.host.runtime().delegation() {
             for event in delegation.take_model_switches() {
-                if let Some(line) = smith_client::notice::model_fallback_notice(&event) {
+                if let Some(line) = smith_client::notice::account_fallback_notice(
+                    &event,
+                    &self.host.runtime().account_reports,
+                ) {
                     self.app
                         .transcript
                         .push_notice(NoticeKind::Provider, format!("Child: {line}"));

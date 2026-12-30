@@ -21,6 +21,8 @@ pub struct AccountSwitch {
 #[derive(Default, Debug)]
 struct Reports {
     notices: Vec<String>,
+    plan_switches: BTreeMap<String, usize>,
+    session: Option<String>,
     switches: Vec<AccountSwitch>,
     timestamp: Option<fn(u64) -> String>,
     changed: Arc<tokio::sync::Notify>,
@@ -31,6 +33,82 @@ struct Reports {
 pub struct AccountReports(Arc<Mutex<Reports>>);
 
 impl AccountReports {
+    pub(crate) fn set_session(&self, session: String) {
+        self.0.lock().expect("reports").session = Some(session);
+    }
+
+    pub(super) fn session(&self) -> Option<String> {
+        self.0.lock().expect("reports").session.clone()
+    }
+
+    /// A specific plan reset replaces the generic quota fallback line.
+    pub fn take_plan_switch(&self, provider: &str) -> bool {
+        let mut reports = self.0.lock().expect("reports");
+        let count = reports.plan_switches.entry(provider.into()).or_default();
+        if *count == 0 {
+            return false;
+        }
+        *count -= 1;
+        true
+    }
+
+    pub(super) fn plan_switch(&self, provider: &str, reset: u64, next: &str, announce: bool) {
+        *self
+            .0
+            .lock()
+            .expect("reports")
+            .plan_switches
+            .entry(provider.into())
+            .or_default() += 1;
+        if announce {
+            self.plan_notice(provider, reset, next);
+        }
+    }
+
+    pub(crate) async fn auxiliary_switch(
+        &self,
+        state: &crate::pool_state::ActiveAccounts,
+        provider: &str,
+        login: &str,
+        now: u64,
+        reset: u64,
+        next: &str,
+    ) {
+        if let Some(session) = self.session()
+            && state.claim(provider, login, now, &session, "notice").await
+        {
+            self.plan_notice(provider, reset, next);
+        }
+    }
+
+    fn plan_notice(&self, provider: &str, reset: u64, next: &str) {
+        let mut reports = self.0.lock().expect("reports");
+        let time = reports
+            .timestamp
+            .map_or_else(|| reset.to_string(), |f| f(reset));
+        let time = time.get(11..16).unwrap_or(&time);
+        reports.notices.push(format!(
+            "{provider} is used up until {time}. Continuing with {next}."
+        ));
+        reports.changed.notify_one();
+    }
+
+    // Preflight, the main model and children can all see the same broken
+    // profile before the session begins draining startup notices.
+    pub(crate) fn warn_fallback(&self, reason: &str) {
+        let mut reports = self.0.lock().expect("reports");
+        let line = format!("warning: continuing without shared fallback: {reason}");
+        if !reports.notices.contains(&line) {
+            reports.notices.push(line);
+            reports.changed.notify_one();
+        }
+    }
+
+    /// Format provider reset times in the user's time zone.
+    pub fn reporting(&self, timestamp: fn(u64) -> String) {
+        self.0.lock().expect("reports").timestamp = Some(timestamp);
+    }
+
     /// Wake the headless writer even while the replay is waiting for output.
     pub async fn notices_ready(&self) {
         let changed = self.0.lock().expect("reports").changed.clone();
@@ -46,7 +124,7 @@ impl AccountReports {
 impl SharedPool {
     /// Use the host's local time formatting without coupling providers to a UI.
     pub fn reporting(&self, timestamp: fn(u64) -> String) {
-        self.reports.0.lock().expect("reports").timestamp = Some(timestamp);
+        self.reports.reporting(timestamp);
     }
 
     /// Wait for a pending account notice.
@@ -228,12 +306,16 @@ impl PooledProvider {
         }
         self.check_usage(active).await;
         if self.pool.read(|p| !p.is_eligible(active, self.now_ms())) {
-            self.rotate(false).await?;
+            self.rotate(false, None).await?;
         }
         Ok(())
     }
 
-    pub(super) async fn rotate(&self, rejected: bool) -> Result<(), ProviderError> {
+    pub(super) async fn rotate(
+        &self,
+        rejected: bool,
+        plan: Option<&plan::Attempt>,
+    ) -> Result<(), ProviderError> {
         let now = self.now_ms();
         let (mode, from) = self.pool.write(|p| {
             let from = p.active_position();
@@ -271,6 +353,20 @@ impl PooledProvider {
             },
             RotationMode::Off => unreachable!(),
         };
+        if let Some(plan) = plan {
+            // The plan record already persists the cooldown. A second swap
+            // would outlive a successful probe or an explicit choice.
+            self.pool.write(|p| p.set_active(next));
+            if let Some(at) = plan.reset {
+                if plan.first_notice().await {
+                    self.pool
+                        .announce(from, &format!("is used up until {}", self.pool.time(at)));
+                }
+            } else {
+                self.pool.announce(from, "is used up");
+            }
+            return Ok(());
+        }
         if rejected {
             // Rejection has no quota reset. Exclude this member for the turn
             // without publishing a fictitious cooldown to other sessions.
