@@ -69,6 +69,9 @@ pub(super) async fn handle_local_command(
         HostCommand::Compact(smith_client::commands::CompactAction::Run(instructions)) => {
             CommandReport::Append(compact::report(host, instructions).await)
         }
+        HostCommand::Compact(smith_client::commands::CompactAction::Show) => {
+            CommandReport::Show(LocalResult::Message(Box::new(compact::settings(host))))
+        }
         HostCommand::Compact(_) => CommandReport::Show(LocalResult::Message(Box::new(
             smith_client::message_report::MessageReport::Error {
                 title: "compact".to_owned(),

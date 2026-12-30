@@ -122,6 +122,8 @@ pub enum CapabilitiesAction {
 pub enum CompactAction {
     /// Compact now, optionally with instructions for this attempt only.
     Run(Option<String>),
+    /// Show the settings in effect.
+    Show,
     /// Set or reset the default summary target.
     Model(Option<String>),
     /// Set or reset the default summary instructions.
@@ -485,12 +487,22 @@ command_registry! {
     /// Summarize older conversation history at an idle boundary.
     Host Compact(CompactAction) => CommandSpec {
         name: "compact",
-        argument_hint: "[instructions|model …|instructions …|idle …]",
+        argument_hint: "[what to keep]",
         description: "Summarize older conversation history",
         requires_idle: true,
         advanced: false,
         grammar: ArgumentGrammar::WholeValue(parse_compact),
         usage_example: "/compact",
+        complete_without_value: true,
+    },
+    Session => CommandSpec {
+        name: "compact-settings",
+        argument_hint: "[model …|instructions …|idle …]",
+        description: "Show or change the summary model and saved instructions",
+        requires_idle: true,
+        advanced: false,
+        grammar: ArgumentGrammar::WholeValue(parse_compact_settings),
+        usage_example: "/compact-settings model zai/glm-4.5-air",
         complete_without_value: true,
     },
     /// Toggle bounded live tool detail.
@@ -983,19 +995,26 @@ fn parse_context(argument: Option<String>) -> Result<Command, String> {
 }
 
 fn parse_compact(argument: &str) -> Result<Command, String> {
-    if argument.trim().is_empty() {
-        return Ok(Command::Host(HostCommand::Compact(CompactAction::Run(
-            None,
-        ))));
-    }
     let argument = argument.trim();
+    compact_command(CompactAction::Run(
+        (!argument.is_empty()).then(|| argument.to_owned()),
+    ))
+}
+
+fn parse_compact_settings(argument: &str) -> Result<Command, String> {
+    let argument = argument.trim();
+    if argument.is_empty() {
+        return compact_command(CompactAction::Show);
+    }
     let (verb, value) = argument
         .split_once(char::is_whitespace)
         .map_or((argument, ""), |(verb, value)| (verb, value.trim()));
     let reset = value == "default";
     let action = match verb {
         "model" | "instructions" | "idle" if value.is_empty() => {
-            return Err(format!("/compact {verb} requires a value or default"));
+            return Err(format!(
+                "/compact-settings {verb} requires a value or default"
+            ));
         }
         "model" => {
             if !reset
@@ -1003,7 +1022,8 @@ fn parse_compact(argument: &str) -> Result<Command, String> {
                     || smith_config::resolve::AdvisorTarget::parse(value).is_none())
             {
                 return Err(
-                    "/compact model requires a profile, provider/model, or default".to_owned(),
+                    "/compact-settings model requires a profile, provider/model, or default"
+                        .to_owned(),
                 );
             }
             CompactAction::Model((!reset).then(|| value.to_owned()))
@@ -1034,8 +1054,17 @@ fn parse_compact(argument: &str) -> Result<Command, String> {
             };
             CompactAction::Idle(duration)
         }
-        _ => CompactAction::Run(Some(argument.to_owned())),
+        _ => {
+            return Err(
+                "use /compact-settings with model, instructions, or idle, and a value or default"
+                    .to_owned(),
+            );
+        }
     };
+    compact_command(action)
+}
+
+fn compact_command(action: CompactAction) -> Result<Command, String> {
     if matches!(&action, CompactAction::Run(Some(text)) | CompactAction::Instructions(Some(text)) if text.chars().count() > 8_000)
     {
         return Err("compaction instructions must contain at most 8000 characters".to_owned());

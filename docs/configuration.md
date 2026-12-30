@@ -134,18 +134,19 @@ session, a pending request, or missed session events) and when to retry.
 Failed summary work preserves original history and the previous committed
 summary.
 
-`/compact Preserve test failures and next steps` supplies instructions for one
-attempt. Set defaults in configuration or save them from an idle session:
+Text after `/compact` tells the summary model what to keep, for one attempt:
+`/compact Preserve test failures and next steps`. Set defaults in configuration or save them from an idle session:
 
 | Command | Effect |
 | --- | --- |
-| `/compact model summary` | Use the configured `summary` profile |
-| `/compact model zai/glm-4.5-air` | Use an independent provider/model |
-| `/compact instructions Preserve decisions and test results` | Save default summary instructions |
-| `/compact idle 15m` | Save the current model's inactivity cutoff |
-| `/compact model default` | Remove the user-layer model override |
-| `/compact instructions default` | Remove the user-layer instruction override |
-| `/compact idle default` | Remove this model's user-layer cutoff |
+| `/compact-settings` | Show the settings in effect |
+| `/compact-settings model summary` | Use the configured `summary` profile |
+| `/compact-settings model zai/glm-4.5-air` | Use an independent provider/model |
+| `/compact-settings instructions Preserve decisions and test results` | Save default summary instructions |
+| `/compact-settings idle 15m` | Save the current model's inactivity cutoff |
+| `/compact-settings model default` | Remove the user-layer model override |
+| `/compact-settings instructions default` | Remove the user-layer instruction override |
+| `/compact-settings idle default` | Remove this model's user-layer cutoff |
 
 ```toml
 [context.compaction]

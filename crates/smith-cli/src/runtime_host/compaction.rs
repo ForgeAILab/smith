@@ -52,7 +52,9 @@ async fn prepare_compaction_change_inner(
             ),
             milliseconds,
         },
-        CompactAction::Run(_) => anyhow::bail!("an attempt does not change configuration"),
+        CompactAction::Run(_) | CompactAction::Show => {
+            anyhow::bail!("this does not change configuration")
+        }
     };
     let edit = prepare_compaction_edit(&host.runtime().policy().user_dir, &setting)?;
     let mut request = smith_config::resolve::ResolveRequest::for_project(project)

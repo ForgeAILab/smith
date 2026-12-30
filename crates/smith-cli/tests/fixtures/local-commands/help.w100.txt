@@ -1,71 +1,73 @@
 ● /help
   Start here
   Type a task and press Enter.
-  /model         Switch model
-  /connect       Connect or reconnect a provider
-  /help          List commands and keys
+  /model             Switch model
+  /connect           Connect or reconnect a provider
+  /help              List commands and keys
 
   Primary
-  /help          List commands and keys
-  /goal          Inspect or control a multi-turn goal
-                 [OBJECTIVE|edit …|budget N|pause|resume|clear]
-  /context       Show context usage or choose a window
-                 [NAME|default]
-  /status        Show session, usage, and workspace status
-                 [--verbose]
-  /model         Switch model
-                 [PROVIDER/MODEL]
-  /compact       Summarize older conversation history
-                 [instructions|model …|instructions …|idle …]
-  /details       Toggle bounded live tool detail
-  /timeline      Show local turn, child, and recovery history
-  /new           Start a fresh session
-  /resume        Resume a saved session
-                 [ID]
-  /connect       Connect or reconnect a provider
-                 [PROVIDER]
-  /disconnect    Disconnect a provider
-                 [PROVIDER]
-  /think         Set thinking for the next turn
-                 [on|off|default]
-  /effort        Choose effort or a supported ChatGPT mode (ultra, persistent)
-                 [LEVEL|default]
-  /advisor       Turn the advisor on or off, or choose it
-                 [on|off|default|TARGET]
-  /account       Show provider accounts and their usage
-                 [ID]
-  /agent         List, inspect, or resume an existing agent
-                 [ID|resume ID]
-  /mcp           Show MCP servers, or trust one so it may run
-                 [trust NAME]
-  /modules       List modules or turn one on or off
-                 [ID on|off]
-  /plugins       List plugin bundles or turn one on or off
-                 [NAME on|off]
-  /capabilities  Show capabilities, or deny one for this session
-                 [deny ID|allow ID]
-  /skills        List skills, activate one, or review project skill trust
-                 [trust NAME|use NAME [task]]
-  /commands      Show file commands, trust one, or reload the catalog
-                 [trust NAME|reload]
-  /diff          Inspect workspace changes
-                 [SCOPE]
-  /review        Run a read-only change review
-                 [SCOPE]
-  /undo          Undo the last attributable turn
-  /redo          Reapply the newest exact undone turn
-  /revert        Selectively revert a file or hunk
-                 [FILE]
-  /feedback      Review local harness feedback
-                 [ID]
+  /help              List commands and keys
+  /goal              Inspect or control a multi-turn goal
+                     [OBJECTIVE|edit …|budget N|pause|resume|clear]
+  /context           Show context usage or choose a window
+                     [NAME|default]
+  /status            Show session, usage, and workspace status
+                     [--verbose]
+  /model             Switch model
+                     [PROVIDER/MODEL]
+  /compact           Summarize older conversation history
+                     [what to keep]
+  /compact-settings  Show or change the summary model and saved instructions
+                     [model …|instructions …|idle …]
+  /details           Toggle bounded live tool detail
+  /timeline          Show local turn, child, and recovery history
+  /new               Start a fresh session
+  /resume            Resume a saved session
+                     [ID]
+  /connect           Connect or reconnect a provider
+                     [PROVIDER]
+  /disconnect        Disconnect a provider
+                     [PROVIDER]
+  /think             Set thinking for the next turn
+                     [on|off|default]
+  /effort            Choose effort or a supported ChatGPT mode (ultra, persistent)
+                     [LEVEL|default]
+  /advisor           Turn the advisor on or off, or choose it
+                     [on|off|default|TARGET]
+  /account           Show provider accounts and their usage
+                     [ID]
+  /agent             List, inspect, or resume an existing agent
+                     [ID|resume ID]
+  /mcp               Show MCP servers, or trust one so it may run
+                     [trust NAME]
+  /modules           List modules or turn one on or off
+                     [ID on|off]
+  /plugins           List plugin bundles or turn one on or off
+                     [NAME on|off]
+  /capabilities      Show capabilities, or deny one for this session
+                     [deny ID|allow ID]
+  /skills            List skills, activate one, or review project skill trust
+                     [trust NAME|use NAME [task]]
+  /commands          Show file commands, trust one, or reload the catalog
+                     [trust NAME|reload]
+  /diff              Inspect workspace changes
+                     [SCOPE]
+  /review            Run a read-only change review
+                     [SCOPE]
+  /undo              Undo the last attributable turn
+  /redo              Reapply the newest exact undone turn
+  /revert            Selectively revert a file or hunk
+                     [FILE]
+  /feedback          Review local harness feedback
+                     [ID]
 
   Advanced
-  /diagnostics   Show detailed cache and recovery diagnostics
-  /profile       Switch configured profile
-                 [NAME]
-  /provider      Switch provider
-                 [NAME]
-  /quit          Exit Smith
+  /diagnostics       Show detailed cache and recovery diagnostics
+  /profile           Switch configured profile
+                     [NAME]
+  /provider          Switch provider
+                     [NAME]
+  /quit              Exit Smith
 
   Keys
   Enter                     Send a task

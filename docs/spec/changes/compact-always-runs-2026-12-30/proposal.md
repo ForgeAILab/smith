@@ -13,7 +13,8 @@ Status: approved by the owner on 2026-12-30 ("should always run and model should
 ## What Changes
 - `/compact` keeps recent user messages and the latest exchange, and summarizes everything before it.
 - The summary model chooses which opened files stay in full. This holds for every summary of the main conversation.
+- Text after `/compact` is always an instruction to the summary model. The saved settings move to `/compact-settings` (owner, 2026-12-30).
 - The notice for an empty request says what is really the case.
 
 ## Impact
-- Affected spec: `runtime-integration`. No agent-runtime change. Automatic retention stays as it is.
+- Affected specs: `runtime-integration`, `client-surfaces`. **BREAKING:** `/compact model`, `/compact instructions` and `/compact idle` no longer change settings. No agent-runtime change. Automatic retention stays as it is.

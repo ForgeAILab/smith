@@ -359,7 +359,10 @@ impl TuiLoop<'_> {
         &mut self,
         command: smith_client::commands::HostCommand,
     ) -> Option<InteractiveExit> {
-        if let smith_client::commands::HostCommand::Compact(action) = command {
+        if let smith_client::commands::HostCommand::Compact(action) = &command
+            && *action != smith_client::commands::CompactAction::Show
+        {
+            let action = action.clone();
             let smith_client::commands::CompactAction::Run(instructions) = action else {
                 if self.pending_compaction.is_some() {
                     self.app.push_notice(

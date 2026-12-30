@@ -8,6 +8,42 @@ pub(crate) async fn report(host: &HostSession, instructions: Option<String>) -> 
     LocalResult::Message(Box::new(outcome_report(outcome)))
 }
 
+pub(crate) fn settings(host: &HostSession) -> MessageReport {
+    let title = "compact-settings".to_owned();
+    let Some(summary) = &host.runtime().policy().semantic_summary else {
+        return MessageReport::Empty {
+            title,
+            message: "This session is not saved, so it has no summaries.".to_owned(),
+        };
+    };
+    let model = summary
+        .model
+        .strip_suffix(":semantic-summary")
+        .unwrap_or(&summary.model);
+    let idle = match host.cache_lifecycle() {
+        Some(state) if state.policy.idle_compaction => {
+            let seconds = state.policy.inactivity_limit_ms / 1_000;
+            if seconds % 60 == 0 {
+                format!("after {} min without activity", seconds / 60)
+            } else {
+                format!("after {seconds} s without activity")
+            }
+        }
+        _ => "off".to_owned(),
+    };
+    MessageReport::Notice {
+        title,
+        message: format!(
+            "Summary model: {model}\nCompact when idle: {idle}\n\n\
+             Change them with:\n\
+             /compact-settings model PROVIDER/MODEL\n\
+             /compact-settings instructions WHAT TO KEEP EVERY TIME\n\
+             /compact-settings idle 15m\n\
+             Use `default` as the value to go back."
+        ),
+    }
+}
+
 pub(crate) fn outcome_report(
     outcome: Result<IdleCompactionOutcome, agent_runtime_core::error::RuntimeError>,
 ) -> MessageReport {

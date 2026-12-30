@@ -299,27 +299,40 @@ fn compact_has_idle_only_parsing_and_discovery() {
 #[test]
 fn compact_controls_parse_persistent_defaults_and_validate_durations() {
     for (input, action) in [
+        ("/compact-settings", CompactAction::Show),
         (
-            "/compact model summary",
+            "/compact-settings model summary",
             CompactAction::Model(Some("summary".into())),
         ),
         (
-            "/compact model local/small",
+            "/compact-settings model local/small",
             CompactAction::Model(Some("local/small".into())),
         ),
-        ("/compact model default", CompactAction::Model(None)),
         (
-            "/compact instructions Keep test failures\nand next steps",
+            "/compact-settings model default",
+            CompactAction::Model(None),
+        ),
+        (
+            "/compact-settings instructions Keep test failures\nand next steps",
             CompactAction::Instructions(Some("Keep test failures\nand next steps".into())),
         ),
         (
-            "/compact instructions default",
+            "/compact-settings instructions default",
             CompactAction::Instructions(None),
         ),
-        ("/compact idle 15m", CompactAction::Idle(Some(900000))),
-        ("/compact idle 1h", CompactAction::Idle(Some(3600000))),
-        ("/compact idle 1000ms", CompactAction::Idle(Some(1000))),
-        ("/compact idle default", CompactAction::Idle(None)),
+        (
+            "/compact-settings idle 15m",
+            CompactAction::Idle(Some(900000)),
+        ),
+        (
+            "/compact-settings idle 1h",
+            CompactAction::Idle(Some(3600000)),
+        ),
+        (
+            "/compact-settings idle 1000ms",
+            CompactAction::Idle(Some(1000)),
+        ),
+        ("/compact-settings idle default", CompactAction::Idle(None)),
     ] {
         assert_eq!(
             parse(input).unwrap(),
@@ -327,16 +340,33 @@ fn compact_controls_parse_persistent_defaults_and_validate_durations() {
         );
     }
     for input in [
-        "/compact model",
-        "/compact instructions",
-        "/compact idle",
-        "/compact idle 0s",
-        "/compact idle 25h",
-        "/compact idle 15",
-        "/compact idle 18446744073709551615h",
-        "/compact model two values",
+        "/compact-settings model",
+        "/compact-settings instructions",
+        "/compact-settings idle",
+        "/compact-settings idle 0s",
+        "/compact-settings idle 25h",
+        "/compact-settings idle 15",
+        "/compact-settings idle 18446744073709551615h",
+        "/compact-settings model two values",
+        "/compact-settings keep the tests",
     ] {
         assert!(parse(input).is_err(), "{input}");
+    }
+}
+
+#[test]
+fn everything_after_compact_is_an_instruction() {
+    for text in [
+        "model decisions and why we made them",
+        "model",
+        "idle 15m",
+        "instructions for the release",
+        "default",
+    ] {
+        assert_eq!(
+            parse(&format!("/compact {text}")).unwrap(),
+            Command::Host(HostCommand::Compact(CompactAction::Run(Some(text.into()))))
+        );
     }
 }
 

@@ -13,7 +13,8 @@ Primary
 /context [NAME|default] — Show context usage or choose a window
 /status [--verbose] — Show session, usage, and workspace status
 /model [PROVIDER/MODEL] — Switch model
-/compact [instructions|model …|instructions …|idle …] — Summarize older conversation history
+/compact [what to keep] — Summarize older conversation history
+/compact-settings [model …|instructions …|idle …] — Show or change the summary model and saved instructions
 /details — Toggle bounded live tool detail
 /timeline — Show local turn, child, and recovery history
 /new — Start a fresh session
