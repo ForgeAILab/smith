@@ -66,4 +66,11 @@ design. Together they remove 14 rather than 13: `futures-io` also drops out.
   build's local stand-in CLI, restored into a temporary session on an HTTP
   profile with an injected fake provider. The interruption test uses a sealed
   checkpoint with the `external_tool_call` state tag, not a live agent.
-- The owner profile run was explicitly excluded from 4.4.
+- The owner profile run of 4.4 was done afterwards, on 2027-01-02, with a
+  default release build of `3107fedb`: profile `orchestrator-pro`
+  (`cli/claude-code/opus`), headless, one short prompt in a scratch project.
+  Result: status `ok`, the expected one-word answer, exit 0.
+- Default build unchanged, checked from the manifests: `cargo tree -p smith-cli
+  -f '{p} [{f}]' -e normal` gives the same 333 packages on this branch and on
+  main, and the same features apart from the two new names (`mcp`,
+  `cli-agents`) and the runtime's empty `default`.
