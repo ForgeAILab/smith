@@ -668,7 +668,7 @@ impl ChildTranscriptReader {
             .map_err(|error| {
                 RuntimeError::tool(format!("transcript artifact unavailable: {error}"))
             })?;
-        entry.text = Some("Complete redacted entry: read artifact.id with artifact.read.".into());
+        entry.text = Some("Complete redacted entry: read artifact.id with artifact_read.".into());
         entry.arguments = None;
         entry.artifact = Some(reference);
         Ok(())

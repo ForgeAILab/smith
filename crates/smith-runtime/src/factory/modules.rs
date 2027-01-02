@@ -395,35 +395,53 @@ fn module_spec(module: &MountedModule) -> Result<ModuleSpec, FactoryError> {
     })
 }
 
-pub(crate) fn apply(mut builder: RuntimeBuilder, plan: &MountPlan) -> RuntimeBuilder {
-    for contribution in plan.mounted.iter().flat_map(|module| &module.contributions) {
-        builder = match contribution {
-            ModuleContribution::Pipeline(component) => match component {
-                PipelineComponent::HistoryProjector(component) => {
-                    builder.history_projector(component.clone())
+pub(crate) fn apply(
+    mut builder: RuntimeBuilder,
+    plan: &MountPlan,
+    limits: &crate::capability_limits::CapabilityLimits,
+) -> RuntimeBuilder {
+    for module in &plan.mounted {
+        let mut tools = module
+            .contributions
+            .iter()
+            .filter_map(|part| match part {
+                ModuleContribution::Tool(tool) => {
+                    Some(agent_runtime::registry::RegistryId::tool(tool.spec().name))
                 }
-                PipelineComponent::ContextContributor(component) => {
-                    builder.context_contributor(component.clone())
-                }
-                PipelineComponent::ToolViewResolver(component) => {
-                    builder.tool_view_resolver(component.clone())
-                }
-                PipelineComponent::ModelInterceptor(component) => {
-                    builder.model_interceptor(component.clone())
-                }
-                PipelineComponent::ToolOutputProcessor(component) => {
-                    builder.tool_output_processor(component.clone())
-                }
-                PipelineComponent::TurnCommitHook(component) => {
-                    builder.turn_commit_hook(component.clone())
-                }
-            },
-            ModuleContribution::Observer { observer, .. } => builder.observer(observer.clone()),
-            ModuleContribution::Tool(_)
-            | ModuleContribution::Command(_)
-            | ModuleContribution::StatusItem { .. }
-            | ModuleContribution::Watcher { .. } => builder,
-        };
+                _ => None,
+            })
+            .peekable();
+        let denied = tools.peek().is_some() && tools.all(|id| !limits.admits(&id));
+        for contribution in &module.contributions {
+            builder = match contribution {
+                ModuleContribution::Pipeline(component) => match component {
+                    PipelineComponent::HistoryProjector(component) => {
+                        builder.history_projector(component.clone())
+                    }
+                    PipelineComponent::ContextContributor(_) if denied => continue,
+                    PipelineComponent::ContextContributor(component) => {
+                        builder.context_contributor(component.clone())
+                    }
+                    PipelineComponent::ToolViewResolver(component) => {
+                        builder.tool_view_resolver(component.clone())
+                    }
+                    PipelineComponent::ModelInterceptor(component) => {
+                        builder.model_interceptor(component.clone())
+                    }
+                    PipelineComponent::ToolOutputProcessor(component) => {
+                        builder.tool_output_processor(component.clone())
+                    }
+                    PipelineComponent::TurnCommitHook(component) => {
+                        builder.turn_commit_hook(component.clone())
+                    }
+                },
+                ModuleContribution::Observer { observer, .. } => builder.observer(observer.clone()),
+                ModuleContribution::Tool(_)
+                | ModuleContribution::Command(_)
+                | ModuleContribution::StatusItem { .. }
+                | ModuleContribution::Watcher { .. } => builder,
+            };
+        }
     }
     if let Some(hints) = capability_hints(plan) {
         builder = builder.context_contributor(Arc::new(hints));

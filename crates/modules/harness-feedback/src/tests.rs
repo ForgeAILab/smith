@@ -273,3 +273,30 @@ fn labeled_sections_round_trip_even_when_text_contains_headings() {
         i.what_happened
     );
 }
+
+#[tokio::test]
+async fn feedback_fragment_defers_to_full_description() {
+    use agent_runtime::harness::{ContextContributor, ContextView};
+    let dir = tempfile::tempdir().unwrap();
+    let tool = crate::tool::FeedbackTool {
+        context: context(),
+        store: FeedbackStore::open(dir.path()),
+    };
+    let description = tool.spec().description;
+    let patch = guidance::FeedbackGuidance
+        .contribute(&ContextView {
+            session: SessionId::new("s"),
+            turn: agent_runtime_core::ids::TurnId::new("t"),
+            history: Arc::from([]),
+            activation: agent_runtime::registry::Fingerprint::of("fixture"),
+            state: None,
+        })
+        .await
+        .unwrap();
+    let agent_runtime::context::FragmentContent::Text(body) = &patch.fragments[0].content else {
+        panic!("expected feedback text")
+    };
+    assert_ne!(body, &description);
+    assert!(body.len() <= 200 && body.contains("harness_feedback"));
+    assert!(description.contains("Do not report bugs in the user's code"));
+}

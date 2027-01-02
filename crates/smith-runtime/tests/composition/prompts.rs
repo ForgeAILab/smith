@@ -315,3 +315,70 @@ async fn persistent_keeps_one_instruction_across_shell_approval() {
         assert!(!text.contains("Delegation without being asked"));
     }
 }
+
+#[tokio::test]
+async fn guidance_follows_profile_denials() {
+    let fixture = Fixture::new(FAKE_CONFIG);
+    let mut observed = Vec::new();
+    for denied in [
+        vec![],
+        vec!["tool:write_todos"],
+        vec!["tool:web_fetch", "tool:web_search"],
+        vec!["tool:harness_feedback"],
+    ] {
+        let provider = Arc::new(FakeProvider::text_reply("done"));
+        let mut req = request(&fixture, HostSurface::Headless);
+        req.provider = Some(provider.clone());
+        req.built_in_tools = true;
+        req.modules = smith_module::ModuleComposition::with_defaults(
+            vec![
+                smith_module::CompiledModule {
+                    module: Arc::new(smith_module_web::WebModule),
+                    origin: smith_module::ModuleOrigin::FirstParty,
+                },
+                smith_module::CompiledModule {
+                    module: Arc::new(smith_module_harness_feedback::HarnessFeedbackModule),
+                    origin: smith_module::ModuleOrigin::FirstParty,
+                },
+            ],
+            Vec::new(),
+        );
+        if !denied.is_empty() {
+            req.config.agent.profile.capabilities.deny = Some(smith_config::resolve::Sourced::new(
+                denied.into_iter().map(str::to_owned).collect(),
+                smith_config::resolve::Source::built_in("test"),
+            ));
+        }
+        let smith = factory::build_request(req).await.unwrap();
+        let session = smith
+            .runtime()
+            .start_session(StartSession::new())
+            .await
+            .unwrap();
+        session.run(UserInput::text("hello")).await.unwrap();
+        let text = provider.requests()[0]
+            .messages
+            .iter()
+            .map(|m| m.joined_text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        observed.push(
+            [
+                "Use write_todos",
+                "Check a claim that depends on the web",
+                "Do not announce a report",
+            ]
+            .map(|needle| text.contains(needle)),
+        );
+        session.shutdown().await.unwrap();
+    }
+    assert_eq!(
+        observed,
+        [
+            [true, true, true],
+            [false, true, true],
+            [true, false, true],
+            [true, true, false]
+        ]
+    );
+}

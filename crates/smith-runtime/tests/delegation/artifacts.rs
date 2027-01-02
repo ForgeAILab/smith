@@ -13,8 +13,7 @@ async fn a_child_artifact_is_explicitly_transferred_without_widening_source_owne
 
 #[tokio::test]
 async fn a_child_uses_the_resolved_small_inline_threshold_not_the_runtime_default() {
-    // A medium search still uses the ordinary threshold; a read of this
-    // file would now stay inline up to the output ceiling.
+    // The matches would fit the default 8192 bytes but not this child's window.
     child_artifact_policy_case(
         100,
         1024,
@@ -124,6 +123,26 @@ async fn child_artifact_policy_case(
     let transferred = match &outcome {
         ChildTaskOutcome::Completed { result, .. } => {
             assert_eq!(result.text, "child artifact ready");
+            if tool == "search" {
+                assert!(result.artifacts.is_empty());
+                let requests = provider.requests();
+                let text = requests[1]
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.content)
+                    .find_map(|part| match part {
+                        ContentPart::ToolResult(result) if result.name == "search" => {
+                            result.content[0].as_text()
+                        }
+                        _ => None,
+                    })
+                    .expect("inline child search");
+                assert!(text.len() <= inline_bytes as usize);
+                assert!(text.contains("child-artifact.txt:1: child-owned artifact line"));
+                assert!(text.contains("matches to fit one result"));
+                session.shutdown().await.expect("a clean shutdown");
+                return;
+            }
             assert_eq!(result.artifacts.len(), 1);
             result.artifacts[0].clone()
         }

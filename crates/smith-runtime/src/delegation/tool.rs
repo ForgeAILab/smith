@@ -389,7 +389,7 @@ impl Tool for AgentTool {
             (mode: running_task) or starts a new task on an idle child (mode: new_task). \
             For detail from a finished child try follow_up first. transcript outlines committed \
             steps without consuming delivery. The first page shows the newest steps or query \
-            matches; next_cursor leads to older ones. Open an entry by ID; read large entries with artifact.read. \
+            matches; next_cursor leads to older ones. Open an entry by ID; read large entries with artifact_read. \
             resume continues an interrupted checkpoint. stop takes child_id; task_stop and \
             task_output are for shell tasks.";
         const DELIVERY: &str = "While a child runs, do independent work, then end your response \

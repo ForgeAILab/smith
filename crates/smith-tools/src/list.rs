@@ -27,7 +27,12 @@ const DEFAULT_LIMIT: usize = 500;
 
 /// Lists project files and directories.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct ListTool;
+pub struct ListTool {
+    pub(crate) inline_bytes: Option<usize>,
+}
+/// Standalone listing without an inline budget.
+#[allow(non_upper_case_globals)]
+pub const ListTool: ListTool = ListTool { inline_bytes: None };
 
 #[async_trait]
 impl Tool for ListTool {
@@ -123,27 +128,31 @@ impl Tool for ListTool {
             }
         }
 
-        let total = directories.len() + files.len();
-        let mut rendered = String::new();
-        for entry in directories.iter().chain(files.iter()) {
-            rendered.push_str(entry);
-            rendered.push('\n');
-        }
-        if truncated {
-            rendered.push_str(&format!("\n[stopped at {limit} entries]\n"));
-        }
-        if total == 0 {
-            rendered.push_str("(empty)\n");
-        }
+        let count = directories.len() + files.len();
+        crate::support::inline_prefix(self.inline_bytes, count, |total| {
+            let mut rendered = String::new();
+            for entry in directories.iter().chain(files.iter()).take(total) {
+                rendered.push_str(entry);
+                rendered.push('\n');
+            }
+            if total < count {
+                rendered.push_str(&format!("\n[stopped at {total} entries to fit one result; list a subfolder for the rest]"));
+            } else if truncated {
+                rendered.push_str(&format!("\n[stopped at {limit} entries]\n"));
+            }
+            if count == 0 {
+                rendered.push_str("(empty)\n");
+            }
 
-        Ok(ToolOutcome {
-            value: json!({
-                "path": display_path(ctx, &root),
-                "entries": total,
-                "truncated": truncated,
-            }),
-            content: vec![agent_runtime_core::content::ContentPart::text(rendered)].into(),
-            is_error: false,
+            ToolOutcome {
+                value: json!({
+                    "path": display_path(ctx, &root),
+                    "entries": total,
+                    "truncated": truncated || total < count,
+                }),
+                content: vec![agent_runtime_core::content::ContentPart::text(rendered)].into(),
+                is_error: false,
+            }
         })
     }
 }
@@ -162,6 +171,27 @@ mod tests {
         std::fs::write(dir.join("target/debug/binary"), "artifact").unwrap();
         std::fs::write(dir.join(".git/HEAD"), "ref: main").unwrap();
         std::fs::write(dir.join(".gitignore"), "target\n").unwrap();
+    }
+
+    #[tokio::test]
+    async fn inline_listing_counts_only_visible_entries() {
+        let (dir, ctx) = project();
+        for i in 0..300 {
+            std::fs::write(dir.path().join(format!("{i}{}", "x".repeat(100))), "").unwrap();
+        }
+        let result = ListTool {
+            inline_bytes: Some(8192),
+        }
+        .invoke(json!({}), &ctx)
+        .await
+        .unwrap();
+        assert!(serde_json::to_vec(&result).unwrap().len() <= 8192);
+        let text = text_of(&result);
+        let k = text.lines().take_while(|l| !l.is_empty()).count();
+        assert_eq!(result.value["entries"], k);
+        assert!(text.ends_with(&format!(
+            "[stopped at {k} entries to fit one result; list a subfolder for the rest]"
+        )));
     }
 
     #[tokio::test]

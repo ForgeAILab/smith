@@ -41,13 +41,17 @@ pub const BACKGROUND_TASK_RESOURCE_KIND: &str = "background_task";
 /// Reads a background task's status and spooled output.
 #[derive(Debug, Clone)]
 pub struct TaskOutputTool {
-    background: Arc<dyn background::BackgroundTaskHost>,
+    pub(crate) inline_bytes: Option<usize>,
+    pub(crate) background: Arc<dyn background::BackgroundTaskHost>,
 }
 
 impl TaskOutputTool {
     /// Builds the tool with the background-task owner for this runtime.
     pub fn new(background: Arc<dyn background::BackgroundTaskHost>) -> Self {
-        Self { background }
+        Self {
+            background,
+            inline_bytes: None,
+        }
     }
 }
 
@@ -120,48 +124,185 @@ impl Tool for TaskOutputTool {
         let arguments = prepared.into_arguments();
         let task_id = require_str(&arguments, "task_id")?.to_owned();
         let offset = optional_usize(&arguments, "offset").unwrap_or(0);
-        let limit = optional_usize(&arguments, "limit")
+        let mut limit = optional_usize(&arguments, "limit")
             .unwrap_or(DEFAULT_LIMIT)
             .max(1);
 
-        let result = self
-            .background
-            .output(ctx.session.clone(), task_id.clone(), offset, limit)
-            .await?;
+        let mut cut = false;
+        loop {
+            let result = self
+                .background
+                .output(ctx.session.clone(), task_id.clone(), offset, limit)
+                .await?;
 
-        let mut rendered = format!("task {task_id}: {}", result.status.as_str());
-        if let Some(code) = result.exit_code {
-            rendered.push_str(&format!(" (exit {code})"));
-        }
-        rendered.push('\n');
-        if result.output.is_empty() {
-            rendered.push_str("(no new output)");
-        } else {
-            rendered.push_str(result.output.trim_end());
-        }
-        if result.truncated {
-            rendered.push_str("\n[the task's spool was truncated at its byte cap]");
-        }
+            let mut rendered = format!("task {task_id}: {}", result.status.as_str());
+            if let Some(code) = result.exit_code {
+                rendered.push_str(&format!(" (exit {code})"));
+            }
+            rendered.push('\n');
+            if result.output.is_empty() {
+                rendered.push_str("(no new output)");
+            } else {
+                rendered.push_str(&result.output);
+            }
+            if result.truncated {
+                rendered.push_str("\n[the task's spool was truncated at its byte cap]");
+            }
 
-        Ok(ToolOutcome {
-            value: json!({
-                "task_id": task_id,
-                "status": result.status.as_str(),
-                "exit_code": result.exit_code,
-                "offset": result.offset,
-                "next_offset": result.next_offset,
-                "truncated": result.truncated,
-            }),
-            content: vec![agent_runtime_core::content::ContentPart::text(rendered)].into(),
-            is_error: false,
-        })
+            let next = result.next_offset;
+            if cut {
+                rendered.push_str(&format!(
+                    "\n[cut to fit one result; continue with offset {next}]"
+                ));
+            } else {
+                rendered.push_str(&format!("\n[next_offset {next}]"));
+            }
+            let outcome = ToolOutcome {
+                value: json!({
+                    "task_id": task_id,
+                    "status": result.status.as_str(),
+                    "exit_code": result.exit_code,
+                    "offset": result.offset,
+                    "next_offset": result.next_offset,
+                    "truncated": result.truncated,
+                }),
+                content: vec![agent_runtime_core::content::ContentPart::text(rendered)].into(),
+                is_error: false,
+            };
+            if crate::support::fits(&outcome, self.inline_bytes) {
+                return Ok(outcome);
+            }
+            let bytes = limit.min(next.saturating_sub(result.offset));
+            if bytes <= 1 {
+                return Err(invalid("task output exceeds the inline window"));
+            }
+            // Avoid introducing a split code point when shrinking a UTF-8 slice.
+            // Only the host knows the real cursor for lossy output.
+            limit = bytes / 2;
+            while limit > 1 && !result.output.is_char_boundary(limit) {
+                limit -= 1;
+            }
+            cut = true;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{preparation_context, project};
+    use crate::testing::{preparation_context, project, text_of};
+    use agent_runtime_core::ids::SessionId;
+    use background::*;
+    use std::path::PathBuf;
+    use tokio::{
+        process::Child,
+        sync::{mpsc, oneshot},
+    };
+    #[derive(Debug)]
+    struct Spool(Vec<u8>);
+    #[async_trait]
+    impl BackgroundTaskHost for Spool {
+        async fn spawn(
+            &self,
+            _session: SessionId,
+            _command: String,
+            _cwd: PathBuf,
+            _timeout_ms: Option<u64>,
+        ) -> Result<SpawnedTask, RuntimeError> {
+            Err(host_unavailable())
+        }
+
+        async fn adopt(
+            &self,
+            _session: SessionId,
+            _command: String,
+            _cwd: PathBuf,
+            _child: Child,
+            _group_pid: Option<u32>,
+            _captured_so_far: String,
+            _lines: mpsc::Receiver<String>,
+            _timeout_ms: Option<u64>,
+        ) -> Result<SpawnedTask, RuntimeError> {
+            Err(host_unavailable())
+        }
+
+        async fn output(
+            &self,
+            _session: SessionId,
+            _task_id: String,
+            offset: usize,
+            limit: usize,
+        ) -> Result<BackgroundTaskOutput, RuntimeError> {
+            let next_offset = (offset + limit).min(self.0.len());
+            Ok(BackgroundTaskOutput {
+                status: BackgroundTaskStatus::Running,
+                exit_code: None,
+                offset,
+                next_offset,
+                output: String::from_utf8_lossy(&self.0[offset..next_offset]).into_owned(),
+                truncated: true,
+            })
+        }
+
+        async fn stop(
+            &self,
+            _session: SessionId,
+            _task_id: String,
+        ) -> Result<BackgroundTaskStatus, RuntimeError> {
+            Err(host_unavailable())
+        }
+
+        fn register_foreground_signal(&self, _session: SessionId) -> Option<oneshot::Receiver<()>> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn cursor_follows_spool_truncation() {
+        let (_dir, ctx) = project();
+        let result = TaskOutputTool::new(Arc::new(Spool(vec![0xff])))
+            .invoke(json!({"task_id":"t"}), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(result.value["next_offset"], 1);
+        assert!(text_of(&result).ends_with("byte cap]\n[next_offset 1]"));
+    }
+
+    #[tokio::test]
+    async fn inline_cursor_reassembles_spool() {
+        let (_dir, ctx) = project();
+        let spool = "é界\n\"cd\t ".repeat(3001);
+        let tool = TaskOutputTool {
+            inline_bytes: Some(8192),
+            background: Arc::new(Spool(spool.as_bytes().to_vec())),
+        };
+        let mut joined = String::new();
+        while joined.len() < spool.len() {
+            let result = tool
+                .invoke(json!({"task_id":"t","offset":joined.len()}), &ctx)
+                .await
+                .unwrap();
+            assert!(serde_json::to_vec(&result).unwrap().len() <= 8192);
+            let text = text_of(&result);
+            let (body, note) = text
+                .split_once("\n[the task's spool was truncated at its byte cap]\n")
+                .unwrap();
+            let chunk = body.split_once('\n').unwrap().1;
+            assert!(!chunk.is_empty());
+            joined.push_str(chunk);
+            let n = joined.len();
+            assert_eq!(result.value["next_offset"], n);
+            assert_eq!(
+                note,
+                if n < spool.len() {
+                    format!("[cut to fit one result; continue with offset {n}]")
+                } else {
+                    format!("[next_offset {n}]")
+                }
+            );
+        }
+        assert_eq!(joined, spool);
+    }
 
     #[tokio::test]
     async fn without_an_installed_host_the_error_is_clear_rather_than_a_panic() {

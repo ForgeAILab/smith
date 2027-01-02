@@ -172,6 +172,50 @@ async fn a_medium_file_reaches_the_next_request_as_numbered_text_without_an_arti
 }
 
 #[tokio::test]
+async fn a_large_search_reaches_the_next_request_inline_without_an_artifact() {
+    let fixture = Fixture::new();
+    let line = "    some text\n";
+    std::fs::write(fixture.project.path().join("medium.txt"), line.repeat(1000)).unwrap();
+    let provider = Arc::new(FakeProvider::new(
+        "example-model",
+        Capabilities::basic_streaming(),
+        vec![
+            tool_stream(
+                "file",
+                "search",
+                serde_json::json!({"pattern":"some text", "limit":1000}),
+            ),
+            done(),
+        ],
+    ));
+    let host = start(fixture.request(provider.clone(), None))
+        .await
+        .unwrap();
+    host.session()
+        .run(UserInput::text("Search medium.txt"))
+        .await
+        .unwrap();
+    let requests = provider.requests();
+    let messages = &requests[1].messages;
+    assert!(artifacts(messages).is_empty());
+    let text = messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .find_map(|part| match part {
+            ContentPart::ToolResult(result) if result.name == "search" => {
+                result.content[0].as_text()
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(text.contains("medium.txt:1:"));
+    assert!(
+        text.ends_with("matches to fit one result; narrow `path` or the pattern for the rest]")
+    );
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn many_medium_tool_results_in_one_task_survive_restart_without_replaying_effects() {
     const CALLS: usize = 18;
     let fixture = Fixture::new();
@@ -217,7 +261,7 @@ async fn many_medium_tool_results_in_one_task_survive_restart_without_replaying_
     let final_wire = serde_json::to_string(&requests.last().unwrap().messages).unwrap();
     assert!(final_wire.contains("DO_NOT_CHANGE_PUBLIC_API"));
     assert!(final_wire.contains("MIDDLE_DIAGNOSTIC_EXCERPT"));
-    assert!(final_wire.contains("discover it with registry.search"));
+    assert!(final_wire.contains("discover it with registry_search"));
     assert!(
         final_wire.len() < CALLS * text.len() / 2,
         "inline wire bytes {} vs raw captured text {}",

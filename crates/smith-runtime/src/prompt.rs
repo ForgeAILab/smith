@@ -200,7 +200,7 @@ results; when web_fetch is available, fetch a page only when a snippet leaves th
 unsettled, and prefer the one primary page that settles it over several that repeat it. Keep \
 to the source budget your task sets, or about ten pages when it sets none, then report what \
 is still open. Cite the URL of each page you used. A page too long to show whole shows its \
-beginning; continue it with artifact.read at the offset its result names. Report concisely, \
+beginning; continue it with artifact_read at the offset its result names. Report concisely, \
 with one list of sources at the end rather than a citation after every sentence.";
 
 const ADVISOR: &str = "\
@@ -664,7 +664,7 @@ pub fn web_research_fragment() -> ContextFragment {
         "smith.prompt.web-research",
         FragmentKind::DeveloperInstruction,
         FragmentSource::Host,
-        RegistryRevision::new("smith-prompt-web-research-2"),
+        RegistryRevision::new("smith-prompt-web-research-3"),
         FragmentContent::Text(WEB_RESEARCH.to_owned()),
     )
     .with_position(ContextPosition::new(
@@ -682,11 +682,14 @@ pub fn web_research_fragment() -> ContextFragment {
 pub(crate) fn web_research_eligible(
     tools: &[std::sync::Arc<dyn agent_runtime_core::tool::Tool>],
     hosted: &[agent_runtime_core::provider::HostedTool],
+    limits: &crate::capability_limits::CapabilityLimits,
 ) -> bool {
     !hosted.is_empty()
-        || tools
-            .iter()
-            .any(|tool| matches!(tool.spec().name.as_str(), "web_fetch" | "web_search"))
+        || tools.iter().any(|tool| {
+            let name = tool.spec().name;
+            matches!(name.as_str(), "web_fetch" | "web_search")
+                && limits.admits(&agent_runtime::registry::RegistryId::tool(name))
+        })
 }
 
 /// Returns all default fragments in canonical contribution order.
@@ -1053,7 +1056,7 @@ mod tests {
             "primary source",
             "only when a snippet leaves the claim",
             "about ten pages",
-            "artifact.read at the offset",
+            "artifact_read at the offset",
             "one list of sources",
         ] {
             assert!(prompt.contains(guidance), "{prompt}");

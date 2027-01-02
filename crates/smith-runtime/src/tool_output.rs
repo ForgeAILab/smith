@@ -207,7 +207,7 @@ impl ToolOutputProcessor for ContextOffloader {
         }
         let page_budget = (self.policy.reply_bytes as usize).saturating_sub(PAGE_PREVIEW_ROOM);
         let preview = (file_or_page && page_budget > self.preview_chars)
-            .then(|| page_preview(&outcome, page_budget))
+            .then(|| page_preview(&outcome, page_budget, view.call.name == "read"))
             .flatten()
             .unwrap_or_else(|| text_preview(&outcome, self.preview_chars));
         // Runtime persists the *unchanged* outcome before returning a reference.
@@ -228,7 +228,7 @@ fn carries_child_reply(value: &Value) -> bool {
 /// A file or fetched page too long to show whole: its beginning, up to `budget`
 /// bytes, and where the unshown text starts in the stored outcome. `None`
 /// when the outcome is not a single text part.
-fn page_preview(outcome: &ToolOutcome, budget: usize) -> Option<String> {
+fn page_preview(outcome: &ToolOutcome, budget: usize, read: bool) -> Option<String> {
     let [ContentPart::Text { text }] = outcome.content.as_inline()? else {
         return None;
     };
@@ -244,15 +244,25 @@ fn page_preview(outcome: &ToolOutcome, budget: usize) -> Option<String> {
         end = line + 1;
     }
     let head = &text[..end];
-    let continuation = continuation_offset(outcome, text, head).map_or_else(
-        || "read the artifact from its start".to_owned(),
-        |offset| format!("read on with artifact.read at offset {offset}"),
-    );
+    let continuation = if read && let Some(next) = next_read_line(head) {
+        format!("read on with read at offset {next}")
+    } else {
+        continuation_offset(outcome, text, head).map_or_else(
+            || "read the artifact from its start".to_owned(),
+            |offset| format!("read on with artifact_read at offset {offset}"),
+        )
+    };
     Some(format!(
         "{head}\n[Page continues: {} of {} bytes of text shown. The complete result is the artifact above; {continuation}.]",
         head.len(),
         text.len(),
     ))
+}
+
+fn next_read_line(head: &str) -> Option<usize> {
+    let last = head.strip_suffix('\n')?.rsplit('\n').next()?;
+    let (number, _) = last.split_once('\t')?;
+    number.trim_start().parse::<usize>().ok()?.checked_add(1)
 }
 
 /// The byte offset in the stored outcome, encoded as Runtime's offloader
@@ -289,8 +299,8 @@ impl ContextArtifactReader {
         );
         if self.lister_registered {
             message.push_str(&format!(
-                " Call {ARTIFACT_LIST_TOOL_NAME} to see this session's artifacts (find it with \
-                 registry.search, query: {ARTIFACT_LIST_DISCOVERY_QUERY}, if absent)."
+                " Call artifact_list to see this session's artifacts (find it with \
+                 registry_search, query: {ARTIFACT_LIST_DISCOVERY_QUERY}, if absent)."
             ));
         }
         RuntimeError { message, ..error }
@@ -349,7 +359,7 @@ impl Tool for ContextArtifactReader {
             .is_some_and(|limit| (1..=u64::from(self.page_bytes)).contains(&limit))
         {
             return Err(RuntimeError::tool(
-                "artifact.read must be prepared with the current page bound",
+                "artifact_read must be prepared with the current page bound",
             ));
         }
         self.inner
@@ -401,12 +411,11 @@ const fn default_list_rows() -> usize {
 
 impl ListArguments {
     fn parse(arguments: &Value) -> Result<Self, RuntimeError> {
-        let parsed: Self = serde_json::from_value(arguments.clone()).map_err(|error| {
-            RuntimeError::tool(format!("invalid {ARTIFACT_LIST_TOOL_NAME} input: {error}"))
-        })?;
+        let parsed: Self = serde_json::from_value(arguments.clone())
+            .map_err(|error| RuntimeError::tool(format!("invalid artifact_list input: {error}")))?;
         if !(1..=MAX_LIST_ROWS).contains(&parsed.limit) {
             return Err(RuntimeError::tool(format!(
-                "{ARTIFACT_LIST_TOOL_NAME} limit must be in 1..={MAX_LIST_ROWS}"
+                "artifact_list limit must be in 1..={MAX_LIST_ROWS}"
             )));
         }
         for (field, value) in [("purpose", &parsed.purpose), ("child_id", &parsed.child_id)] {
@@ -415,7 +424,7 @@ impl ListArguments {
                 .is_some_and(|value| value.is_empty() || value.chars().count() > MAX_PURPOSE_CHARS)
             {
                 return Err(RuntimeError::tool(format!(
-                    "{ARTIFACT_LIST_TOOL_NAME} {field} must contain 1..={MAX_PURPOSE_CHARS} characters"
+                    "artifact_list {field} must contain 1..={MAX_PURPOSE_CHARS} characters"
                 )));
             }
         }
@@ -471,7 +480,7 @@ impl Tool for ContextArtifactLister {
                  media type, bytes, turn, call, the child that produced it, and the child \
                  session a copied artifact came from), never content. Use it to find a real \
                  artifact id; ids are never constructed. Filter by purpose or child_id. Read a \
-                 listed artifact with artifact.read. Purposes include \
+                 listed artifact with artifact_read. Purposes include \
                  tool-output (your offloaded tool results), delegation.child-reply (a child's \
                  full reply), delegation.child-result (artifacts a child produced, copied to \
                  you), and child-transcript. Pages hold at most {MAX_LIST_ROWS} rows; follow \
@@ -634,7 +643,7 @@ fn text_preview(outcome: &ToolOutcome, limit: usize) -> String {
         .collect::<Vec<_>>()
         .join(" · ");
     sections.push(prefix(&metadata, limit / 4));
-    sections.push(format!("Read more with artifact.read; discover it with registry.search (query: {ARTIFACT_DISCOVERY_QUERY}) if absent."));
+    sections.push(format!("Read more with artifact_read; discover it with registry_search (query: {ARTIFACT_DISCOVERY_QUERY}) if absent."));
     let text = outcome
         .content
         .as_inline()
@@ -839,8 +848,7 @@ mod tests {
         assert_eq!(serde_json::to_vec(&patch.outcome).unwrap(), encoded);
         assert!(!store.directory().exists());
 
-        // One byte over: the second line continues in the stored JSON, after
-        // the escaped tab, quotes and newline of the first line.
+        // One byte over: point to the first unseen line in the original file.
         limits.reply_bytes -= 1;
         let offloader = limits.offloader(store.clone()).unwrap();
         let patch = offloader.process(&read, file).await.unwrap();
@@ -854,8 +862,67 @@ mod tests {
         assert!(preview.starts_with(&first));
         let stored = bytes(store.as_ref(), reference).await;
         assert_eq!(stored, encoded);
-        let offset = std::str::from_utf8(&stored).unwrap().find("2\\tx").unwrap();
-        assert!(preview.contains(&format!("artifact.read at offset {offset}.")));
+        assert!(preview.contains("read on with read at offset 2."));
+    }
+
+    #[tokio::test]
+    async fn a_cut_inside_one_read_line_keeps_the_artifact_byte_offset() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let mut read = view();
+        read.call.name = "read".into();
+        let file = ToolOutcome::text(format!("1\t{}\n", "x".repeat(100_000)));
+        let patch = policy()
+            .offloader(store.clone())
+            .unwrap()
+            .process(&read, file)
+            .await
+            .unwrap();
+        let ToolContent::Artifact {
+            preview, reference, ..
+        } = &patch.outcome.content
+        else {
+            panic!("expected artifact")
+        };
+        let stored = bytes(store.as_ref(), reference).await;
+        let start = std::str::from_utf8(&stored).unwrap().find("1\\tx").unwrap() + 3;
+        let offset = start + 65536 - PAGE_PREVIEW_ROOM - 2;
+        assert!(
+            preview[0]
+                .as_text()
+                .unwrap()
+                .contains(&format!("artifact_read at offset {offset}."))
+        );
+    }
+
+    #[test]
+    fn smith_prompts_and_artifact_descriptions_use_wire_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let tools = policy().artifact_tools(store.clone(), Some(store), None);
+        let mut fragments = crate::prompt::fragments(&crate::prompt::DynamicPromptContext {
+            todo_planning: true,
+            delegation: true,
+            ..Default::default()
+        });
+        fragments.push(crate::prompt::web_research_fragment());
+        let prompt = crate::prompt::render_fragments(&fragments);
+        for text in [
+            prompt,
+            named(&tools, "artifact.read").spec().description,
+            named(&tools, ARTIFACT_LIST_TOOL_NAME).spec().description,
+        ] {
+            // A period ending a sentence ("session-private artifact.") isn't a tool name.
+            for prefix in ["registry.", "artifact."] {
+                assert!(
+                    !text
+                        .split(prefix)
+                        .skip(1)
+                        .any(|suffix| suffix.starts_with(char::is_alphanumeric)),
+                    "{text}"
+                );
+            }
+        }
     }
     #[tokio::test]
     async fn a_fetched_page_stays_inline_up_to_the_ceiling_and_then_shows_its_beginning() {
@@ -1358,11 +1425,7 @@ mod tests {
             "{}",
             error.message
         );
-        assert!(
-            error.message.contains(ARTIFACT_LIST_TOOL_NAME),
-            "{}",
-            error.message
-        );
+        assert!(error.message.contains("artifact_list"), "{}", error.message);
 
         let alone = policy().artifact_tools(store.clone(), None, None);
         assert_eq!(alone.len(), 1);
@@ -1375,7 +1438,7 @@ mod tests {
             error.message
         );
         assert!(
-            !error.message.contains(ARTIFACT_LIST_TOOL_NAME),
+            !error.message.contains("artifact_list"),
             "{}",
             error.message
         );

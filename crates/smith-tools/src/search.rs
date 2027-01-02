@@ -36,12 +36,16 @@ const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Searches project files for a literal substring.
 #[derive(Debug, Default, Clone)]
 pub struct SearchTool {
+    pub(crate) inline_bytes: Option<usize>,
     pub(crate) secrets: Option<smith_host::secrets::SecretFilter>,
 }
 
 /// Standalone search, without session-specific credentials.
 #[allow(non_upper_case_globals)]
-pub const SearchTool: SearchTool = SearchTool { secrets: None };
+pub const SearchTool: SearchTool = SearchTool {
+    secrets: None,
+    inline_bytes: None,
+};
 
 #[async_trait]
 impl Tool for SearchTool {
@@ -207,28 +211,41 @@ impl Tool for SearchTool {
             }
         }
 
-        let found = matches.len();
-        let mut rendered = matches.join("\n");
-        if found == 0 {
-            // An empty result and a failed search look identical otherwise, and
-            // the model needs to tell "not present" from "I searched wrong".
-            rendered = format!(
-                "no matches for `{pattern}` in {files_searched} file(s) under `{}`",
-                display_path(ctx, &root)
-            );
-        } else if truncated {
-            rendered.push_str(&format!("\n\n[stopped at {limit} matches]"));
-        }
-
-        Ok(ToolOutcome {
-            value: json!({
-                "pattern": pattern,
-                "matches": found,
-                "files_searched": files_searched,
-                "truncated": truncated,
-            }),
-            content: vec![agent_runtime_core::content::ContentPart::text(rendered)].into(),
-            is_error: false,
+        crate::support::inline_prefix(self.inline_bytes, matches.len(), |found| {
+            let mut rendered = matches[..found].join("\n");
+            let cut = found < matches.len();
+            if cut {
+                rendered.push_str(&format!("\n\n[stopped at {found} matches to fit one result; narrow `path` or the pattern for the rest]"));
+            } else if found == 0 {
+                let path = display_path(ctx, &root);
+                let shown = if path.is_empty() { "." } else { &path };
+                rendered = format!(
+                    "no matches for `{pattern}` in {files_searched} file(s) under `{shown}`"
+                );
+                if pattern.starts_with('^')
+                    || pattern.ends_with('$')
+                    || pattern
+                        .split_once('[')
+                        .is_some_and(|(_, rest)| rest.contains(']'))
+                    || ["|", ".*", ".+", r"\d", r"\w", r"\s", r"\b", r"\(", r"\."]
+                        .iter()
+                        .any(|token| pattern.contains(token))
+                {
+                    rendered.push_str(". The pattern is matched as literal text, not as a regular expression; search each alternative on its own.");
+                }
+            } else if truncated {
+                rendered.push_str(&format!("\n\n[stopped at {limit} matches]"));
+            }
+            ToolOutcome {
+                value: json!({
+                    "pattern": pattern,
+                    "matches": found,
+                    "files_searched": files_searched,
+                    "truncated": truncated || cut,
+                }),
+                content: vec![agent_runtime_core::content::ContentPart::text(rendered)].into(),
+                is_error: false,
+            }
         })
     }
 }
@@ -257,6 +274,45 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join("src/main.rs"), "fn main() {\n    retry();\n}\n").unwrap();
         std::fs::write(dir.join("notes.md"), "The RETRY policy is documented.\n").unwrap();
+    }
+
+    #[tokio::test]
+    async fn inline_search_counts_only_visible_matches() {
+        let (dir, ctx) = project();
+        std::fs::write(
+            dir.path().join("file"),
+            "foo\t\"\\123456789012345678901234\n".repeat(1000),
+        )
+        .unwrap();
+        let result = SearchTool {
+            inline_bytes: Some(8192),
+            ..SearchTool
+        }
+        .invoke(json!({"pattern":"foo","limit":1000}), &ctx)
+        .await
+        .unwrap();
+        assert!(serde_json::to_vec(&result).unwrap().len() <= 8192);
+        let text = text_of(&result);
+        let k = text.lines().filter(|l| l.starts_with("file:")).count();
+        assert_eq!(result.value["matches"], k);
+        assert!(text.ends_with(&format!(
+            "[stopped at {k} matches to fit one result; narrow `path` or the pattern for the rest]"
+        )));
+    }
+
+    #[tokio::test]
+    async fn literal_hint_only_for_regex_like_misses() {
+        let (dir, ctx) = project();
+        std::fs::write(dir.path().join("file"), "foo").unwrap();
+        for pattern in ["foo|bar", "zzz"] {
+            let result = SearchTool
+                .invoke(json!({"pattern":pattern}), &ctx)
+                .await
+                .unwrap();
+            let text = text_of(&result);
+            assert_eq!(text.contains("literal text"), pattern != "zzz");
+            assert!(text.contains("under `.`"));
+        }
     }
 
     #[tokio::test]
@@ -380,6 +436,7 @@ mod tests {
         filter.register("demo", &key);
         let search = SearchTool {
             secrets: Some(filter),
+            ..SearchTool
         };
         let result = search
             .invoke(json!({"pattern":"header"}), &ctx)

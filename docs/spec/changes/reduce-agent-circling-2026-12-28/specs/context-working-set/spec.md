@@ -22,8 +22,7 @@ that ceiling with the reference, as a fetched page does.
 - **WHEN** Smith offloads the result
 - **THEN** it stores the unchanged outcome and shows the numbered text from
   the beginning, leaving room for the reference and continuation note
-- **AND** the note gives the `artifact.read` byte offset of the next text in
-  the stored outcome, or directs the model to its start if the offset is unknown
+- **AND** the note names `read` with the line offset of the first line not shown; when the shown text does not end at a line it gives the `artifact.read` byte offset, or directs the model to the artifact's start if that offset is unknown
 
 ## MODIFIED Requirements
 

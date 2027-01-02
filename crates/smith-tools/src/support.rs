@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use agent_runtime_core::error::{ErrorKind, RuntimeError};
 use agent_runtime_core::security::SecurityResource;
-use agent_runtime_core::tool::{InvocationContext, PreparationContext};
+use agent_runtime_core::tool::{InvocationContext, PreparationContext, ToolOutcome};
 use agent_runtime_core::workspace::Workspace;
 use serde_json::Value;
 use smith_host::workspace::{FileVersion, ProjectWorkspace};
@@ -345,6 +345,35 @@ pub fn display_path(ctx: &InvocationContext, path: &std::path::Path) -> String {
         |_| path.display().to_string(),
         |rest| rest.display().to_string(),
     )
+}
+
+pub(crate) fn fits(outcome: &ToolOutcome, budget: Option<usize>) -> bool {
+    budget.is_none_or(|bytes| serde_json::to_vec(outcome).is_ok_and(|json| json.len() <= bytes))
+}
+
+/// Find the longest fitting prefix, including the continuation note and metadata.
+pub(crate) fn inline_prefix(
+    budget: Option<usize>,
+    count: usize,
+    render: impl Fn(usize) -> ToolOutcome,
+) -> Result<ToolOutcome, RuntimeError> {
+    let full = render(count);
+    if fits(&full, budget) {
+        return Ok(full);
+    }
+    let mut low = 0;
+    let mut high = count;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if fits(&render(mid), budget) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    low.checked_sub(1)
+        .map(render)
+        .ok_or_else(|| invalid("result metadata exceeds the inline window"))
 }
 
 #[cfg(test)]

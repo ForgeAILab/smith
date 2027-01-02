@@ -72,7 +72,7 @@ pub(crate) fn activatable_tools(
         return None;
     }
     let body = format!(
-        "Tools you can activate with registry.activate (ids `tool:<name>`): {}.",
+        "Tools you can activate with registry_activate (ids `tool:<name>`): {}.",
         names.join(", ")
     );
     use sha2::{Digest, Sha256};
@@ -275,7 +275,7 @@ mod tests {
         .unwrap();
         let open =
             activatable_tools(&tools, &abilities, &CapabilityLimits::default(), false).unwrap();
-        assert!(open.body.contains("registry.activate"), "{}", open.body);
+        assert!(open.body.contains("registry_activate"), "{}", open.body);
         assert!(open.body.contains("agent"), "{}", open.body);
         // `write_todos` is pinned into every session, so the index never
         // offers it for activation.

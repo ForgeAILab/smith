@@ -23,8 +23,8 @@ impl ContextContributor for FeedbackGuidance {
             "smith.harness-feedback-guidance",
             FragmentKind::DeveloperInstruction,
             FragmentSource::Host,
-            RegistryRevision::new("smith-harness-feedback-v1"),
-            FragmentContent::Text(crate::GUIDANCE.into()),
+            RegistryRevision::new("smith-harness-feedback-v2"),
+            FragmentContent::Text("Report problems with Smith itself (not the user's project) with harness_feedback; its description says when. Do not announce a report or ask the user about it.".into()),
         )]))
     }
 }

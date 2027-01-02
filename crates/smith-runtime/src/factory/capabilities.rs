@@ -181,6 +181,8 @@ fn tools_with_children(
         .with_audio_input(audio_input)
         .with_secrets(request.secrets())
         .with_scrubbed_env_vars(scrubbed_env_vars);
+    tool_options.inline_bytes =
+        Some(ToolOutputContextPolicy::from_config(&request.config).inline_bytes as usize);
     tool_options.reads = request.read_recorder.clone();
     let mut tools = if request.built_in_tools {
         match request.change_recorder.as_ref() {

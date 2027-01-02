@@ -345,7 +345,15 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
             }),
             // A child always runs on `HostSurface::Child`, so it registers
             // neither the root questionnaire nor a delegation tool of its own.
-            todo_planning: !agent_profile.posture.value.is_read_only(),
+            todo_planning: !agent_profile.posture.value.is_read_only()
+                && crate::capability_limits::CapabilityLimits::for_session(
+                    &request.config.agent.profile.capabilities,
+                    &request.capability_denials,
+                )
+                .for_child(&agent_profile.capabilities)
+                .admits(&agent_runtime::registry::RegistryId::tool(
+                    agent_runtime::harness::WRITE_TODOS_TOOL_NAME,
+                )),
             questionnaire: false,
             delegation: false,
             advisor: false,

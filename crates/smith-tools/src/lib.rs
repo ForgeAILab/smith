@@ -91,6 +91,8 @@ use agent_runtime_core::tool::Tool;
 /// Host-supplied options for assembling Smith's built-in tool set.
 #[derive(Clone)]
 pub struct BuiltInToolOptions {
+    /// Maximum serialized bytes for pageable output, when offloading is enabled.
+    pub inline_bytes: Option<usize>,
     /// Session-local proof shared with committed summary attachments.
     pub reads: Arc<ReadRecorder>,
     /// The owning session's shared marker registry.
@@ -123,6 +125,7 @@ impl BuiltInToolOptions {
         Self {
             background,
             image_limits,
+            inline_bytes: None,
             audio_input: Default::default(),
             scrubbed_env_vars: Arc::from([]),
             reads: ReadRecorder::new(),
@@ -161,9 +164,12 @@ pub(crate) fn built_in(options: BuiltInToolOptions) -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(ReadTool::new(options.image_limits.clone()).with_secrets(options.secrets.clone())),
         Arc::new(VideoViewTool::new(options.image_limits).with_audio_input(options.audio_input)),
-        Arc::new(ListTool),
+        Arc::new(ListTool {
+            inline_bytes: options.inline_bytes,
+        }),
         Arc::new(SearchTool {
             secrets: Some(options.secrets.clone()),
+            inline_bytes: options.inline_bytes,
         }),
         Arc::new(EditTool {
             secrets: Some(options.secrets),
@@ -171,7 +177,10 @@ pub(crate) fn built_in(options: BuiltInToolOptions) -> Vec<Arc<dyn Tool>> {
         Arc::new(
             ShellTool::new(background.clone()).with_scrubbed_env_vars(options.scrubbed_env_vars),
         ),
-        Arc::new(TaskOutputTool::new(background.clone())),
+        Arc::new(TaskOutputTool {
+            inline_bytes: options.inline_bytes,
+            background: background.clone(),
+        }),
         Arc::new(TaskStopTool::new(background)),
     ]
 }
@@ -236,12 +245,28 @@ pub fn read_only_with_media(
     audio_input: Arc<VideoAudioInput>,
     secrets: smith_host::secrets::SecretFilter,
 ) -> Vec<Arc<dyn Tool>> {
+    let options = BuiltInToolOptions::new(background::unavailable(), image_limits)
+        .with_audio_input(audio_input)
+        .with_secrets(secrets);
+    read_only_with_options(options)
+}
+
+/// Read-only tools with session-specific output bounds.
+pub fn read_only_with_options(options: BuiltInToolOptions) -> Vec<Arc<dyn Tool>> {
+    let BuiltInToolOptions {
+        image_limits,
+        audio_input,
+        secrets,
+        inline_bytes,
+        ..
+    } = options;
     vec![
         Arc::new(ReadTool::new(image_limits.clone()).with_secrets(secrets.clone())),
         Arc::new(VideoViewTool::new(image_limits).with_audio_input(audio_input)),
-        Arc::new(ListTool),
+        Arc::new(ListTool { inline_bytes }),
         Arc::new(SearchTool {
             secrets: Some(secrets),
+            inline_bytes,
         }),
     ]
 }

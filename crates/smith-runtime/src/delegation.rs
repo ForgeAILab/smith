@@ -487,18 +487,18 @@ impl ChildRuntimeFactory for SmithChildFactory {
         crate::factory::modules::reject_sandbox_pipeline_ordering(&mut module_plan);
         let image_limits = crate::factory::image_limits_for_provider_kind(&route.provider_kind);
         let audio_input = route.audio_input.clone();
+        let mut options = smith_tools::BuiltInToolOptions::new(
+            smith_tools::background::unavailable(),
+            image_limits,
+        )
+        .with_audio_input(audio_input)
+        .with_secrets(self.secrets.clone())
+        .with_scrubbed_env_vars(Arc::clone(&self.scrubbed_env_vars));
+        options.inline_bytes = Some(route.tool_output_context.inline_bytes as usize);
         let mut tools = if write_capable {
-            smith_tools::all_with_options(
-                smith_tools::BuiltInToolOptions::new(
-                    smith_tools::background::unavailable(),
-                    image_limits,
-                )
-                .with_audio_input(audio_input)
-                .with_secrets(self.secrets.clone())
-                .with_scrubbed_env_vars(Arc::clone(&self.scrubbed_env_vars)),
-            )
+            smith_tools::all_with_options(options)
         } else {
-            smith_tools::read_only_with_media(image_limits, audio_input, self.secrets.clone())
+            smith_tools::read_only_with_options(options)
         };
         let plugin_tools = route
             .plugins
@@ -635,11 +635,12 @@ impl ChildRuntimeFactory for SmithChildFactory {
             } else {
                 Vec::new()
             };
-        let prompt_contributor = if crate::prompt::web_research_eligible(&tools, &hosted_tools) {
-            route.prompt_contributor.with_web_research()
-        } else {
-            route.prompt_contributor.clone()
-        };
+        let prompt_contributor =
+            if crate::prompt::web_research_eligible(&tools, &hosted_tools, &child_limits) {
+                route.prompt_contributor.with_web_research()
+            } else {
+                route.prompt_contributor.clone()
+            };
         let mut builder = RuntimeBuilder::new(route.model.clone())
             .request_sizer(Arc::new(
                 crate::image_sizing::SmithRequestSizer::for_provider_and_model(
@@ -749,8 +750,8 @@ impl ChildRuntimeFactory for SmithChildFactory {
         for skill in skills {
             builder = builder.ability(skill);
         }
-        let mut builder =
-            crate::factory::modules::apply(builder, &module_plan).turn_commit_hook(module_model);
+        let mut builder = crate::factory::modules::apply(builder, &module_plan, &child_limits)
+            .turn_commit_hook(module_model);
         if let Some(filter) =
             crate::factory::modules::sandbox_health_filter(&modules, &module_plan, true)
         {

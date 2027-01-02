@@ -72,7 +72,10 @@ pub(super) fn prepare_prompt_stage(
                 .map(|instructions| instructions.value.clone()),
             revision: agent_profile.revision.clone(),
         }),
-        todo_planning: capabilities::todo_planning_eligible(request),
+        todo_planning: capabilities::todo_planning_eligible(request)
+            && limits.admits(&agent_runtime::registry::RegistryId::tool(
+                agent_runtime::harness::WRITE_TODOS_TOOL_NAME,
+            )),
         questionnaire: interaction_ready,
         delegation: capabilities::delegation_eligible(request)
             && limits.admits(&agent_runtime::registry::RegistryId::tool(
@@ -712,7 +715,11 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         ))
         .activation_budget(activation_budget)
         .context_contributor(Arc::new(
-            if crate::prompt::web_research_eligible(&capabilities.tools, &web.hosted) {
+            if crate::prompt::web_research_eligible(
+                &capabilities.tools,
+                &web.hosted,
+                &capability_limits,
+            ) {
                 prompt.contributor.with_web_research()
             } else {
                 prompt.contributor.clone()
@@ -842,7 +849,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         semantic_summary.is_some(),
         session_history.clone(),
     )?;
-    let mut builder = modules::apply(builder, &module_plan);
+    let mut builder = modules::apply(builder, &module_plan, &capability_limits);
     let mut composition = request.modules.clone();
     if let Some(plugins) = request.plugin_profiles.get(&config.agent.profile.name) {
         composition
