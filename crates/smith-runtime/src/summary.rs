@@ -74,7 +74,9 @@ pub struct SummaryInstructions {
     default: String,
     /// `Some` while `/compact` runs, with the instructions typed for it.
     manual: Mutex<Option<Option<String>>>,
-    full_window: std::sync::atomic::AtomicBool,
+    // A count, not a flag: an idle summary and a model-switch summary can
+    // overlap, and the first to end must not switch the other one off.
+    full_window: std::sync::atomic::AtomicUsize,
 }
 
 impl fmt::Debug for SummaryInstructions {
@@ -100,19 +102,19 @@ impl Drop for FullWindow<'_> {
     fn drop(&mut self) {
         self.0
             .full_window
-            .store(false, std::sync::atomic::Ordering::Release);
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
     }
 }
 
 impl SummaryInstructions {
     pub(crate) fn full_window(&self) -> FullWindow<'_> {
         self.full_window
-            .store(true, std::sync::atomic::Ordering::Release);
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         FullWindow(self)
     }
 
     pub(crate) fn uses_full_window(&self) -> bool {
-        self.full_window.load(std::sync::atomic::Ordering::Acquire)
+        self.full_window.load(std::sync::atomic::Ordering::Acquire) > 0
     }
 
     /// Creates instructions, preserving Smith's factuality constraints.
@@ -702,6 +704,17 @@ impl SummaryModel for FilteredSummary {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn overlapping_full_window_guards_keep_the_full_window() {
+        let instructions = super::SummaryInstructions::new(None);
+        let idle = instructions.full_window();
+        let handoff = instructions.full_window();
+        drop(idle);
+        assert!(instructions.uses_full_window());
+        drop(handoff);
+        assert!(!instructions.uses_full_window());
+    }
     use agent_runtime::provider::fake::{FakeProvider, ScriptedStream};
     use agent_runtime_core::clock::SystemClock;
     use agent_runtime_core::content::Message;
