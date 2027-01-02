@@ -195,14 +195,14 @@ pub fn resolve_plugin_selection(
     request: &super::ResolveRequest,
 ) -> Result<PluginSelection, ConfigError> {
     use super::agent::{profile_contributions, select_profile};
-    use super::load::{Declarations, contributions_of, discover, env_contributions, load};
+    use super::load::{Declarations, contributions_of, discover, env_contributions};
 
     let layout = discover(request)?;
     let mut declarations = Declarations::default();
     let mut layers = vec![defaults(&request.known_plugins)];
     let mut unknown_plugins = Vec::new();
     for file in &layout.files {
-        let loaded = load(&file.path, file.layer)?;
+        let loaded = request.files().load(&file.path, file.layer)?;
         report_file_plugins(
             &loaded.file,
             file.layer,

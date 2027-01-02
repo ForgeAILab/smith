@@ -664,6 +664,11 @@ pub async fn start_with_modules(
         client.module_notification_sender(),
         persistence_redactor.clone(),
     );
+    #[cfg(unix)]
+    if let Some(paths) = &paths {
+        let directory = paths.directory().to_owned();
+        tokio::task::spawn_blocking(move || crate::private_storage::sweep_temporaries(&directory));
+    }
     Ok(HostSession {
         project_root: request.project_root,
         runtime,

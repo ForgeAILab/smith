@@ -65,6 +65,7 @@ zeroize = { workspace = true }
 nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
+smith-config = { workspace = true, features = ["test-counters"] }
 agent-runtime-mcp = { workspace = true }
 smith-test-module = { workspace = true }
 agent-runtime = { workspace = true }

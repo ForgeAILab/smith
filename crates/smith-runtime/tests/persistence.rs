@@ -376,7 +376,8 @@ async fn a_concurrent_reader_never_observes_a_partially_written_snapshot() {
     while let Some(entry) = entries.next_entry().await.expect("an entry") {
         names.push(entry.file_name().to_string_lossy().into_owned());
     }
-    assert_eq!(names, vec!["s-atomic.snapshot.json".to_owned()]);
+    names.sort();
+    assert_eq!(names, ["s-atomic.listing.json", "s-atomic.snapshot.json"]);
 }
 
 #[tokio::test]

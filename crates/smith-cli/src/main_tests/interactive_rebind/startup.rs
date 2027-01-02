@@ -159,3 +159,78 @@ async fn withheld_plugin_warning_is_once_per_terminal_open() {
         Box::pin(started.host.shutdown()).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn headless_start_skips_listing() {
+    if !isolated() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let selection = Selection {
+        project: Some(fixture.project.path().into()),
+        ..Default::default()
+    };
+    let start = || start_host(&selection, None, HostSurface::Headless, None, None);
+    let first = Box::pin(start()).await.unwrap();
+    let paths = first.host.paths().unwrap().clone();
+    let id = first.host.session().id().clone();
+    first.host.shutdown().await.unwrap();
+    assert!(paths.snapshot(&id).unwrap().exists());
+    let listing = paths.directory().join(format!("{id}.listing.json"));
+    let _ = std::fs::remove_file(&listing);
+    let second = Box::pin(start()).await.unwrap();
+    assert!(second.sessions.is_empty());
+    assert!(!listing.exists(), "headless start backfilled the listing");
+    second.host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn one_scan_and_one_read_per_file_per_start() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !isolated() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join(".smith/config.toml");
+    let user = smith_config::credential::user_state_root().unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("config.toml"), "# user").unwrap();
+    let mut config = std::fs::read_to_string(&path).unwrap();
+    for child in ["one", "two", "three"] {
+        config.push_str(&format!(
+            "\n[profiles.{child}]\nextends = \"dev\"\nuse = [\"child\"]\n"
+        ));
+    }
+    let selection = Selection {
+        project: Some(fixture.project.path().into()),
+        ..Default::default()
+    };
+    for profile in ["dev", "review"] {
+        std::fs::write(
+            &path,
+            config.replace(
+                "default_profile = \"dev\"",
+                &format!("default_profile = \"{profile}\""),
+            ),
+        )
+        .unwrap();
+        let started = Box::pin(start_host(
+            &selection,
+            None,
+            HostSurface::Headless,
+            None,
+            None,
+        ))
+        .await
+        .unwrap();
+        assert_eq!(started.agents.profile.name, profile);
+        assert_eq!(
+            (
+                smith_config::resolve::CONFIG_READS.swap(0, Relaxed),
+                crate::plugins::SCANS.swap(0, Relaxed)
+            ),
+            (2, 1)
+        );
+        started.host.shutdown().await.unwrap();
+    }
+}

@@ -377,6 +377,32 @@ function runBinary(binary, args, env) {
   process.on("SIGTERM", () => child.kill("SIGTERM"));
 }
 
+function releaseInUse(folder) {
+  // pgrep takes an extended regular expression, not a literal path.
+  const pattern = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const result = childProcess.spawnSync("pgrep", ["-f", pattern], { stdio: "ignore" });
+  return Boolean(result.error) || result.status !== 1;
+}
+
+function pruneReleases(cacheRoot, keepTag, now, inUse) {
+  for (const area of ["archives", "releases"]) {
+    const parent = path.resolve(cacheRoot, area);
+    try {
+      if (!fs.lstatSync(cacheRoot).isDirectory() || !fs.lstatSync(parent).isDirectory()) continue;
+      for (const tag of fs.readdirSync(parent)) {
+        if (tag === keepTag) continue;
+        const folder = path.join(parent, tag);
+        try {
+          const stat = fs.lstatSync(folder);
+          if (!stat.isDirectory() || !(now - stat.mtimeMs > 86400000)) continue;
+          if (area === "releases" && inUse(folder) !== false) continue;
+          fs.rmSync(folder, { recursive: true });
+        } catch {}
+      }
+    } catch {}
+  }
+}
+
 async function main() {
   const rawArgs = process.argv.slice(2);
   if (isHelp(rawArgs)) {
@@ -396,6 +422,7 @@ async function main() {
   }
 
   const release = await ensureRelease(options.release);
+  pruneReleases(CACHE_ROOT, release.tag, Date.now(), releaseInUse);
 
   if (options.mode === "install") {
     installBinary(release.binaryPath, options.installDir, release.tag);
@@ -405,7 +432,7 @@ async function main() {
   runBinary(release.binaryPath, options.passthrough, { ...process.env });
 }
 
-module.exports = { defaultInstallDir, onPath, parseArgs, platformInfo };
+module.exports = { defaultInstallDir, onPath, parseArgs, platformInfo, pruneReleases };
 
 if (require.main === module) {
   main().catch((error) => {

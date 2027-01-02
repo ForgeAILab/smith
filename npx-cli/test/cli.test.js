@@ -98,3 +98,32 @@ test("PATH membership ignores trailing separators and relative spellings", () =>
   assert.equal(onPath("/home/tester/.local/bin", { PATH: "/usr/bin:/usr/local/bin" }), false);
   assert.equal(onPath("/home/tester/.local/bin", {}), false);
 });
+
+test("pruning keeps active, current, fresh and linked releases", (t) => {
+  const fs = require("node:fs");
+  const { pruneReleases } = require("../bin/cli.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "smith-releases-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const old = new Date(now - 86400001);
+  for (const area of ["archives", "releases"]) {
+    const dir = path.join(root, area);
+    for (const tag of ["unused", "current", "running", "fresh", "unknown"]) {
+      const folder = path.join(dir, tag);
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, "artifact"), "");
+      if (tag !== "fresh") fs.utimesSync(folder, old, old);
+    }
+    fs.symlinkSync(path.join(root, "outside"), path.join(dir, "link"), "dir");
+    fs.writeFileSync(path.join(dir, "file"), "");
+  }
+  fs.mkdirSync(path.join(root, "outside"));
+  fs.utimesSync(path.join(root, "outside"), old, old);
+  pruneReleases(root, "current", now, (folder) => {
+    if (path.basename(folder) === "unknown") throw new Error("no pgrep");
+    return folder === path.join(root, "releases", "running");
+  });
+  assert.deepEqual(fs.readdirSync(path.join(root, "archives")).sort(), ["current", "file", "fresh", "link"]);
+  assert.deepEqual(fs.readdirSync(path.join(root, "releases")).sort(), ["current", "file", "fresh", "link", "running", "unknown"]);
+  assert.ok(fs.existsSync(path.join(root, "outside")));
+});

@@ -34,6 +34,7 @@
 //! Resume wiring and rebuilding a snapshot from a crashed journal are
 //! deliberately not here; they are separate tasks that build on this contract.
 
+mod listing;
 pub(crate) mod pictures;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -232,6 +233,7 @@ impl SessionPaths {
     pub async fn remove_session_files(&self, session: &SessionId) -> Result<(), RuntimeError> {
         let files = [
             self.snapshot(session)?,
+            self.directory.join(format!("{session}.listing.json")),
             self.journal(session)?,
             self.lifecycle_lock(session)?,
             self.shell(session)?,
@@ -474,13 +476,19 @@ struct StoredListingMetadata {
 /// a session is one directory listing rather than a join across two trees.
 #[derive(Debug)]
 pub struct FileSessionStore {
+    #[cfg(test)]
+    listing_reads: std::sync::atomic::AtomicUsize,
     paths: SessionPaths,
 }
 
 impl FileSessionStore {
     /// A store over `paths`.
     pub fn new(paths: SessionPaths) -> Self {
-        Self { paths }
+        Self {
+            paths,
+            #[cfg(test)]
+            listing_reads: Default::default(),
+        }
     }
 
     /// The paths this store reads and writes.
@@ -526,43 +534,19 @@ impl FileSessionStore {
                 continue;
             };
 
-            let bytes = match read_private(&path).await {
-                Ok(Some(bytes)) => bytes,
-                Ok(None) => continue,
-                Err(error) => {
-                    tracing::warn!(path = %path.display(), %error, "skipping unreadable snapshot");
-                    continue;
-                }
+            let Some(record) = self.listing(&path, id).await else {
+                continue;
             };
-            let version = match serde_json::from_slice::<StoredVersion>(&bytes) {
-                Ok(version) => version.schema_version,
-                Err(err) => {
-                    tracing::warn!(path = %path.display(), %err, "skipping unversioned snapshot");
-                    continue;
-                }
-            };
-            let (updated, metadata) = if matches!(version, INLINE_SCHEMA | SNAPSHOT_SCHEMA_VERSION)
-            {
-                serde_json::from_slice::<StoredIdentity>(&bytes)
-                    .ok()
-                    .map_or((None, None), |identity| {
-                        child_sessions.extend(catalog_child_sessions(
-                            &identity.snapshot,
-                            &SessionId::new(id),
-                        ));
-                        (Some(identity.snapshot.updated), identity.listing)
-                    })
-            } else {
-                (None, None)
-            };
+            child_sessions.extend(record.children);
+            let metadata = record.listing;
             let metadata =
                 metadata.filter(|metadata| metadata.schema_version == LISTING_SCHEMA_VERSION);
 
             listings.push(SessionListing {
                 id: SessionId::new(id),
                 path,
-                schema_version: version,
-                updated,
+                schema_version: record.snapshot_version,
+                updated: record.updated,
                 turn_count: metadata.as_ref().map(|metadata| metadata.turn_count),
                 provider: metadata
                     .as_ref()
@@ -591,8 +575,11 @@ impl FileSessionStore {
 /// Uses the parent's durable ownership records rather than the child's name:
 /// the child's snapshot identity contains counters, not a parent relation.
 /// Unsupported catalogs cannot establish ownership and leave listings intact.
-fn catalog_child_sessions(snapshot: &StoredIdentityPayload, parent: &SessionId) -> Vec<SessionId> {
-    let Some(state) = snapshot.extension_state.get(CHILD_CATALOG_NAMESPACE) else {
+fn catalog_child_sessions(
+    extension_state: &BTreeMap<String, VersionedSessionState>,
+    parent: &SessionId,
+) -> Vec<SessionId> {
+    let Some(state) = extension_state.get(CHILD_CATALOG_NAMESPACE) else {
         return Vec::new();
     };
     if state.revision != DurableChildCatalog::revision()
@@ -710,7 +697,9 @@ impl FileSessionStore {
             )
         })?;
 
-        write_private_atomically(&path, &bytes).await
+        write_private_atomically(&path, &bytes).await?;
+        listing::save(&path, &stored).await;
+        Ok(())
     }
 }
 
@@ -810,12 +799,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn removing_one_session_deletes_only_its_six_files_and_rejects_escaping_ids() {
+    async fn removing_one_session_deletes_only_its_seven_files_and_rejects_escaping_ids() {
         let root = tempfile::tempdir().expect("root");
         let paths = SessionPaths::new(root.path(), &project());
         std::fs::create_dir_all(paths.directory()).expect("directory");
         let suffixes = [
             ".snapshot.json",
+            ".listing.json",
             ".jsonl",
             ".session.lock",
             ".shell.jsonl",
@@ -915,5 +905,79 @@ mod tests {
 
         let contents = std::fs::read_to_string(&path).expect("a readable log");
         assert_eq!(contents, "first\nsecond\n");
+    }
+
+    #[tokio::test]
+    async fn listing_reuses_only_fresh_valid_sidecars() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = SessionPaths::new(root.path(), &ProjectId::new("demo").unwrap());
+        let store = FileSessionStore::new(paths.clone());
+        let reads = || {
+            store
+                .listing_reads
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        for n in 1..=3 {
+            store
+                .save_owned(SessionSnapshot {
+                    id: SessionId::new(n.to_string()),
+                    history: vec![],
+                    usage: Default::default(),
+                    identity: Default::default(),
+                    manifests: vec![],
+                    extension_state: Default::default(),
+                    updated: Timestamp(n),
+                })
+                .await
+                .unwrap();
+        }
+        let rows = store.list().await.unwrap();
+        assert_eq!(reads(), 0);
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            std::fs::remove_file(paths.directory().join(format!("{}.listing.json", row.id)))
+                .unwrap();
+        }
+        assert_eq!(store.list().await.unwrap(), rows);
+        assert_eq!(reads(), 3);
+        let sidecar = paths.directory().join("1.listing.json");
+        let path = &rows[2].path;
+        let mut old: StoredSnapshot =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let modified = path.metadata().unwrap().modified().unwrap();
+        old.snapshot.updated = Timestamp(1000);
+        std::fs::write(path, serde_json::to_vec(&old).unwrap()).unwrap();
+        // Same mtime, different length, as on a coarse filesystem.
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let updated = store.list().await.unwrap();
+        assert_eq!(updated[0].updated, Some(Timestamp(1000)));
+        assert_eq!(reads(), 4);
+        assert_eq!(store.list().await.unwrap(), updated);
+        assert_eq!(reads(), 4);
+        let mut future: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
+        future["schema_version"] = 2.into();
+        for bytes in [b"bad".to_vec(), serde_json::to_vec(&future).unwrap()] {
+            std::fs::write(&sidecar, bytes).unwrap();
+            assert_eq!(store.list().await.unwrap(), updated);
+        }
+        assert_eq!(reads(), 6);
+        // Same length, different mtime.
+        old.snapshot.updated = Timestamp(2000);
+        std::fs::write(path, serde_json::to_vec(&old).unwrap()).unwrap();
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(modified - std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(
+            store.list().await.unwrap()[0].updated,
+            Some(Timestamp(2000))
+        );
+        assert_eq!(reads(), 7);
+        paths.remove_session_files(&updated[0].id).await.unwrap();
+        assert!(!sidecar.exists());
     }
 }

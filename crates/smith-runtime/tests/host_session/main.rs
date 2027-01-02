@@ -65,6 +65,8 @@ mod reasoning;
 mod resume;
 mod secrets;
 mod semantic_summaries;
+#[cfg(unix)]
+mod sweep;
 mod todos;
 
 const CONFIG: &str = r#"

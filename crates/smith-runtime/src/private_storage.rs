@@ -530,6 +530,58 @@ fn temporary_path(path: &Path) -> PathBuf {
     ))
 }
 
+/// Best-effort cleanup of abandoned atomic writes. A PID may refer to a
+/// different namespace on a shared volume, so always require age as well.
+#[cfg(unix)]
+pub(crate) fn sweep_temporaries(directory: &Path) {
+    use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
+    use std::{fs, time::Duration};
+
+    fn writer(name: &str) -> Option<i32> {
+        let name = name.strip_prefix('.')?.strip_suffix(".tmp")?;
+        let (prefix, counter) = name.rsplit_once('.')?;
+        let (file, pid) = prefix.rsplit_once('.')?;
+        if file.is_empty()
+            || counter.is_empty()
+            || !counter
+                .bytes()
+                .chain(pid.bytes())
+                .all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        pid.parse().ok()
+    }
+
+    if !fs::symlink_metadata(directory).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(writer) else {
+            continue;
+        };
+        if pid <= 0 || pid as u32 == std::process::id() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_file()
+            && meta
+                .modified()
+                .ok()
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(3600))
+            && kill(Pid::from_raw(pid), None) == Err(Errno::ESRCH)
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn io_error(message: String) -> RuntimeError {
     RuntimeError::new(ErrorKind::Internal, message)
 }

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::runtime_host::inputs::files;
 use agent_runtime_core::store::Secret;
 use anyhow::{Context, Result};
 use futures_util::{StreamExt, stream};
@@ -62,6 +63,9 @@ fn fingerprint(catalog: &CatalogSnapshot) -> String {
 /// authorize forwarding a credential to a discovery endpoint.
 fn provider_names(user_dir: &Path) -> Result<Vec<String>> {
     let path = user_dir.join("config.toml");
+    if let Some(names) = files().cached_provider_names(&path) {
+        return Ok(names);
+    }
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -232,7 +236,9 @@ fn scope_field(digest: &mut Sha256, bytes: &[u8]) {
 fn available_target(user_dir: &Path, name: &str) -> Result<Option<ProviderModelTarget>> {
     let provider = selected_account(
         user_dir,
-        resolve_user_provider(user_dir, name).map_err(|error| anyhow::anyhow!("{error}"))?,
+        files()
+            .resolve_user_provider(user_dir, name)
+            .map_err(|error| anyhow::anyhow!("{error}"))?,
     );
     if !supports_listing(&provider) {
         return Ok(None);
@@ -283,7 +289,9 @@ where
 async fn explicit_target(user_dir: &Path, name: &str) -> Result<Option<ProviderModelTarget>> {
     let provider = selected_account(
         user_dir,
-        resolve_user_provider(user_dir, name).map_err(|error| anyhow::anyhow!("{error}"))?,
+        files()
+            .resolve_user_provider(user_dir, name)
+            .map_err(|error| anyhow::anyhow!("{error}"))?,
     );
     if !supports_listing(&provider) {
         return Ok(None);
@@ -354,7 +362,8 @@ pub(super) async fn prepare_active_cache(
     let user_dir = &resolution.layout.user_dir;
     let name = &resolution.config.provider.name.value;
     // An effective serving override must not unlock a different user account.
-    if !smith_config::resolve::endpoint_discovery_authorized(resolution, name)
+    if !files()
+        .endpoint_discovery_authorized(resolution, name)
         .map_err(|error| anyhow::anyhow!("{error}"))?
     {
         return catalog_for_resolution(resolution, snapshot);
@@ -384,7 +393,7 @@ fn suppress_pool_prices(user_dir: &Path, snapshot: &mut Arc<CatalogSnapshot>) ->
     let pools = snapshot
         .endpoint_catalogs
         .keys()
-        .filter_map(|name| match resolve_user_provider(user_dir, name) {
+        .filter_map(|name| match files().resolve_user_provider(user_dir, name) {
             Ok(provider) if provider.has_pool() => Some(Ok(name.clone())),
             Ok(_) => None,
             Err(error) => Some(Err(anyhow::anyhow!("{error}"))),
@@ -421,7 +430,8 @@ pub(super) fn catalog_for_resolution(
 ) -> Result<Arc<CatalogSnapshot>> {
     let mut unauthorized = Vec::new();
     for name in snapshot.endpoint_catalogs.keys() {
-        if !smith_config::resolve::endpoint_discovery_authorized(resolution, name)
+        if !files()
+            .endpoint_discovery_authorized(resolution, name)
             .map_err(|error| anyhow::anyhow!("{error}"))?
         {
             unauthorized.push(name.clone());
@@ -440,7 +450,9 @@ pub(super) fn catalog_for_resolution(
 /// Loads endpoint caches into a fresh public snapshot before inventory and
 /// preflight. Invalid/mismatched caches contribute no metadata.
 pub(super) fn cached_snapshot(user_dir: &Path) -> Result<Arc<CatalogSnapshot>> {
-    resolve_user_model_sync(user_dir).map_err(|error| anyhow::anyhow!("{error}"))?;
+    files()
+        .resolve_user_model_sync(user_dir)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
     let mut snapshot = CatalogLoader::production(user_dir)?.snapshot()?;
     for name in provider_names(user_dir)? {
         if let Ok(Some(target)) = available_target(user_dir, &name)

@@ -64,7 +64,7 @@ impl CommandContext {
         let mut catalog =
             CommandCatalog::discover(Some(&self.user_root), Some(&self.project), &trust);
         if let Some(config) = &self.plugin_config {
-            let plugins = crate::plugins::PluginCatalog::discover(&self.user_root)
+            let plugins = crate::runtime_host::inputs::plugins(&self.user_root)
                 .and_then(|catalog| catalog.resolve(config, &self.project))
                 .map_err(|error| error.to_string())?;
             catalog = plugins.commands(catalog);

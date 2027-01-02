@@ -10,28 +10,41 @@ use crate::resolve::types::{
     ConfigError, ReferenceKind, Resolution, ResolveRequest, ResolvedModelSync, ResolvedProvider,
 };
 
-use super::{Declarations, built_in_defaults, contributions_of, discover, env_contributions, load};
+use super::{
+    ConfigFiles, Declarations, built_in_defaults, contributions_of, discover, env_contributions,
+};
 
 /// Resolves one provider from user-owned declarations without selecting a model.
 ///
 /// This credential-free path lets background discovery retain user authority
 /// even when the active project or profile selects a different deployment.
 pub fn resolve_user_provider(user_dir: &Path, name: &str) -> Result<ResolvedProvider, ConfigError> {
-    let (provenance, declared) = user_provenance(user_dir)?;
-    let declaration =
-        declared
-            .providers
-            .get(name)
-            .ok_or_else(|| ConfigError::UnusableReference {
-                source: Source::built_in("model synchronization provider selection"),
-                what: ReferenceKind::Provider,
-                name: name.to_owned(),
-                suggestions: nearest(name, declared.providers.keys().map(String::as_str)),
-            })?;
-    resolve_provider(
-        &provenance,
-        Sourced::new(name.to_owned(), declaration.clone()),
-    )
+    ConfigFiles::default().resolve_user_provider(user_dir, name)
+}
+
+impl ConfigFiles {
+    /// Uses the same user file as the other resolutions for this start.
+    pub fn resolve_user_provider(
+        &self,
+        user_dir: &Path,
+        name: &str,
+    ) -> Result<ResolvedProvider, ConfigError> {
+        let (provenance, declared) = user_provenance(self, user_dir)?;
+        let declaration =
+            declared
+                .providers
+                .get(name)
+                .ok_or_else(|| ConfigError::UnusableReference {
+                    source: Source::built_in("model synchronization provider selection"),
+                    what: ReferenceKind::Provider,
+                    name: name.to_owned(),
+                    suggestions: nearest(name, declared.providers.keys().map(String::as_str)),
+                })?;
+        resolve_provider(
+            &provenance,
+            Sourced::new(name.to_owned(), declaration.clone()),
+        )
+    }
 }
 
 /// Whether effective serving authority matches this user's discovery authority.
@@ -44,26 +57,37 @@ pub fn endpoint_discovery_authorized(
     resolution: &Resolution,
     provider_name: &str,
 ) -> Result<bool, ConfigError> {
-    let (user_provenance, declared) = user_provenance(&resolution.layout.user_dir)?;
-    let Some(declaration) = declared.providers.get(provider_name) else {
-        return Ok(false);
-    };
-    let authorized = resolve_provider(
-        &user_provenance,
-        Sourced::new(provider_name.to_owned(), declaration.clone()),
-    )?;
-    let effective = if resolution.config.provider.name.value == provider_name {
-        resolution.config.provider.clone()
-    } else {
-        resolve_provider(
-            &resolution.provenance,
-            Sourced::new(
-                provider_name.to_owned(),
-                Source::built_in("endpoint metadata authority comparison"),
-            ),
-        )?
-    };
-    Ok(same_endpoint_authority(&authorized, &effective))
+    ConfigFiles::default().endpoint_discovery_authorized(resolution, provider_name)
+}
+
+impl ConfigFiles {
+    /// Uses the same user file as the other resolutions for this start.
+    pub fn endpoint_discovery_authorized(
+        &self,
+        resolution: &Resolution,
+        provider_name: &str,
+    ) -> Result<bool, ConfigError> {
+        let (user_provenance, declared) = user_provenance(self, &resolution.layout.user_dir)?;
+        let Some(declaration) = declared.providers.get(provider_name) else {
+            return Ok(false);
+        };
+        let authorized = resolve_provider(
+            &user_provenance,
+            Sourced::new(provider_name.to_owned(), declaration.clone()),
+        )?;
+        let effective = if resolution.config.provider.name.value == provider_name {
+            resolution.config.provider.clone()
+        } else {
+            resolve_provider(
+                &resolution.provenance,
+                Sourced::new(
+                    provider_name.to_owned(),
+                    Source::built_in("endpoint metadata authority comparison"),
+                ),
+            )?
+        };
+        Ok(same_endpoint_authority(&authorized, &effective))
+    }
 }
 
 fn same_endpoint_authority(authorized: &ResolvedProvider, effective: &ResolvedProvider) -> bool {
@@ -110,8 +134,18 @@ fn provider_headers(provider: &ResolvedProvider) -> Option<BTreeMap<String, &str
 
 /// Resolves the user's synchronization policy without requiring an active model.
 pub fn resolve_user_model_sync(user_dir: &Path) -> Result<ResolvedModelSync, ConfigError> {
-    let (provenance, _) = user_provenance(user_dir)?;
-    resolve_model_sync(&provenance)
+    ConfigFiles::default().resolve_user_model_sync(user_dir)
+}
+
+impl ConfigFiles {
+    /// Uses the same user file as the other resolutions for this start.
+    pub fn resolve_user_model_sync(
+        &self,
+        user_dir: &Path,
+    ) -> Result<ResolvedModelSync, ConfigError> {
+        let (provenance, _) = user_provenance(self, user_dir)?;
+        resolve_model_sync(&provenance)
+    }
 }
 
 /// Validates synchronization authority before loading authenticated caches.
@@ -130,7 +164,7 @@ pub fn resolve_model_sync_request(
         None,
     )?);
     for file in &layout.files {
-        provenance.extend(load(&file.path, file.layer)?.contributions);
+        provenance.extend(request.files().load(&file.path, file.layer)?.contributions);
     }
     provenance.extend(env_contributions(
         &request.env,
@@ -141,7 +175,10 @@ pub fn resolve_model_sync_request(
     resolve_model_sync(&provenance)
 }
 
-fn user_provenance(user_dir: &Path) -> Result<(Provenance, Declarations), ConfigError> {
+fn user_provenance(
+    files: &ConfigFiles,
+    user_dir: &Path,
+) -> Result<(Provenance, Declarations), ConfigError> {
     let mut provenance = Provenance::default();
     let mut declared = Declarations::default();
     let defaults = built_in_defaults(user_dir);
@@ -152,7 +189,7 @@ fn user_provenance(user_dir: &Path) -> Result<(Provenance, Declarations), Config
         path: path.clone(),
         message: error.to_string(),
     })? {
-        let loaded = load(&path, Layer::UserFile)?;
+        let loaded = files.load(&path, Layer::UserFile)?;
         declared.absorb(&loaded.file, Layer::UserFile, Some(&path));
         provenance.extend(loaded.contributions);
     }

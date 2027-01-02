@@ -39,6 +39,7 @@ use crate::tui_driver::{
 use crate::{MAX_STDIN_PROMPT_BYTES, connection, terminal};
 
 mod compaction;
+pub(crate) mod inputs;
 pub(super) mod profile;
 
 pub(super) use compaction::prepare_compaction_change;
@@ -156,8 +157,8 @@ fn preflight_with_modules(
     {
         request.catalog_sources.push(source);
     }
-    let plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
-        .resolve(&resolution.config, project)?;
+    let plugins =
+        inputs::plugins(&resolution.layout.user_dir)?.resolve(&resolution.config, project)?;
     request.plugin_profiles.insert(
         resolution.config.agent.profile.name.clone(),
         smith_runtime::factory::PluginProfile {
@@ -206,6 +207,27 @@ pub(super) async fn start_host(
 }
 
 async fn start_host_with_modules(
+    selection: &Selection,
+    resume: Option<&str>,
+    surface: HostSurface,
+    frozen_catalog: Option<Arc<smith_config::catalog::CatalogSnapshot>>,
+    mcp: Option<Arc<crate::mcp::McpContext>>,
+    sessions: &crate::modules::ModuleSessions,
+    web_search_session: Arc<smith_runtime::factory::WebSearchSession>,
+) -> Result<StartedHost> {
+    inputs::scope(start_inner(
+        selection,
+        resume,
+        surface,
+        frozen_catalog,
+        mcp,
+        sessions,
+        web_search_session,
+    ))
+    .await
+}
+
+async fn start_inner(
     selection: &Selection,
     resume: Option<&str>,
     surface: HostSurface,
@@ -268,8 +290,8 @@ async fn start_host_with_modules(
             profile.posture.source, profile.name, profile.name,
         ));
     }
-    let plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
-        .resolve(&resolution.config, &project)?;
+    let plugins =
+        inputs::plugins(&resolution.layout.user_dir)?.resolve(&resolution.config, &project)?;
     for diagnostic in plugins.diagnostics() {
         warn(diagnostic);
     }
@@ -380,7 +402,7 @@ async fn start_host_with_modules(
         ) {
             catalog_sources.push(source);
         }
-        let child_plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
+        let child_plugins = inputs::plugins(&resolution.layout.user_dir)?
             .resolve(&child_resolution.config, &project)?;
         let mut profile_plugins = child_plugins.profile(
             &child_resolution.config,
@@ -430,7 +452,7 @@ async fn start_host_with_modules(
         ) {
             catalog_sources.push(source);
         }
-        let advisor_plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
+        let advisor_plugins = inputs::plugins(&resolution.layout.user_dir)?
             .resolve(&advisor_resolution.config, &project)?;
         let mut profile_plugins = advisor_plugins.profile(
             &advisor_resolution.config,
@@ -577,10 +599,14 @@ async fn start_host_with_modules(
     .await
     .map_err(anyhow::Error::new)
     .context("starting the Smith session")?;
-    let sessions = smith_runtime::host::list(&resolution.config, &project)
-        .await
-        .map_err(|error| anyhow::anyhow!("{error}"))
-        .context("listing project sessions")?;
+    let sessions = if surface == HostSurface::Terminal {
+        smith_runtime::host::list(&resolution.config, &project)
+            .await
+            .map_err(|error| anyhow::anyhow!("{error}"))
+            .context("listing project sessions")?
+    } else {
+        Vec::new()
+    };
 
     // Only retire the old connections after composition succeeds. A failed
     // reconfigure leaves the previous session's MCP basis available for rollback.

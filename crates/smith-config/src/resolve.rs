@@ -7,6 +7,7 @@ mod agent;
 mod fallback;
 mod harness;
 mod load;
+pub use load::ConfigFiles;
 mod mcp;
 mod modules;
 mod plugins;
@@ -25,3 +26,7 @@ pub use provenance::*;
 pub use provider::nearest;
 pub use types::*;
 pub use vision::image_input;
+
+/// Test instrumentation for isolated startup tests.
+#[cfg(feature = "test-counters")]
+pub static CONFIG_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

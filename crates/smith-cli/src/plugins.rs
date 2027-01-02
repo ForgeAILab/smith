@@ -92,8 +92,11 @@ pub(crate) fn with_known_plugins(request: ResolveRequest) -> Result<ResolveReque
         Some(home) => home.join(".smith"),
         None => smith_config::credential::user_state_root()?,
     };
-    let catalog = PluginCatalog::discover(&user_root)?;
+    let catalog = crate::runtime_host::inputs::plugins(&user_root)?;
     let mut request = request;
+    if request.user_config_override.is_none() {
+        request.file_cache = crate::runtime_host::inputs::files();
+    }
     if request.catalog.is_none() {
         request = request.with_catalog(
             smith_runtime::model_catalog::CatalogLoader::production(&user_root)?.snapshot()?,
@@ -116,8 +119,13 @@ pub(crate) fn with_known_plugins(request: ResolveRequest) -> Result<ResolveReque
     Ok(request.with_known_plugins(catalog.known_plugins()))
 }
 
+#[cfg(test)]
+pub(crate) static SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl PluginCatalog {
     pub(crate) fn discover(user_root: &Path) -> Result<Self> {
+        #[cfg(test)]
+        SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let store = open_store(user_root);
         let mut entries = Vec::new();
         for installed in store.list()? {

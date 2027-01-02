@@ -75,6 +75,8 @@ pub struct KnownPlugin {
 /// Everything resolution needs that comes from outside this crate.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolveRequest {
+    /// Optional host-start cache, shared by secondary requests.
+    pub file_cache: super::ConfigFiles,
     /// Host-owned candidate user configuration for read-only edit preflight.
     pub user_config_override: Option<Box<crate::model::ConfigFile>>,
     /// Frozen endpoint-bound catalog metadata, supplied before credential lookup.
@@ -87,11 +89,9 @@ pub struct ResolveRequest {
     pub start_dir: PathBuf,
     /// Whether the caller already selected the root (including `--project .`).
     pub project_mode: ProjectMode,
-    /// The user root that holds `.smith`. Injected so tests never read or
-    /// write a real home directory; `None` asks the operating system.
+    /// Injected user root; `None` asks the operating system.
     pub home_dir: Option<PathBuf>,
-    /// The process environment, injected rather than read, so that tests never
-    /// mutate process-wide state.
+    /// Injected environment so tests never mutate process-wide state.
     pub env: BTreeMap<String, String>,
     /// Permit the configured alternatives for a remembered spent model selection.
     pub exhausted_selection: bool,

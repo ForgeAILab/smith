@@ -16,6 +16,8 @@ use super::provenance::*;
 use super::provider::*;
 use super::types::*;
 
+mod files;
+pub use files::ConfigFiles;
 mod model_sync;
 
 pub(super) use model_sync::resolve_model_sync;
@@ -51,10 +53,10 @@ pub fn resolve(request: &ResolveRequest) -> Result<Resolution, ConfigError> {
                     contributions: contributions_of(candidate, file.layer, Some(&file.path))?,
                 }
             } else {
-                load(&file.path, file.layer)?
+                request.files().load(&file.path, file.layer)?
             }
         } else {
-            load(&file.path, file.layer)?
+            request.files().load(&file.path, file.layer)?
         };
         super::plugins::report_file_plugins(
             &loaded.file,
@@ -356,7 +358,7 @@ pub(super) fn setup_intent(request: &ResolveRequest) -> Result<(Layout, bool), C
     let layout = discover(request)?;
     let mut intent = false;
     for loaded in &layout.files {
-        let file = load(&loaded.path, loaded.layer)?.file;
+        let file = request.files().load(&loaded.path, loaded.layer)?.file;
         intent |= file.default_profile.is_some()
             || !file.profiles.is_empty()
             || !file.providers.is_empty()
@@ -585,6 +587,7 @@ pub(super) fn built_in_defaults(user_dir: &Path) -> ConfigFile {
 }
 
 /// One file's parsed contents plus the contributions it makes.
+#[derive(Clone)]
 pub(super) struct Loaded {
     pub(super) file: ConfigFile,
     pub(super) contributions: Vec<Contribution>,
@@ -631,7 +634,9 @@ impl Declarations {
 }
 
 /// Reads and parses one file.
-pub(super) fn load(path: &Path, layer: Layer) -> Result<Loaded, ConfigError> {
+fn read_file(path: &Path, layer: Layer) -> Result<Loaded, ConfigError> {
+    #[cfg(feature = "test-counters")]
+    super::CONFIG_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let text = std::fs::read_to_string(path).map_err(|err| ConfigError::Unreadable {
         path: path.to_path_buf(),
         message: err.to_string(),

@@ -28,6 +28,9 @@ toml_edit = { workspace = true }
 url = { workspace = true }
 zeroize = { workspace = true }
 
+[features]
+test-counters = []
+
 [dev-dependencies]
 tempfile = { workspace = true }
 tokio = { workspace = true }
