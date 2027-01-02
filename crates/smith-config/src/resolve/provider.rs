@@ -242,16 +242,24 @@ pub(super) fn validate_provider(provider: &ResolvedProvider) -> Result<(), Confi
         });
     }
 
-    if !provider.credentials.is_empty() && provider.api_key.is_some() {
-        let source = provider
-            .api_key
-            .as_ref()
-            .map(|value| value.source.clone())
-            .expect("the inline key was checked as present");
-        return Err(ConfigError::InvalidValue {
-            source,
-            message: "choose exactly one credential source: `credential` or `api_key`".to_owned(),
-        });
+    if let Some(key) = &provider.api_key {
+        if !provider.credentials.is_empty() {
+            return Err(ConfigError::InvalidValue {
+                source: key.source.clone(),
+                message: "choose exactly one credential source: `credential` or `api_key`"
+                    .to_owned(),
+            });
+        }
+        if let Some((scheme, _)) = key.value.expose().split_once(':')
+            && (CREDENTIAL_SCHEMES.contains(&scheme) || scheme == "session-json")
+        {
+            return Err(ConfigError::InvalidValue {
+                source: key.source.clone(),
+                message: format!(
+                    r#"`api_key` takes the key itself, not a reference. For `{scheme}:` write `credential = "{scheme}:..."` instead."#
+                ),
+            });
+        }
     }
     // Every member is checked, not just the active one: a pool whose second
     // entry is unparseable must fail now, not an hour from now when the first
@@ -641,12 +649,16 @@ pub(super) fn resolve_cache_policy(
         1,
         120_000,
     )?;
-    let keepalive_margin_ms = bounded_u64(
-        provenance,
-        "context.cache.keepalive_margin_ms",
-        0,
-        inactivity_limit_ms.value,
-    )?;
+    let margin_key = "context.cache.keepalive_margin_ms";
+    let mut keepalive_margin_ms = if provenance
+        .source(margin_key)
+        .is_some_and(|s| s.layer == Layer::BuiltIn)
+    {
+        required_u64(provenance, margin_key)?
+    } else {
+        bounded_u64(provenance, margin_key, 0, inactivity_limit_ms.value)?
+    };
+    keepalive_margin_ms.value = keepalive_margin_ms.value.min(inactivity_limit_ms.value);
     let keepalive_jitter_percent =
         bounded_u8(provenance, "context.cache.keepalive_jitter_percent", 0, 50)?;
     let handoff_checkpoint = required_flag(provenance, "context.cache.handoff_checkpoint")?;

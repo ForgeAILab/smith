@@ -84,6 +84,7 @@ pub(super) struct PresentationOptions {
     /// setup's summary, or the result of an `/advisor` change.
     pub(super) host_notice: Option<String>,
     pub(super) mcp_trust_notices: Vec<String>,
+    pub(super) start_warnings: Vec<String>,
     pub(super) cache_miss_notices: bool,
 }
 

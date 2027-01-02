@@ -99,6 +99,7 @@ async fn skill_shortcuts_submit_the_body_through_the_production_loop() {
             no_motion: true,
             reasoning_notice: None,
             host_notice: None,
+            start_warnings: Vec::new(),
             mcp_trust_notices: Vec::new(),
             cache_miss_notices: false,
         };

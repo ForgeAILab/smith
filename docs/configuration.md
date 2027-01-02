@@ -41,7 +41,11 @@ Values are layered in this order, from lowest to highest precedence:
 
 Named provider, model, and profile tables are declared in files. Higher layers
 select or override their active settings; they do not invent missing
-declarations. Inspect the winner and every overridden source with:
+declarations. `smith config show` (or `smith config explain` without a key)
+lists resolved values and their sources in key order, with secrets redacted.
+Use the same selection flags as for a single key, for example
+`smith config show --profile work`. Inspect the winner and every overridden
+source for one key with:
 
 ```sh
 smith config explain model

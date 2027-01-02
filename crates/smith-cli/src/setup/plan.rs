@@ -1,6 +1,6 @@
 use super::{
     ANTHROPIC_ENDPOINT, ANTHROPIC_PROFILE, ANTHROPIC_PROVIDER, AgentPosture, BTreeMap, ConfigFile,
-    ConfigSecret, ContextSection, GLM_5_3, GLM_ENDPOINT, GLM_PROFILE, GLM_PROVIDER, GOOGLE_PROFILE,
+    ConfigSecret, GLM_5_3, GLM_ENDPOINT, GLM_PROFILE, GLM_PROVIDER, GOOGLE_PROFILE,
     GOOGLE_PROVIDER, KIND_ANTHROPIC_MESSAGES, KIND_GEMINI_INTERACTIONS, KIND_OPENAI_COMPATIBLE,
     KIND_OPENAI_RESPONSES, ModelSection, PlannedCredential, ProfileSection, ProfileUse,
     ProviderResponseSection, ProviderSection, ReasoningOnlyBehavior, Result, SetupCredential,
@@ -41,20 +41,7 @@ pub(super) fn setup_plan(submission: SetupSubmission) -> Result<SetupPlan> {
                 )]),
                 ..ConfigFile::default()
             };
-            select_default(
-                &mut patch,
-                GLM_PROFILE,
-                GLM_PROVIDER,
-                GLM_5_3.model,
-                GLM_5_3.request_output_tokens,
-            );
-            if let Some(profile) = patch.profiles.get_mut(GLM_PROFILE) {
-                // The trusted catalog contributes the request budget with
-                // provenance; setup should not bake a duplicate into the
-                // user's profile.
-                profile.max_output_tokens = None;
-                profile.context = None;
-            }
+            select_default(&mut patch, GLM_PROFILE, GLM_PROVIDER, GLM_5_3.model);
             Ok(SetupPlan {
                 patch,
                 credential_reference: reference,
@@ -91,13 +78,7 @@ pub(super) fn setup_plan(submission: SetupSubmission) -> Result<SetupPlan> {
                 ..ConfigFile::default()
             };
             if make_default {
-                select_default(&mut patch, XAI_PROFILE, XAI_PROVIDER, &model, 8_192);
-            }
-            if let Some(profile) = patch.profiles.get_mut(XAI_PROFILE) {
-                // The frozen Models.dev snapshot owns the limits; the user
-                // config stores no duplicate model metadata to drift from it.
-                profile.max_output_tokens = None;
-                profile.context = None;
+                select_default(&mut patch, XAI_PROFILE, XAI_PROVIDER, &model);
             }
             Ok(SetupPlan {
                 patch,
@@ -131,14 +112,7 @@ pub(super) fn setup_plan(submission: SetupSubmission) -> Result<SetupPlan> {
                 ..ConfigFile::default()
             };
             if make_default {
-                select_default(&mut patch, GOOGLE_PROFILE, GOOGLE_PROVIDER, &model, 8_192);
-            }
-            if let Some(profile) = patch.profiles.get_mut(GOOGLE_PROFILE) {
-                // The frozen Models.dev snapshot supplied to preflight/runtime
-                // owns the model limits; the user config stores no guessed
-                // endpoint or duplicate model metadata.
-                profile.max_output_tokens = None;
-                profile.context = None;
+                select_default(&mut patch, GOOGLE_PROFILE, GOOGLE_PROVIDER, &model);
             }
             Ok(SetupPlan {
                 patch,
@@ -178,19 +152,7 @@ pub(super) fn setup_plan(submission: SetupSubmission) -> Result<SetupPlan> {
             // Keeping the current default writes the provider alone; its
             // catalog keeps every model selectable through `/model`.
             if make_default {
-                select_default(
-                    &mut patch,
-                    ANTHROPIC_PROFILE,
-                    ANTHROPIC_PROVIDER,
-                    &model,
-                    8_192,
-                );
-            }
-            if let Some(profile) = patch.profiles.get_mut(ANTHROPIC_PROFILE) {
-                // The frozen Models.dev snapshot owns the limits; the user
-                // config stores no duplicate model metadata to drift from it.
-                profile.max_output_tokens = None;
-                profile.context = None;
+                select_default(&mut patch, ANTHROPIC_PROFILE, ANTHROPIC_PROVIDER, &model);
             }
             Ok(SetupPlan {
                 patch,
@@ -240,13 +202,7 @@ pub(super) fn setup_plan(submission: SetupSubmission) -> Result<SetupPlan> {
             };
             if make_default {
                 let profile = safe_profile_name(&provider, &model);
-                select_default(
-                    &mut patch,
-                    &profile,
-                    &provider,
-                    &model,
-                    limits.max_output_tokens.min(8_192),
-                );
+                select_default(&mut patch, &profile, &provider, &model);
             }
             Ok(SetupPlan {
                 patch,
@@ -266,13 +222,7 @@ pub(super) fn setup_plan(submission: SetupSubmission) -> Result<SetupPlan> {
             };
             if make_default {
                 let profile = safe_profile_name(&provider, &model);
-                select_default(
-                    &mut patch,
-                    &profile,
-                    &provider,
-                    &model,
-                    limits.max_output_tokens.min(8_192),
-                );
+                select_default(&mut patch, &profile, &provider, &model);
             }
             Ok(SetupPlan {
                 patch,
@@ -283,11 +233,7 @@ pub(super) fn setup_plan(submission: SetupSubmission) -> Result<SetupPlan> {
         SetupSubmission::ChangeDefault { provider, model } => {
             let profile = safe_profile_name(&provider, &model);
             let mut patch = ConfigFile::default();
-            select_default(&mut patch, &profile, &provider, &model, 0);
-            if let Some(profile) = patch.profiles.get_mut(&profile) {
-                profile.max_output_tokens = None;
-                profile.context = None;
-            }
+            select_default(&mut patch, &profile, &provider, &model);
             Ok(SetupPlan {
                 patch,
                 credential_reference: None,
@@ -363,13 +309,8 @@ fn model_section(limits: SetupModelLimits) -> ModelSection {
 }
 
 /// Adds the default coding, planning, and review profiles for a reviewed pair.
-pub(crate) fn select_default(
-    patch: &mut ConfigFile,
-    profile: &str,
-    provider: &str,
-    model: &str,
-    request_output_tokens: u32,
-) {
+/// Leave request budgets to model policy rather than pinning a profile cap.
+pub(crate) fn select_default(patch: &mut ConfigFile, profile: &str, provider: &str, model: &str) {
     let plan_profile = profile_variant_name(profile, "plan");
     let review_profile = profile_variant_name(profile, "review");
     patch.default_profile = Some(profile.to_owned());
@@ -390,11 +331,6 @@ pub(crate) fn select_default(
             ),
             provider: Some(provider.to_owned()),
             model: Some(model.to_owned()),
-            max_output_tokens: Some(request_output_tokens),
-            context: Some(ContextSection {
-                output_reserve: Some(request_output_tokens),
-                ..ContextSection::default()
-            }),
             ..ProfileSection::default()
         },
     );

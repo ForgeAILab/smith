@@ -104,6 +104,10 @@ pub(super) async fn seed_app(
     if let Some(notice) = presentation.host_notice.as_ref() {
         app.transcript.push_notice(NoticeKind::Provider, notice);
     }
+    if !presentation.start_warnings.is_empty() {
+        app.transcript
+            .push_notice(NoticeKind::Provider, presentation.start_warnings.join("\n"));
+    }
     if !presentation.mcp_trust_notices.is_empty() {
         app.transcript
             .push_notice(NoticeKind::Mcp, presentation.mcp_trust_notices.join("\n"));

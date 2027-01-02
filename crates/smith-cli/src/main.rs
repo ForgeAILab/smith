@@ -116,6 +116,10 @@ async fn execute(command: Command) -> Result<u8> {
             program,
             args,
         } => mcp_watchdog::run(parent, &program, &args).await,
+        Command::ConfigShow { selection } => {
+            config_command::show_config(&selection)?;
+            Ok(0)
+        }
         Command::ConfigExplain { key, selection } => {
             explain_config(&key, &selection)?;
             Ok(0)

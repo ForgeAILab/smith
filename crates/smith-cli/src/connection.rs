@@ -776,14 +776,7 @@ pub(super) async fn connect_chatgpt_from_setup(
                 CHATGPT_PROVIDER,
                 CHATGPT_PROVIDER,
                 CHATGPT_TERRA.model,
-                0,
             );
-            if let Some(profile) = patch.profiles.get_mut(CHATGPT_PROVIDER) {
-                // Trusted ChatGPT metadata supplies both budgets, as it does for
-                // /connect; the first-run profile must not override them with zero.
-                profile.max_output_tokens = None;
-                profile.context = None;
-            }
         }
         let login = accounts::prepare_login(&user_dir, &existing, &mode, patch)?;
         let bundle = match chatgpt::login(session, &mut methods, no_motion, from_setup).await? {

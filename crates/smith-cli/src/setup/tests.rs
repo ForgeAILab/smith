@@ -1263,3 +1263,39 @@ fn completion_summary_names_the_change_and_destination() {
         "Setup complete · default is now local/m · saved to /home/u/.smith/config.toml"
     );
 }
+
+#[test]
+fn guided_defaults_leave_output_budget_to_model_policy() {
+    let limits = SetupModelLimits {
+        context_tokens: 128_000,
+        max_input_tokens: 96_000,
+        max_output_tokens: 32_000,
+    };
+    for submission in [
+        SetupSubmission::AddProvider {
+            kind: SetupProviderKind::OpenAiCompatible,
+            provider: "router".into(),
+            endpoint: "https://router.example/v1".into(),
+            credential: SetupCredential::ExistingKeychain,
+            model: "primary".into(),
+            limits,
+            reasoning_only_text: false,
+            make_default: true,
+        },
+        SetupSubmission::AddModel {
+            provider: "router".into(),
+            model: "primary".into(),
+            limits,
+            make_default: true,
+        },
+    ] {
+        let patch = setup_plan(submission).unwrap().patch;
+        let profile = &patch.profiles["router-primary"];
+        assert_eq!(profile.max_output_tokens, None);
+        assert!(profile.context.is_none());
+        assert_eq!(
+            patch.models["router/primary"].max_output_tokens,
+            Some(32_000)
+        );
+    }
+}

@@ -16,6 +16,7 @@ use crate::tui_driver::{
 };
 
 mod child_transcript;
+mod startup;
 
 struct Fixture {
     home: tempfile::TempDir,
@@ -223,6 +224,7 @@ dialect = "openai-effort"
                 no_motion: true,
                 reasoning_notice,
                 host_notice: None,
+                start_warnings: Vec::new(),
                 mcp_trust_notices: resources
                     .mcp
                     .as_ref()

@@ -391,3 +391,27 @@ miss_notices = true
     );
     assert_eq!(hidden.config.child_agents, visible.config.child_agents);
 }
+
+#[test]
+fn short_shared_idle_limit_clamps_only_the_builtin_margin() {
+    let fixture = Fixture::new();
+    let limit = "[context.cache]\ninactivity_limit_ms = 60000";
+    let cache = fixture
+        .resolve(limit)
+        .expect("short idle limit")
+        .config
+        .context
+        .cache;
+    assert_eq!(cache.keepalive_margin_ms.value, 60_000);
+    assert_eq!(cache.keepalive_margin_ms.source.layer, Layer::BuiltIn);
+    std::fs::write(
+        fixture.home.path().join(".smith/config.toml"),
+        "[context.cache]\nkeepalive_margin_ms = 120000",
+    )
+    .unwrap();
+    let error = fixture.resolve(limit).unwrap_err();
+    assert!(
+        matches!(error, ConfigError::InvalidValue { source, message }
+        if source.layer == Layer::UserFile && message.contains("keepalive_margin_ms"))
+    );
+}

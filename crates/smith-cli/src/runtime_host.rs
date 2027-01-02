@@ -39,6 +39,7 @@ use crate::tui_driver::{
 use crate::{MAX_STDIN_PROMPT_BYTES, connection, terminal};
 
 mod compaction;
+pub(super) mod profile;
 
 pub(super) use compaction::prepare_compaction_change;
 use compaction::resolve_compaction_profile;
@@ -74,6 +75,7 @@ pub(super) struct StartedHost {
     pub(super) mcp: Option<Arc<crate::mcp::McpContext>>,
     /// Trust guidance for declared servers, including withheld plugin servers.
     pub(super) mcp_trust_notices: Vec<String>,
+    pub(super) start_warnings: Vec<String>,
     /// The skills this composition indexed, and the files it refused.
     pub(super) skills: Arc<crate::skills::SkillContext>,
     /// File commands retained for this host composition.
@@ -248,20 +250,28 @@ async fn start_host_with_modules(
             .map_err(|error| anyhow::anyhow!("{error}"))
             .context("building the local runtime inventory")?;
     let agents = resolution.config.agent.clone();
+    let mut start_warnings = Vec::new();
+    let mut warn = |line: String| {
+        if surface == HostSurface::Terminal {
+            start_warnings.push(line);
+        } else {
+            eprintln!("{line}");
+        }
+    };
     for profile in agents
         .profiles
         .values()
         .filter(|profile| profile.legacy && profile.posture.source.layer != Layer::BuiltIn)
     {
-        eprintln!(
+        warn(format!(
             "smith: warning: {}: deprecated agent mode/child preset `{}` was adapted as a profile; migrate to [profiles.{}] with explicit posture and use",
             profile.posture.source, profile.name, profile.name,
-        );
+        ));
     }
     let plugins = crate::plugins::PluginCatalog::discover(&resolution.layout.user_dir)?
         .resolve(&resolution.config, &project)?;
     for diagnostic in plugins.diagnostics() {
-        eprintln!("{diagnostic}");
+        warn(diagnostic);
     }
     let mut runtime = preflight_with_modules(
         &resolution,
@@ -595,6 +605,7 @@ async fn start_host_with_modules(
         catalog,
         mcp,
         mcp_trust_notices,
+        start_warnings,
         skills: skill_context,
         commands,
         cache_miss_notices,
@@ -763,6 +774,7 @@ async fn run_interactive_hosts(
     // The advisor in effect before a pending `/advisor` change, restored if
     // the rebuilt session cannot start with the new one.
     let mut advisor_change: Option<Option<AdvisorOverride>> = None;
+    let mut profile_change = None;
     // Likewise the session's denials before a pending `/capabilities` change.
     let mut capability_change: Option<Vec<String>> = None;
     let mut compaction_change: Option<(smith_config::user_config::CommittedConfigEdit, String)> =
@@ -802,6 +814,7 @@ async fn run_interactive_hosts(
         {
             Ok(started) => {
                 catalog_change = None;
+                profile_change = None;
                 started
             }
             Err(_) if catalog_change.is_some() => {
@@ -865,6 +878,15 @@ async fn run_interactive_hosts(
                         .transcript
                         .push_error(format!("skill `{}` unchanged · {error:#}", selected.name));
                 }
+                continue;
+            }
+            // After the thinking/effort recovery above: that one retries the switch.
+            Err(error) if profile_change.is_some() => {
+                host_notice = Some(profile::restore(
+                    &mut args.selection,
+                    profile_change.take().expect("pending profile"),
+                    error,
+                ));
                 continue;
             }
             Err(error) if advisor_change.is_some() => {
@@ -956,6 +978,7 @@ async fn run_interactive_hosts(
             accounts,
             mcp: started_mcp,
             mcp_trust_notices,
+            start_warnings,
             skills,
             commands,
             cache_miss_notices,
@@ -1005,6 +1028,7 @@ async fn run_interactive_hosts(
                 reasoning_notice: reasoning_notice.take(),
                 host_notice: host_notice.take(),
                 mcp_trust_notices,
+                start_warnings,
                 cache_miss_notices,
             },
         )
@@ -1204,6 +1228,9 @@ async fn run_interactive_hosts(
                     SelectionCommand::NewSession | SelectionCommand::Resume(_)
                 ) {
                     remove_empty_session(&host, false).await;
+                }
+                if matches!(command, SelectionCommand::Profile(_)) {
+                    profile_change = Some(args.selection.clone());
                 }
                 if matches!(command, SelectionCommand::Advisor(_)) {
                     advisor_change = Some(args.selection.advisor.clone());

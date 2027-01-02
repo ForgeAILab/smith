@@ -120,6 +120,17 @@ pub(super) fn authorize_catalog(mut request: ResolveRequest) -> Result<ResolveRe
     Ok(request)
 }
 
+pub(super) fn show_config(selection: &Selection) -> Result<()> {
+    let prepared = prepare(selection)?;
+    let provenance = &prepared.resolution.provenance;
+    for key in provenance.keys() {
+        let entry = provenance.explain(key)?;
+        let line = format!("{key} = {}  ({})", entry.value, entry.source);
+        println!("{}", line.replace('\n', "\\n").replace('\r', "\\r"));
+    }
+    Ok(())
+}
+
 pub(super) fn explain_config(key: &str, selection: &Selection) -> Result<()> {
     if key == "workspace" {
         let request = project_request(selection.project.as_deref())?;

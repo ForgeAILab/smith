@@ -18,10 +18,9 @@ use smith_config::credential::{
 };
 use smith_config::inventory::SelectionInventory;
 use smith_config::model::{
-    AgentPosture, ConfigFile, ConfigSecret, ContextSection, KIND_ANTHROPIC_MESSAGES,
-    KIND_GEMINI_INTERACTIONS, KIND_OPENAI_COMPATIBLE, KIND_OPENAI_RESPONSES, ModelSection,
-    PersistenceSection, ProfileSection, ProfileUse, ProviderResponseSection, ProviderSection,
-    ReasoningOnlyBehavior,
+    AgentPosture, ConfigFile, ConfigSecret, KIND_ANTHROPIC_MESSAGES, KIND_GEMINI_INTERACTIONS,
+    KIND_OPENAI_COMPATIBLE, KIND_OPENAI_RESPONSES, ModelSection, PersistenceSection,
+    ProfileSection, ProfileUse, ProviderResponseSection, ProviderSection, ReasoningOnlyBehavior,
 };
 use smith_config::resolve::{ConfigReadiness, ResolveRequest, inspect};
 use smith_config::setup::{

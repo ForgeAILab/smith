@@ -676,3 +676,40 @@ credential="authfile:chatgpt-2"
         assert!(resolve(&fixture.request()).is_err());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn inline_api_key_rejects_reference_prefixes_without_echoing_secrets() {
+    let fixture = Fixture::new();
+    let check = |key: &str| {
+        fixture.write_private_user(&format!(
+            r#"
+default_profile = "work"
+[profiles.work]
+provider = "acme"
+model = "example-model"
+[providers.acme]
+kind = "openai-compatible"
+base_url = "https://api.example.test/v1"
+api_key = "{key}"
+"#
+        ));
+        resolve(&fixture.request())
+    };
+    check("sk-plain").expect("plain inline key");
+    for key in [
+        "env:LAB_FAKE_KEY",
+        "keychain:smith/lab",
+        "authfile:test",
+        "session-json:test",
+        "file:test",
+    ] {
+        let ConfigError::InvalidValue { source, message } = check(key).unwrap_err() else {
+            panic!("expected invalid value")
+        };
+        assert_eq!(source.key, "providers.acme.api_key");
+        let (scheme, secret) = key.split_once(':').unwrap();
+        assert!(message.contains(&format!("credential = \"{scheme}:...\"")));
+        assert!(!message.contains(secret));
+    }
+}

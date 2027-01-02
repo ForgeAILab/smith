@@ -16,6 +16,8 @@ pub(crate) use plugin::{MarketplaceAction, PluginAction};
 pub(crate) enum Command {
     /// Start an interactive or one-prompt agent session.
     Run(RunArgs),
+    /// List all resolved configuration values and sources.
+    ConfigShow { selection: Selection },
     /// Explain one resolved configuration key.
     ConfigExplain {
         /// The dotted key to explain.
@@ -496,25 +498,26 @@ fn parse_config(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
         return Ok(Command::Help);
     }
     let action = required_text(args.pop_front(), "an action after `config`")?;
-    if action == "modules" {
-        return match parse_selection_only(args)? {
-            Some(selection) => Ok(Command::ConfigModules { selection }),
-            None => Ok(Command::Help),
-        };
-    }
-    if action != "explain" {
-        return Err(ParseError::new(format!(
-            "unknown config action `{action}`; expected `smith config explain <key>` or `smith config modules`"
-        )));
-    }
-    if args.front().is_some_and(|arg| is_help(arg.to_str())) {
+    let key = match action.as_str() {
+        "modules" | "show" => None,
+        "explain" if args.front().is_some_and(|arg| is_help(arg.to_str())) => {
+            return Ok(Command::Help);
+        }
+        "explain" => optional_text_value("config explain", None, &mut args)?,
+        _ => {
+            return Err(ParseError::new(format!(
+                "unknown config action `{action}`; expected `smith config show`, `smith config explain [key]` or `smith config modules`"
+            )));
+        }
+    };
+    let Some(selection) = parse_selection_only(args)? else {
         return Ok(Command::Help);
-    }
-    let key = required_text(args.pop_front(), "a dotted key after `config explain`")?;
-    match parse_selection_only(args)? {
-        Some(selection) => Ok(Command::ConfigExplain { key, selection }),
-        None => Ok(Command::Help),
-    }
+    };
+    Ok(match key {
+        Some(key) => Command::ConfigExplain { key, selection },
+        None if action == "modules" => Command::ConfigModules { selection },
+        None => Command::ConfigShow { selection },
+    })
 }
 
 fn parse_feedback(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
@@ -851,7 +854,8 @@ USAGE:
   smith [OPTIONS]
   smith -p <PROMPT|-> [OPTIONS]
   smith help
-  smith config explain <KEY> [SELECTION OPTIONS]
+  smith config show [SELECTION OPTIONS]
+  smith config explain [KEY] [SELECTION OPTIONS]
   smith config modules [SELECTION OPTIONS]
   smith feedback list [--json]
   smith feedback show <id>
@@ -910,7 +914,8 @@ PROJECT ROOT:
   smith config explain workspace [--project PATH] shows the root and why.
 
 SELECTION OPTIONS:
-  config explain, config modules and sessions list accept --project, --profile, --agent,
+  config show, config explain, config modules and sessions list accept
+  --project, --profile, --agent,
   --provider, --model, --effort, --context-window, --approval, --yolo,
   --background-exit, and --allow-synthetic-cache-spend as described above.
   -h, --help                    Print help at either command level
@@ -1263,6 +1268,18 @@ mod tests {
             missing.to_string().contains("requires a value"),
             "{missing}"
         );
+    }
+
+    #[test]
+    fn config_listing_accepts_show_and_keyless_explain() {
+        for action in ["show", "explain"] {
+            assert_eq!(
+                command(&["config", action]),
+                Command::ConfigShow {
+                    selection: Selection::default()
+                }
+            );
+        }
     }
 
     #[test]

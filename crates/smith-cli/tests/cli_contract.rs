@@ -1419,3 +1419,54 @@ fn config_modules_displays_setup_hints_after_inactive_reasons() {
         assert!(line.contains("set up with smith.guide.setup"), "{line}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn config_listing_shows_sorted_sources_and_redacts_all_literal_secrets() {
+    let fixture = Fixture::with_private_user_config(
+        r#"
+default_profile = "dev"
+[profiles.dev]
+provider = "remote"
+model = "test"
+[providers.remote]
+kind = "openai-compatible"
+base_url = "https://example.test/v1"
+api_key = "sk-secret-inline"
+[mcp.servers.local]
+command = "example"
+env = { TOKEN = "secret-environment" }
+[mcp.servers.web]
+url = "https://example.test/mcp"
+headers = { Tenant = "secret-header" }
+"#,
+    );
+    let output = fixture.run(&["config", "show", "--profile", "dev"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("approval.mode = ") && line.contains("  (built-in"))
+    );
+    let keys: Vec<_> = text
+        .lines()
+        .map(|line| line.split_once(" = ").unwrap().0)
+        .collect();
+    assert!(keys.is_sorted());
+    for key in ["api_key", "env.TOKEN", "headers.Tenant"] {
+        assert!(keys.iter().any(|entry| entry.ends_with(key)), "{key}");
+    }
+    for secret in ["sk-secret-inline", "secret-environment", "secret-header"] {
+        assert!(!text.contains(secret));
+    }
+    assert_eq!(
+        text.as_bytes(),
+        fixture
+            .run(&["config", "explain", "--profile", "dev"])
+            .stdout
+    );
+}
