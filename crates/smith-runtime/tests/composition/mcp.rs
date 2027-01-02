@@ -438,30 +438,30 @@ async fn remote_tool_call_requests_approval_and_attributes_its_server() {
 
     let approval = Arc::new(RecordingApproval::default());
     let mut runtime = request(&fixture.fixture, HostSurface::Headless);
-    let mut call = tool_call_fragments(
-        0,
-        "remote-1",
-        "mcp__docs__search",
-        "{\"query\":\"boundaries\"}",
-    );
-    call.push(ProviderStreamEvent::Finish {
-        reason: FinishReason::ToolCalls,
-    });
-    runtime.provider = Some(Arc::new(FakeProvider::new(
+    use super::prompt_cache::{done_stream, tool_stream};
+    let provider = Arc::new(FakeProvider::new(
         "example-model",
         Capabilities::basic_streaming(),
         vec![
-            ScriptedStream::new(call),
-            ScriptedStream::new(vec![
-                ProviderStreamEvent::TextDelta {
-                    text: "done".to_owned(),
-                },
-                ProviderStreamEvent::Finish {
-                    reason: FinishReason::Stop,
-                },
-            ]),
+            tool_stream(
+                "lookup",
+                "registry.search",
+                serde_json::json!({"query":"docs"}),
+            ),
+            tool_stream(
+                "activate",
+                "registry.activate",
+                serde_json::json!({"ids":["tool:mcp__docs__search"]}),
+            ),
+            tool_stream(
+                "remote-1",
+                "mcp__docs__search",
+                serde_json::json!({"query":"boundaries"}),
+            ),
+            done_stream(),
         ],
-    )));
+    ));
+    runtime.provider = Some(provider.clone());
     runtime.approval = Some(approval.clone());
     runtime.mcp = Some(supervisor.clone());
 
@@ -479,6 +479,18 @@ async fn remote_tool_call_requests_approval_and_attributes_its_server() {
         .expect("the remote call runs");
     session.shutdown().await.expect("clean shutdown");
 
+    let requests = provider.requests();
+    assert!(
+        serde_json::to_string(requests[1].messages.last().unwrap())
+            .unwrap()
+            .contains("tool:mcp__docs__search")
+    );
+    assert!(
+        !requests[0]
+            .tools
+            .iter()
+            .any(|t| t.name == "mcp__docs__search")
+    );
     let seen = approval.seen.lock().expect("approval log").clone();
     let [(tool, permissions, resource)] = seen.as_slice() else {
         panic!("expected one remote approval, got {seen:?}");
@@ -637,7 +649,7 @@ mode = "ask"
         .expect("a session");
     session
         .run(UserInput::text(
-            "Use the docs server's search tool to look up boundaries.",
+            "Use mcp__docs__search to look up boundaries.",
         ))
         .await
         .expect("the command bridge completes an MCP tool loop");

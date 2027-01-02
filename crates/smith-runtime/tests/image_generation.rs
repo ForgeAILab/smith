@@ -114,6 +114,7 @@ impl Fixture {
             "worker",
             Capabilities::basic_streaming(),
             vec![
+                step("lookup", "registry.search", json!({"query":"image"})),
                 step(
                     "activate",
                     "registry.activate",
@@ -179,14 +180,24 @@ async fn generate_image_reaches_module_backend_and_saves_png_after_approval() {
         .unwrap()
         .unwrap();
         let history = host.session().history();
-        let result = history
-            .iter()
-            .flat_map(|message| &message.content)
-            .find_map(|part| match part {
-                ContentPart::ToolResult(result) if result.name == "generate_image" => Some(result),
-                _ => None,
-            })
-            .expect("image tool result");
+        let result_for = |name: &str| {
+            history
+                .iter()
+                .flat_map(|m| &m.content)
+                .find_map(|part| match part {
+                    ContentPart::ToolResult(result) if result.name == name => Some(result),
+                    _ => None,
+                })
+                .expect("tool result")
+        };
+        assert!(
+            result_for("registry.search")
+                .content
+                .iter()
+                .filter_map(ContentPart::as_text)
+                .any(|text| text.contains("tool:generate_image"))
+        );
+        let result = result_for("generate_image");
         assert_eq!(transport.requests().len(), 1, "{result:?}");
         assert!(!result.is_error, "{result:?}");
         let endpoint = if references { "edits" } else { "generations" };

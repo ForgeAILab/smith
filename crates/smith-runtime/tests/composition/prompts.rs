@@ -183,7 +183,7 @@ credential = "authfile:chatgpt"
 "#;
 
 #[tokio::test]
-async fn saved_terra_ultra_selection_only_delegates_while_selected_and_allowed() {
+async fn terra_ultra_changes_guidance_not_the_delegation_pin() {
     // The exact effort list written by earlier logins is explicit metadata.
     let fixture = Fixture::new(&format!(
         r#"{}
@@ -238,11 +238,9 @@ dialect = "openai-effort"
             prompt.contains("Delegation without being asked is on."),
             delegation && !denied && effort == "ultra"
         );
-        // The user's text says nothing about delegating, so only Ultra has the
-        // tool ready without a search.
         assert_eq!(
             request.tools.iter().any(|tool| tool.name == "agent"),
-            delegation && !denied && effort == "ultra"
+            delegation && !denied
         );
         assert!(!prompt.contains("Keep working until you meet the user's goal"));
         session.shutdown().await.unwrap();

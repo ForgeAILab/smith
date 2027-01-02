@@ -283,7 +283,7 @@ async fn questionnaire_custom_answer_and_discussion_reach_the_active_runtime() {
             .await
             .unwrap();
         let turn = session
-            .send(UserInput::text("ask a question then help me choose"))
+            .send(UserInput::text("Use ask_user then help me choose"))
             .unwrap();
         let InteractionNotice::Present(prompt) =
             tokio::time::timeout(Duration::from_secs(5), notices.recv())

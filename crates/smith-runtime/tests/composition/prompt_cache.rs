@@ -28,7 +28,7 @@ fn explicit_cache_capabilities() -> Capabilities {
     caps
 }
 
-fn tool_stream(id: &str, name: &str, args: serde_json::Value) -> ScriptedStream {
+pub(super) fn tool_stream(id: &str, name: &str, args: serde_json::Value) -> ScriptedStream {
     let mut events = tool_call_fragments(0, id, name, &args.to_string());
     events.push(ProviderStreamEvent::Finish {
         reason: FinishReason::ToolCalls,
@@ -36,7 +36,7 @@ fn tool_stream(id: &str, name: &str, args: serde_json::Value) -> ScriptedStream 
     ScriptedStream::new(events)
 }
 
-fn done_stream() -> ScriptedStream {
+pub(super) fn done_stream() -> ScriptedStream {
     ScriptedStream::new(vec![
         ProviderStreamEvent::TextDelta {
             text: "done".into(),
@@ -143,7 +143,7 @@ async fn mid_session_capability_activation_appends_without_reshuffling_prior_too
             tool_stream(
                 "call-activate",
                 "registry.activate",
-                serde_json::json!({"ids": ["tool:agent"]}),
+                serde_json::json!({"ids": ["tool:create_goal"]}),
             ),
             done_stream(),
         ],
@@ -181,12 +181,12 @@ async fn mid_session_capability_activation_appends_without_reshuffling_prior_too
         .collect();
 
     assert!(
-        !before.contains(&"agent"),
-        "agent should not be active before activation"
+        !before.contains(&"create_goal"),
+        "create_goal should not be active before activation"
     );
     assert!(
-        after.contains(&"agent"),
-        "agent should be active after registry.activate: {after:?}"
+        after.contains(&"create_goal"),
+        "create_goal should be active after registry.activate: {after:?}"
     );
     assert_eq!(
         &after[..before.len()],

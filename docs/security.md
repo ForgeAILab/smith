@@ -123,9 +123,17 @@ workspace, alter approval policy, approve an action, expose a credential, or
 authorize project executables. A changed file receives a new prompt/cache
 identity only when a later runtime is constructed.
 
-Capability activation is derived from current intent, trust, host readiness,
-and policy. Registered mutation tools are not advertised for a read-only
-request merely because they exist. Descriptor permission upper bounds are
+Tool availability depends on profile and session limits, trust, and host
+readiness, not on whether a request sounds read-only. Smith advertises the
+permitted core tools, including `edit` and `shell` where allowed, from the
+first request. Only a delegating root that admits `tool:agent` gets the tool
+and delegation instructions. CLI models keep their own tools and use the
+existing bridge for permitted Smith tools.
+
+Other tools can be loaded through the registry. An exact name in the initial
+message or after a registry rebuild can also load a tool, including a plugin
+tool with an ordinary name such as `deploy`. Loading a tool does not authorize
+its execution. Descriptor permission upper bounds are
 checked against each prepared invocation and fail closed on expansion.
 
 ## Credentials and secret handling

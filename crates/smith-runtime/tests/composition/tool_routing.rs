@@ -205,15 +205,12 @@ async fn the_core_tools_reach_the_first_request_whatever_the_prompt_says() {
             names.iter().any(|name| name == "registry.activate"),
             "{names:?}"
         );
-        assert!(
-            !names.iter().any(|name| name == "agent"),
-            "capabilities outside the core still arrive by discovery: {names:?}"
-        );
+        assert!(names.iter().any(|name| name == "agent"), "{names:?}");
     }
 }
 
 #[tokio::test]
-async fn video_is_available_on_the_first_request_by_subject_or_file_extension() {
+async fn video_subject_and_extension_do_not_load_the_tool() {
     let fixture = Fixture::new(FAKE_CONFIG);
     for prompt in [
         "Describe the video",
@@ -222,7 +219,7 @@ async fn video_is_available_on_the_first_request_by_subject_or_file_extension() 
     ] {
         let names = provider_tool_names_for(&fixture, prompt).await;
         assert!(
-            names.iter().any(|n| n == "video_view"),
+            !names.iter().any(|n| n == "video_view"),
             "{prompt}: {names:?}"
         );
     }
@@ -408,7 +405,7 @@ async fn the_agent_browses_and_activates_a_capability_by_id() {
         0,
         "activate-1",
         "registry.activate",
-        r#"{"ids":["tool:agent","tool:no-such-tool"]}"#,
+        r#"{"ids":["tool:video_view","tool:no-such-tool"]}"#,
     );
     activate.push(ProviderStreamEvent::Finish {
         reason: FinishReason::ToolCalls,
@@ -456,18 +453,18 @@ async fn the_agent_browses_and_activates_a_capability_by_id() {
     };
     assert_eq!(tools(0), tools(1), "browsing activates nothing");
     assert!(
-        !tools(1).iter().any(|name| name == "agent"),
+        !tools(1).iter().any(|name| name == "video_view"),
         "{:?}",
         tools(1)
     );
     assert!(
-        tools(2).iter().any(|name| name == "agent"),
+        tools(2).iter().any(|name| name == "video_view"),
         "the named capability missed the next request: {:?}",
         tools(2)
     );
     let transcript = format!("{:?}", requests[2].messages);
     assert!(transcript.contains("listing"), "{transcript}");
-    assert!(transcript.contains("tool:agent"), "{transcript}");
+    assert!(transcript.contains("tool:video_view"), "{transcript}");
     assert!(
         transcript.contains("unknown or not authorized"),
         "an unknown id is rejected without failing the call: {transcript}"
@@ -656,7 +653,7 @@ input_modalities = ["text", "image", "audio"]"#
         .await
         .unwrap();
     session
-        .run(UserInput::text("Describe clip.mp4"))
+        .run(UserInput::text("Use video_view to describe clip.mp4"))
         .await
         .unwrap();
     session.shutdown().await.unwrap();

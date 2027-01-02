@@ -102,14 +102,11 @@ impl Ability for SmithToolAbility {
             self.spec.description.clone(),
             revision,
         )
-        .with_keywords(retrieval_keywords(&self.spec.name))
         .with_affordances(affordances(&self.spec.name, &permissions))
         .with_permissions(permissions.clone())
         .with_risk(permission_risk(&permissions))
         .with_readiness(readiness(&self.spec.name))
-        .with_context_cost(ContextCost::estimate(&schema_text, &self.spec.description))
-        .with_input_modalities(["json"])
-        .with_output_modalities(["text", "json"]);
+        .with_context_cost(ContextCost::estimate(&schema_text, &self.spec.description));
         if self.spec.name == CREATE_GOAL_TOOL_NAME {
             descriptor = descriptor.with_dependency(DependencyRequirement::single(
                 RegistryId::tool(UPDATE_GOAL_TOOL_NAME),
@@ -125,145 +122,8 @@ impl ActivationHandle for SmithToolAbility {
     }
 }
 
-/// The words retrieval may match one tool by.
-///
-/// A remote tool's name is `mcp__<server>__<tool>`, which nobody types and no
-/// model asks for. Without its parts as keywords a connected server's tools
-/// would be registered, advertised nowhere, and effectively invisible — the
-/// failure mode of "it registered fine" that nobody notices until a turn needs
-/// one.
-fn retrieval_keywords(name: &str) -> Vec<String> {
-    let mut words: Vec<String> = keywords(name).into_iter().map(str::to_owned).collect();
-    if let Some((server, tool)) = agent_runtime_mcp::naming::split_model_facing_name(name) {
-        words.push("mcp".to_owned());
-        words.push(server.to_owned());
-        words.push(tool.to_owned());
-        words.extend(
-            tool.split(['_', '-'])
-                .filter(|part| !part.is_empty())
-                .map(str::to_owned),
-        );
-    }
-    words
-}
-
-fn keywords(name: &str) -> Vec<&'static str> {
-    match name {
-        "read" => vec![
-            "read",
-            "inspect",
-            "examine",
-            "open",
-            "file",
-            "source",
-            "repository",
-            "review",
-        ],
-        "video_view" => vec![
-            "video", "videos", "clip", "footage", "frames", "watch", "mp4", "m4v", "mov", "mkv",
-            "webm", "avi", "mpeg", "mpg", "flv", "wmv", "ogv", "3gp",
-        ],
-        "list" => vec![
-            "list",
-            "browse",
-            "tree",
-            "directory",
-            "files",
-            "repository",
-            "inspect",
-            "review",
-        ],
-        "search" => vec![
-            "search",
-            "find",
-            "locate",
-            "grep",
-            "symbol",
-            "usages",
-            "text",
-            "repository",
-            "inspect",
-            "review",
-        ],
-        "edit" => vec![
-            "edit",
-            "fix",
-            "implement",
-            "replace",
-            "create",
-            "change",
-            "update",
-            "refactor",
-            "modify",
-            "patch",
-            "write",
-        ],
-        "shell" => vec![
-            "shell",
-            "command",
-            "run",
-            "test",
-            "tests",
-            "cargo",
-            "compile",
-            "check",
-            "verify",
-            "validation",
-            "benchmark",
-            "build",
-        ],
-        "task_output" => vec![
-            "task",
-            "background",
-            "output",
-            "poll",
-            "status",
-            "logs",
-            "progress",
-        ],
-        "view_image" => vec![
-            "image",
-            "vision",
-            "screenshot",
-            "view",
-            "inspect",
-            "picture",
-        ],
-        "task_stop" => vec!["task", "background", "stop", "kill", "terminate", "cancel"],
-        AGENT_TOOL_NAME => vec![
-            "agent",
-            "delegate",
-            "delegation",
-            "sub-agent",
-            "subagent",
-            "reviewer",
-            "review",
-            "parallel",
-            "investigate",
-        ],
-        ADVISOR_TOOL_NAME => vec!["advisor", "advice", "review", "reviewer", "consult"],
-        QUESTIONNAIRE_TOOL_NAME => vec!["ask", "question", "clarify", "choice", "user"],
-        WRITE_TODOS_TOOL_NAME => vec![
-            "plan",
-            "todo",
-            "todos",
-            "steps",
-            "multi-step",
-            "workflow",
-            "track",
-            "review",
-        ],
-        ARTIFACT_READ_TOOL_NAME => vec!["artifact", "read", "output", "page"],
-        // Disjoint from the reader's words, so a read query never also
-        // surfaces the lister and a lost-id query never surfaces the reader.
-        ARTIFACT_LIST_TOOL_NAME => vec!["inventory", "catalog", "ids", "lost", "missing"],
-        GET_GOAL_TOOL_NAME => vec!["goal", "goals", "persistent", "objective"],
-        CREATE_GOAL_TOOL_NAME => vec!["goal", "goals", "persistent", "objective", "multi-turn"],
-        UPDATE_GOAL_TOOL_NAME => vec!["goal", "goals", "persistent", "objective", "multi-turn"],
-        _ => Vec::new(),
-    }
-}
-
+// Affordances are for comparing tools, not for matching user text. The
+// query splitter breaks at `:`, so no word can equal a namespaced id.
 fn affordances(name: &str, permissions: &[Permission]) -> Vec<String> {
     let curated: Vec<&'static str> = match name {
         "read" => vec!["file-content-read", "file-read"],
@@ -284,7 +144,8 @@ fn affordances(name: &str, permissions: &[Permission]) -> Vec<String> {
         CREATE_GOAL_TOOL_NAME | UPDATE_GOAL_TOOL_NAME => vec!["goal-management"],
         _ => Vec::new(),
     };
-    let mut values: Vec<String> = curated.iter().map(|value| (*value).to_owned()).collect();
+    let id = |value: &str| format!("affordance:{value}");
+    let mut values: Vec<_> = curated.iter().copied().map(id).collect();
     // Without a curated affordance, a module, plugin, or remote tool would
     // offer only permission-derived ones, and selection would reject every
     // tool after the first with the same permissions as redundant (web_search
@@ -293,12 +154,12 @@ fn affordances(name: &str, permissions: &[Permission]) -> Vec<String> {
         values.push(format!("tool:{name}"));
     }
     if agent_runtime_mcp::naming::split_model_facing_name(name).is_some() {
-        values.push("remote-tool".to_owned());
+        values.push(id("remote-tool"));
     }
     values.extend(
         permissions
             .iter()
-            .map(|permission| permission_affordance(permission).to_owned()),
+            .map(|permission| id(permission_affordance(permission))),
     );
     values
 }
@@ -570,7 +431,7 @@ mod tests {
             "data-egress",
         ] {
             assert!(
-                shell_affordances.contains(expected),
+                shell_affordances.contains(format!("affordance:{expected}").as_str()),
                 "shell is missing `{expected}`"
             );
         }
@@ -578,24 +439,21 @@ mod tests {
             descriptors["agent"]
                 .affordances()
                 .iter()
-                .any(|affordance| affordance.as_str() == "agent-delegation")
+                .any(|affordance| affordance.as_str() == "affordance:agent-delegation")
         );
     }
 
     #[test]
-    fn read_only_intent_never_routes_to_mutation_or_delegation() {
-        let selected = selected("inspect and explain the Rust source files in this repository");
-        for expected in ["read", "list", "search"] {
-            assert!(
-                selected.contains(&agent_runtime::registry::RegistryId::tool(expected)),
-                "inspection intent omitted `{expected}`: {selected:?}"
-            );
-        }
-        for forbidden in ["edit", "shell", "agent"] {
-            assert!(
-                !selected.contains(&agent_runtime::registry::RegistryId::tool(forbidden)),
-                "read-only intent activated `{forbidden}`: {selected:?}"
-            );
+    fn tool_metadata_does_not_route_user_words() {
+        let view = workflow_view();
+        for query in [
+            "inspect and explain the Rust source files in this repository",
+            "fix the incorrect Rust function",
+            "run cargo tests and verify the build",
+            "review this multi-step change with an independent reviewer and track the plan",
+            "json text file-read network-http agent-delegation plan-management",
+        ] {
+            assert!(selected_from(&view, query).is_empty(), "{query}");
         }
     }
 
@@ -612,50 +470,6 @@ mod tests {
             assert!(
                 !selected.contains(&agent_runtime::registry::RegistryId::tool(forbidden)),
                 "explicit read request activated broad `{forbidden}`: {selected:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn editing_intent_selects_exact_edit_without_broad_shell_or_delegation() {
-        let selected = selected("fix the incorrect Rust function");
-        assert!(
-            selected.contains(&agent_runtime::registry::RegistryId::tool("edit")),
-            "editing intent did not activate edit: {selected:?}"
-        );
-        for forbidden in ["shell", "agent"] {
-            assert!(
-                !selected.contains(&agent_runtime::registry::RegistryId::tool(forbidden)),
-                "ordinary edit intent activated broad `{forbidden}`: {selected:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn shell_requires_explicit_command_build_or_test_intent() {
-        let ordinary_edit = selected("fix the scheduler race and update its state transition");
-        assert!(
-            !ordinary_edit.contains(&agent_runtime::registry::RegistryId::tool("shell")),
-            "ordinary editing activated broad shell: {ordinary_edit:?}"
-        );
-
-        let validation = selected("run cargo tests and verify the build");
-        assert!(
-            validation.contains(&agent_runtime::registry::RegistryId::tool("shell")),
-            "explicit validation intent omitted shell: {validation:?}"
-        );
-    }
-
-    #[test]
-    fn review_workflow_activates_plan_tracking_and_delegation() {
-        let selected = selected_from(
-            &workflow_view(),
-            "review this multi-step change with an independent reviewer and track the plan",
-        );
-        for expected in [WRITE_TODOS_TOOL_NAME, AGENT_TOOL_NAME] {
-            assert!(
-                selected.contains(&agent_runtime::registry::RegistryId::tool(expected)),
-                "review workflow omitted `{expected}`: {selected:?}"
             );
         }
     }
@@ -729,7 +543,7 @@ mod tests {
         let mut tools = built_in_and_agent_tools();
         tools.push(Arc::new(HostTool("view_image")));
         let view = view_for(tools);
-        for query in ["image", "vision", "screenshot", "view image"] {
+        for query in ["image", "view image"] {
             let result = CapabilityResolver::new().registry_search(
                 &view,
                 &RoutingQuery::derive(query, Vec::<String>::new()),
@@ -760,7 +574,7 @@ mod tests {
             descriptor
                 .affordances()
                 .iter()
-                .any(|affordance| affordance.as_str() == "file-read")
+                .any(|affordance| affordance.as_str() == "affordance:file-read")
         );
     }
 
@@ -796,86 +610,9 @@ mod tests {
             descriptor
                 .affordances()
                 .iter()
-                .any(|affordance| affordance.as_str() == "user-interaction")
+                .any(|affordance| affordance.as_str() == "affordance:user-interaction")
         );
         assert!(descriptor.permissions().is_empty());
         assert_eq!(descriptor.risk(), RiskLevel::None);
-    }
-
-    #[test]
-    fn artifact_discovery_guidance_selects_the_artifact_reader_not_the_file_reader() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = crate::session::SessionPaths::new(
-            dir.path(),
-            &crate::session::ProjectId::new("artifact-discovery").unwrap(),
-        );
-        let store = Arc::new(crate::artifact::SmithArtifactStore::new(paths));
-        let policy = crate::tool_output::ToolOutputContextPolicy {
-            inline_bytes: 8192,
-            artifact_page_bytes: 2048,
-            reply_bytes: 65536,
-        };
-        let mut tools = built_in_and_agent_tools();
-        tools.push(Arc::new(policy.reader(store)));
-        let view = view_for(tools);
-        let query = RoutingQuery::derive(
-            crate::tool_output::ARTIFACT_DISCOVERY_QUERY,
-            Vec::<String>::new(),
-        );
-        let candidates = CapabilityResolver::new().retrieve(&view, &query).candidates;
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(
-            candidates[0].descriptor.id(),
-            &RegistryId::tool(ARTIFACT_READ_TOOL_NAME)
-        );
-        assert_eq!(
-            selected_from(&view, crate::tool_output::ARTIFACT_DISCOVERY_QUERY),
-            BTreeSet::from([RegistryId::tool(ARTIFACT_READ_TOOL_NAME)])
-        );
-    }
-
-    #[test]
-    fn each_artifact_discovery_query_selects_only_its_own_tool() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = crate::session::SessionPaths::new(
-            dir.path(),
-            &crate::session::ProjectId::new("artifact-discovery").unwrap(),
-        );
-        let store = Arc::new(crate::artifact::SmithArtifactStore::new(paths));
-        let policy = crate::tool_output::ToolOutputContextPolicy {
-            inline_bytes: 8192,
-            artifact_page_bytes: 2048,
-            reply_bytes: 65536,
-        };
-        let mut tools = built_in_and_agent_tools();
-        tools.extend(policy.artifact_tools(
-            store.clone(),
-            Some(store as Arc<dyn crate::artifact::ArtifactCatalog>),
-            None,
-        ));
-        let view = view_for(tools);
-        for (query, tool) in [
-            (
-                crate::tool_output::ARTIFACT_DISCOVERY_QUERY,
-                ARTIFACT_READ_TOOL_NAME,
-            ),
-            (
-                crate::tool_output::ARTIFACT_LIST_DISCOVERY_QUERY,
-                ARTIFACT_LIST_TOOL_NAME,
-            ),
-        ] {
-            let candidates = CapabilityResolver::new()
-                .retrieve(&view, &RoutingQuery::derive(query, Vec::<String>::new()))
-                .candidates
-                .into_iter()
-                .map(|candidate| candidate.descriptor.id().clone())
-                .collect::<Vec<_>>();
-            assert_eq!(candidates, [RegistryId::tool(tool)], "{query}");
-            assert_eq!(
-                selected_from(&view, query),
-                BTreeSet::from([RegistryId::tool(tool)]),
-                "{query}"
-            );
-        }
     }
 }

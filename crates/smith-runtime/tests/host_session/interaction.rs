@@ -135,7 +135,7 @@ async fn questionnaire_answer_resumes_the_same_turn_without_approval_authority()
 
     let run = host
         .session()
-        .run(UserInput::text("ask then continue this turn"));
+        .run(UserInput::text("Use ask_user then continue this turn"));
     let answer = async {
         let InteractionNotice::Present(prompt) =
             requests.recv().await.expect("questionnaire presentation")
@@ -214,7 +214,7 @@ async fn sensitive_questionnaire_answer_is_live_but_redacted_from_default_persis
 
     let run = host
         .session()
-        .run(UserInput::text("ask for the private detail"));
+        .run(UserInput::text("Use ask_user for the private detail"));
     let answer = async {
         let InteractionNotice::Present(prompt) =
             requests.recv().await.expect("questionnaire presentation")

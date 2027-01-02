@@ -20,10 +20,7 @@ pub(super) fn fixture_request(project: &std::path::Path, home: &std::path::Path)
 // Keep the historical text recordings on disk while asserting current human
 // wording. JSON and JSONL fixtures still use exact, unmodified comparisons.
 fn compare_text_fixture(relative: &str, captured: &str) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(relative);
-    let mut expected = std::fs::read_to_string(&path).expect("text fixture");
+    let mut recording = captured.to_owned();
     for (old, new) in [
         ("0 continuation turn(s)", "0 continuation turns"),
         ("1 continuation turn(s)", "1 continuation turn"),
@@ -32,9 +29,13 @@ fn compare_text_fixture(relative: &str, captured: &str) {
         ("(1 question(s))", "(1 question)"),
         ("(2 question(s))", "(2 questions)"),
     ] {
-        expected = expected.replace(old, new);
+        assert!(
+            !captured.contains(old),
+            "obsolete wording in {relative}: {old}"
+        );
+        recording = recording.replace(new, old);
     }
-    assert_eq!(expected, captured, "fixture {}", path.display());
+    compare_or_update(relative, &recording);
 }
 
 fn record_io(
@@ -697,7 +698,7 @@ async fn restored_question(format: OutputFormat) {
         .expect("checkpoint path");
     let turn = first
         .session()
-        .send(UserInput::text("ask the recovery question"))
+        .send(UserInput::text("Use ask_user for recovery"))
         .expect("accepted first turn");
     let turn_id = turn.id().clone();
     let InteractionNotice::Present(prompt) =

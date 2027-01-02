@@ -235,13 +235,13 @@ async fn concurrent_child_needs_input_is_lossless_ordered_and_never_opens_root_u
     };
     let first = coordinator
         .spawn(spawn(
-            "Ask the user to choose a public implementation direction",
+            "Use ask_user to choose a public implementation direction",
         ))
         .await
         .expect("first child spawns");
     let second = coordinator
         .spawn(spawn(
-            "Ask the user for the sensitive missing implementation detail",
+            "Use ask_user for the sensitive missing implementation detail",
         ))
         .await
         .expect("second child spawns");

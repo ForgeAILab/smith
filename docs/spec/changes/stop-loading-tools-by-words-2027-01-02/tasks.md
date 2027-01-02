@@ -7,18 +7,18 @@ completed_at:
 Numbers go into `report.md` in this folder. Checks and rules are in `design.md`, decision 9.
 
 ## 1. Tests first (free: no model call)
-- [ ] 1.1 Write checks A1, A2, A3, A5, A6 and A8 as fake-provider tests. Run them on today's code and record which fail; A1 and A2 must fail there.
+- [x] 1.1 Write checks A1, A2, A3, A5, A6 and A8 as fake-provider tests. Run them on today's code and record which fail; A1 and A2 must fail there.
 - [ ] 1.2 With build A in a capture-lab instance, save the four sessions check A4 needs: no extra tool; started with `Reply as json.`; stopped in the middle of a turn; waiting on a question.
 
 ## 2. Implementation
-- [ ] 2.1 Tool descriptors (`abilities.rs`): remove the word lists, the name-part words of MCP tools and the `json`/`text` kinds. Give affordance ids a form no word of a message can equal. The two search words Smith prints in tool results (`artifact-read`, `artifact-list`) become the tool id.
-- [ ] 2.2 Add `agent` to `pinned_core`. Remove the Ultra-only pin.
-- [ ] 2.3 Search words: for `video_view`, `artifact.list`, `ask_user`, the goal tools and one MCP tool, check that `registry.search` finds the tool by plain words for its job (A5). Only where it does not, say what the tool is for in its description, and note in `report.md` that a resumed session drops that tool once.
-- [ ] 2.4 Rewrite the tests that assert word loading (`existing_root_tools_are_activated_by_semantic_intent` and any other the change breaks). Regenerate the seven headless fixture sets; the diff must show what A7 allows and nothing else.
-- [ ] 2.5 Docs: `README.md` and `docs/security.md` still say tools are loaded by intent. Changelog.
+- [x] 2.1 Tool descriptors (`abilities.rs`): remove the word lists, the name-part words of MCP tools and the `json`/`text` kinds. Give affordance ids a form no word of a message can equal. The two search words Smith prints in tool results (`artifact-read`, `artifact-list`) become the tool id.
+- [x] 2.2 Add `agent` to `pinned_core`. Remove the Ultra-only pin.
+- [x] 2.3 Search words: for `video_view`, `artifact.list`, `ask_user`, the goal tools and one MCP tool, check that `registry.search` finds the tool by plain words for its job (A5). Only where it does not, say what the tool is for in its description, and note in `report.md` that a resumed session drops that tool once.
+- [x] 2.4 Rewrite the tests that assert word loading (`existing_root_tools_are_activated_by_semantic_intent` and any other the change breaks). Regenerate the seven headless fixture sets; the diff must show what A7 allows and nothing else.
+- [x] 2.5 Docs: `README.md` and `docs/security.md` still say tools are loaded by intent. Changelog.
 
 ## 3. Free gate (must pass before any live run)
-- [ ] 3.1 Every test of 1.1 passes on build B. Full tests, lint, formatting, strict spec validation.
+- [x] 3.1 Every test of 1.1 passes on build B. Full tests, lint, formatting, strict spec validation.
 - [ ] 3.2 Capture lab on build B, bare and owner configuration: checks A1, A2 and A3 on the real request bytes.
 - [ ] 3.3 Check A4: resume the four sessions of 1.2 on build B. Record what the last two do.
 

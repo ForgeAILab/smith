@@ -21,8 +21,8 @@ pub const CORE_TOOL_NAMES: [&str; 7] = [
     "task_stop",
 ];
 
-/// Core tools, image inspection, harness feedback, artifact reading, and todo
-/// tracking, when mounted, in the runtime's pinned set.
+/// Core tools, image inspection, harness feedback, artifact reading, todo
+/// tracking, and delegation, when mounted, in the runtime's pinned set.
 ///
 /// Pinning `artifact.read` whenever the session's artifact store is active
 /// prevents the first offloaded (>8 KiB) tool output from forcing a mid-turn
@@ -38,6 +38,7 @@ pub(crate) fn pinned_core(abilities: &SealedAbilities) -> Vec<RegistryId> {
             "harness_feedback",
             "artifact.read",
             "write_todos",
+            crate::delegation::AGENT_TOOL_NAME,
         ])
         .filter(|name| registered.contains(name))
         .map(RegistryId::tool)
@@ -276,9 +277,8 @@ mod tests {
         let open =
             activatable_tools(&tools, &abilities, &CapabilityLimits::default(), false).unwrap();
         assert!(open.body.contains("registry.activate"), "{}", open.body);
-        assert!(open.body.contains("agent"), "{}", open.body);
-        // `write_todos` is pinned into every session, so the index never
-        // offers it for activation.
+        assert!(open.body.contains("video_view"), "{}", open.body);
+        assert!(!open.body.contains("agent"), "{}", open.body);
         assert!(!open.body.contains("write_todos"), "{}", open.body);
         for core in CORE_TOOL_NAMES {
             assert!(
@@ -290,10 +290,10 @@ mod tests {
         }
         let denied = CapabilityLimits {
             allow: Vec::new(),
-            deny: vec!["tool:agent".into()],
+            deny: vec!["tool:video_view".into()],
         };
         let narrowed = activatable_tools(&tools, &abilities, &denied, false).unwrap();
-        assert!(!narrowed.body.contains("agent"), "{}", narrowed.body);
+        assert!(!narrowed.body.contains("video_view"), "{}", narrowed.body);
         assert!(narrowed.body.contains("get_goal"), "{}", narrowed.body);
         assert_ne!(open.revision, narrowed.revision);
     }

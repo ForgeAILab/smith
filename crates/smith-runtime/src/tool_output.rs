@@ -30,14 +30,8 @@ use smith_config::resolve::ResolvedConfig;
 use crate::artifact::ArtifactCatalog;
 use crate::delegation::AGENT_TOOL_NAME;
 
-/// Dedicated retrieval affordance: a broad `read` query can rank the file reader first.
-pub const ARTIFACT_DISCOVERY_QUERY: &str = "artifact-read";
-
 /// The session's artifact inventory, beside Runtime's `artifact.read`.
 pub const ARTIFACT_LIST_TOOL_NAME: &str = "artifact.list";
-
-/// Retrieval affordance for the lister, disjoint from the reader's.
-pub const ARTIFACT_LIST_DISCOVERY_QUERY: &str = "artifact-list";
 
 /// The web module's page reader, whose pages are read whole far more often
 /// than in parts.
@@ -289,8 +283,8 @@ impl ContextArtifactReader {
         );
         if self.lister_registered {
             message.push_str(&format!(
-                " Call {ARTIFACT_LIST_TOOL_NAME} to see this session's artifacts (find it with \
-                 registry.search, query: {ARTIFACT_LIST_DISCOVERY_QUERY}, if absent)."
+                " Call {ARTIFACT_LIST_TOOL_NAME} to see this session's artifacts. If absent, \
+                 use registry.activate (tool:{ARTIFACT_LIST_TOOL_NAME})."
             ));
         }
         RuntimeError { message, ..error }
@@ -634,7 +628,10 @@ fn text_preview(outcome: &ToolOutcome, limit: usize) -> String {
         .collect::<Vec<_>>()
         .join(" · ");
     sections.push(prefix(&metadata, limit / 4));
-    sections.push(format!("Read more with artifact.read; discover it with registry.search (query: {ARTIFACT_DISCOVERY_QUERY}) if absent."));
+    sections.push(
+        "Read more with artifact.read. If absent, use registry.activate (tool:artifact.read)."
+            .to_owned(),
+    );
     let text = outcome
         .content
         .as_inline()

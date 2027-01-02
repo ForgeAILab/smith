@@ -217,7 +217,7 @@ async fn many_medium_tool_results_in_one_task_survive_restart_without_replaying_
     let final_wire = serde_json::to_string(&requests.last().unwrap().messages).unwrap();
     assert!(final_wire.contains("DO_NOT_CHANGE_PUBLIC_API"));
     assert!(final_wire.contains("MIDDLE_DIAGNOSTIC_EXCERPT"));
-    assert!(final_wire.contains("discover it with registry.search"));
+    assert!(final_wire.contains("registry.activate (tool:artifact.read)"));
     assert!(
         final_wire.len() < CALLS * text.len() / 2,
         "inline wire bytes {} vs raw captured text {}",

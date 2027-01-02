@@ -1230,7 +1230,7 @@ max_output_tokens = 4096
         .expect("checkpoint path");
     let turn = first
         .session()
-        .send(UserInput::text("ask the recovery question"))
+        .send(UserInput::text("Use ask_user for recovery"))
         .expect("accepted first turn");
     let turn_id = turn.id().clone();
     let InteractionNotice::Present(prompt) =

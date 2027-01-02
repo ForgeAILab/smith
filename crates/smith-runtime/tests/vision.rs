@@ -677,7 +677,7 @@ async fn view_image_is_offered_with_placeholder_guidance_on_the_first_request() 
 }
 
 #[tokio::test]
-async fn registry_search_finds_view_image_by_image_vision_screenshot_and_view_image() {
+async fn registry_search_uses_view_image_name_and_description_not_old_keywords() {
     for query in ["image", "vision", "screenshot", "view image"] {
         let fixture = Fixture::new(CONFIG);
         let main = provider(
@@ -688,7 +688,7 @@ async fn registry_search_finds_view_image_by_image_vision_screenshot_and_view_im
             ],
         );
         let host = start(HostSessionRequest::new(
-            fixture.request("worker", main, vision_provider()),
+            fixture.request("worker", main.clone(), vision_provider()),
             fixture.project.path(),
         ))
         .await
@@ -704,8 +704,16 @@ async fn registry_search_finds_view_image_by_image_vision_screenshot_and_view_im
             })
             .expect("registry search result");
         assert!(!result.is_error, "{query}: {result:?}");
+        // Losing the screenshot alias does not hide the pinned tool.
         assert!(
+            main.requests()[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "view_image")
+        );
+        assert_eq!(
             format!("{:?}", result.content).contains("tool:view_image"),
+            query != "screenshot",
             "{query}: {result:?}"
         );
         host.shutdown().await.unwrap();

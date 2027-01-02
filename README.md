@@ -63,12 +63,19 @@ build script's background watcher does not outlive the invocation. Unless the
 whole run explicitly uses `allow-all`, every host-shell call reaches the
 approval policy under its exact prepared command digest.
 
-Smith's root surface also composes `ask_user`, `write_todos`, and depth-one
-delegation through Agent Runtime's ability registry — each registered only
-where it applies, and each described in the prompt only where it is registered,
-so a child agent is never instructed to use a tool it does not have. Initial
-activation is intent-scoped: a read-only request does not advertise mutation
-merely because `edit` and `shell` are registered. Trusted skills, bounded memory, todo state,
+Smith sends the permitted core tools from the first request. Asking a
+read-only question does not hide `edit` or `shell`; use a read-only profile
+when you want to restrict tools. A root session that allows delegation gets
+`agent` and its instructions together. Children get neither. A configured
+advisor remains available from the start.
+
+Words like `review`, `video` or `notes.json` no longer load tools. The agent
+can find tools with `registry.search` and load them with `registry.activate`.
+An exact tool name such as `web_fetch` can still load the tool if it is one
+of the first 64 distinct words in alphabetical order. Built-in guides keep
+their authored keywords, and installed skills still match by full name.
+
+Trusted skills, bounded memory, todo state,
 artifact offloading, and semantic summarization contribute through the same
 session-scoped harness pipeline.
 

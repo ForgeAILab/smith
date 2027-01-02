@@ -169,7 +169,7 @@ async fn a_returned_child_question_survives_smith_restart_without_provider_work(
     let first_coordinator = first_delegation.coordinator().expect("first coordinator");
     let (child, child_session) = match first_coordinator
         .spawn(ChildSpec {
-            task: UserInput::text("Ask which implementation direction to use."),
+            task: UserInput::text("Use ask_user to choose an implementation direction."),
             model: ChildModelSelection::Inherit,
             limits: ChildLimits::turns(3),
             tools: ToolViewScope::ReadOnly,

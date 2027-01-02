@@ -208,7 +208,10 @@ async fn an_invented_artifact_id_is_recovered_through_the_listing() {
     let (failed, missing) = text("artifact.read");
     assert!(failed, "{missing}");
     assert!(missing.contains("never constructed"), "{missing}");
-    assert!(missing.contains("artifact.list"), "{missing}");
+    assert!(
+        missing.contains("registry.activate (tool:artifact.list)"),
+        "{missing}"
+    );
 
     let (failed, listing) = text("artifact.list");
     assert!(!failed, "{listing}");

@@ -688,16 +688,6 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         .pinned_abilities(crate::capability_limits::pinned_core(
             &capabilities.abilities,
         ))
-        // Ultra asks for delegation from the start, so the tool must not need a
-        // search first.
-        .pinned_abilities(
-            (chatgpt_mode == Some(ChatGptMode::Ultra)
-                && capabilities
-                    .abilities
-                    .names()
-                    .contains(&crate::delegation::AGENT_TOOL_NAME))
-            .then(|| agent_runtime::registry::RegistryId::tool(crate::delegation::AGENT_TOOL_NAME)),
-        )
         .pinned_abilities(
             request
                 .requested_skills

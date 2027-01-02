@@ -423,15 +423,12 @@ async fn cancelled_advisor_keeps_partial_reported_usage_in_session_totals() {
 }
 
 #[tokio::test]
-async fn existing_root_tools_are_activated_by_semantic_intent() {
+async fn delegation_is_pinned_but_the_questionnaire_requires_its_exact_name() {
     let config = CONFIG
         .replace("advisor = \"review\"", "")
         .replace("delegation = false", "delegation = true");
     let fixture = Fixture::new(&config);
-    for (input, expected) in [
-        ("Say hello.", false),
-        ("Use agent, write_todos, and ask_user.", true),
-    ] {
+    for (input, expected) in [("Ask the user a question.", false), ("Use ask_user.", true)] {
         let main = Arc::new(FakeProvider::new(
             "worker",
             Capabilities::basic_streaming(),
@@ -454,30 +451,11 @@ async fn existing_root_tools_are_activated_by_semantic_intent() {
         session.run(UserInput::text(input)).await.expect("turn");
         let requests = main.requests();
         assert_eq!(requests.len(), 1);
-        for name in ["agent", "ask_user"] {
-            assert_eq!(
-                requests[0].tools.iter().any(|tool| tool.name == name),
-                expected,
-                "{name} advertisement follows normal semantic activation: {:?}",
-                requests[0].tools,
-            );
+        let advertised = |name: &str| requests[0].tools.iter().any(|tool| tool.name == name);
+        assert_eq!(advertised("ask_user"), expected);
+        for name in ["agent", "write_todos", "registry.search"] {
+            assert!(advertised(name), "missing {name}");
         }
-        // `write_todos` is pinned into every session, so it no longer
-        // follows semantic activation.
-        assert!(
-            requests[0]
-                .tools
-                .iter()
-                .any(|tool| tool.name == "write_todos"),
-            "write_todos is advertised from the first request: {:?}",
-            requests[0].tools,
-        );
-        assert!(
-            requests[0]
-                .tools
-                .iter()
-                .any(|tool| tool.name == "registry.search")
-        );
         session.shutdown().await.expect("shutdown");
     }
 }

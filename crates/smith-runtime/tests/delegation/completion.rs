@@ -93,17 +93,11 @@ async fn a_spawned_child_completes_and_its_result_reaches_the_parent_model() {
             .any(|name| matches!(*name, "read" | "list" | "search")),
         "{names:?}"
     );
-    assert!(names.contains(&"video_view"), "{names:?}");
+    assert!(!names.contains(&"video_view"), "{names:?}");
     assert!(
         names.iter().all(|name| matches!(
             *name,
-            "read"
-                | "video_view"
-                | "list"
-                | "search"
-                | "registry.search"
-                | "registry.activate"
-                | "write_todos"
+            "read" | "list" | "search" | "registry.search" | "registry.activate" | "write_todos"
         )),
         "a narrowed child exposed a broader or orphaned descriptor: {names:?}"
     );
