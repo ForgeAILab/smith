@@ -18,7 +18,7 @@ provider = "local"
 model = "primary"
 instructions = "Preserve these profile instructions."
 [profiles.work.fallback]
-first_response_timeout_ms = 100
+first_response_timeout_ms = 60000
 models = [{ provider = "backup", model = "secondary", max_output_tokens = 256 }]
 [models."local/primary"]
 context_tokens = 32768
@@ -29,6 +29,14 @@ context_tokens = 16384
 max_input_tokens = 15000
 max_output_tokens = 512
 "#;
+
+/// For the tests about a slow first answer. The others must not race it: file
+/// locks alone take longer than this on a busy machine.
+fn impatient(config: &str) -> String {
+    let patient = "first_response_timeout_ms = 60000";
+    assert!(config.contains(patient));
+    config.replace(patient, "first_response_timeout_ms = 100")
+}
 
 #[derive(Debug)]
 struct NeverRespond;
@@ -54,7 +62,7 @@ impl Provider for NeverRespond {
 
 #[tokio::test]
 async fn profile_startup_timeout_switches_providers_with_model_controls_and_events() {
-    let fixture = Fixture::new(FALLBACK_CONFIG);
+    let fixture = Fixture::new(&impatient(FALLBACK_CONFIG));
     let backup = Arc::new(FakeProvider::text_reply("backup response"));
     let observer = RecordingObserver::shared();
     let mut req = request(&fixture, HostSurface::Headless);
@@ -135,7 +143,7 @@ async fn invalid_fallback_metadata_fails_before_primary_credentials() {
 async fn buffered_reasoning_counts_as_a_started_response_for_latency_fallback() {
     let config = FALLBACK_CONFIG.replace("[providers.local]\nkind = \"fake\"", "[providers.local]\nkind = \"openai-compatible\"\nbase_url = \"https://never.example.test/v1\"\n[providers.local.response]\nreasoning_only = \"text\"")
         + "\n[limits]\nturn_time_limit_ms = 300\n";
-    let fixture = Fixture::new(&config);
+    let fixture = Fixture::new(&impatient(&config));
     let primary = Arc::new(FakeProvider::new(
         "primary",
         Capabilities::basic_streaming(),
@@ -175,7 +183,7 @@ async fn unavailable_fallback_credential_source_advances_without_network_io() {
     let config = FALLBACK_CONFIG.replace("models = [{ provider = \"backup\", model = \"secondary\", max_output_tokens = 256 }]",
         "models = [{ provider = \"unavailable\", model = \"unused\" }, { provider = \"backup\", model = \"secondary\", max_output_tokens = 256 }]")
         + "\n[providers.unavailable]\nkind = \"openai-compatible\"\nbase_url = \"https://never.example.test/v1\"\ncredential = \"env:UNAVAILABLE_FALLBACK\"\n[models.\"unavailable/unused\"]\ncontext_tokens = 16384\nmax_input_tokens = 15000\nmax_output_tokens = 512\n";
-    let fixture = Fixture::new(&config);
+    let fixture = Fixture::new(&impatient(&config));
     let observer = RecordingObserver::shared();
     let backup = Arc::new(FakeProvider::text_reply("available backup"));
     let mut req = request(&fixture, HostSurface::Headless);
@@ -226,7 +234,7 @@ async fn pooled_fallback_credential_reads(
         "[providers.backup]\nkind = \"fake\"",
         "[providers.backup]\nkind = \"openai-compatible\"\nbase_url = \"https://never.example.test/v1\"\ncredentials = [\"env:BACKUP_FIRST\", \"env:BACKUP_SECOND\"]",
     );
-    let fixture = Fixture::new(&config);
+    let fixture = Fixture::new(&impatient(&config));
     let environment = Arc::new(RecordingEnvironment::default());
     let mut req = request(&fixture, HostSurface::Headless);
     req.credentials =
@@ -286,7 +294,7 @@ async fn fallback_planned_input_tokens(parts: Vec<ContentPart>) -> u32 {
         "[models.\"backup/secondary\"]\n",
         "[models.\"backup/secondary\"]\ninput_modalities = [\"text\", \"image\"]\n",
     );
-    let fixture = Fixture::new(&config);
+    let fixture = Fixture::new(&impatient(&config));
     let observer = RecordingObserver::shared();
     let mut req = request(&fixture, HostSurface::Headless);
     req.provider = Some(Arc::new(NeverRespond));
