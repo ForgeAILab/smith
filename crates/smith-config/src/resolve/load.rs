@@ -525,7 +525,10 @@ pub(super) fn built_in_defaults(user_dir: &Path) -> ConfigFile {
             tool_output_inline_bytes: Some(8 * 1024),
             inline_images: Some(20),
             reasoning_reserve: Some(0),
-            compaction_high_watermark_percent: Some(85),
+            compaction: Some(crate::model::CompactionSection {
+                compact_above: Some(200_000),
+                ..Default::default()
+            }),
             compaction_low_watermark_percent: Some(60),
             cache: Some(ContextCacheSection {
                 // One hour of meaningful inactivity, per the context-lifetime

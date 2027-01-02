@@ -694,6 +694,21 @@ async fn informational_commands_append_inline_without_provider_history() {
     assert_eq!(status_report.profile, "dev");
     assert_eq!(status_report.cost, "nothing spent yet");
     let status_content = smith_client::status_report::render_plain(status_report);
+    let threshold = "summary: starts at 105,400 tokens (85% of the input budget)";
+    assert!(before_context.contains(threshold), "{before_context}");
+    assert!(status_content.contains(threshold), "{status_content}");
+    let mut large = host.runtime().policy().clone();
+    large.model_profile.limits.max_input_tokens = 828_400;
+    large.semantic_summary.as_mut().unwrap().input_budget_tokens = 235_294;
+    assert_eq!(
+        context_report(&app.status, &large).summary_start,
+        "starts at 200,000 tokens (context.compaction.compact_above)"
+    );
+    large.model = agent_runtime_core::provider::ModelId::new("cli/claude-code/sonnet");
+    assert_eq!(
+        context_report(&app.status, &large).summary_start,
+        "CLI manages its own context"
+    );
     assert!(status_content.contains("profile: dev"), "{status_content}");
     assert!(status_content.contains("/diagnostics"), "{status_content}");
     assert!(

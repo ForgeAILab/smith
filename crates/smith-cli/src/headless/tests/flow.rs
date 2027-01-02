@@ -1417,3 +1417,71 @@ max_output_tokens = 4096
         .await
         .expect("interactive recovery shutdown");
 }
+
+#[tokio::test]
+async fn automatic_summary_is_reported_once_on_stderr_not_in_the_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path().join(".smith");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), fixtures::CONFIG).unwrap();
+    let config = resolve(&fixtures::fixture_request(project.path(), home.path()))
+        .unwrap()
+        .config;
+    let mut runtime = RuntimeRequest::new(config, HostSurface::Headless);
+    runtime.workspace = Some(Arc::new(ProjectWorkspace::new(project.path()).unwrap()));
+    runtime.approval = Some(Arc::new(HeadlessApproval::new()));
+    let mut summary = smith_runtime::summary::SmithSemanticSummaryConfig::standard();
+    summary.policy.retain_user_tokens = 14;
+    summary.policy.retain_exchange_tokens = Some(12);
+    runtime.semantic_summary = Some(summary);
+    let scripts = (0..7)
+        .map(|i| {
+            ScriptedStream::new(vec![
+                ProviderStreamEvent::TextDelta {
+                    text: format!("answer {i}"),
+                },
+                usage_event(if i == 5 { 109_000 } else { 100 }, 5),
+                ProviderStreamEvent::Finish {
+                    reason: FinishReason::Stop,
+                },
+            ])
+        })
+        .collect();
+    runtime.provider = Some(Arc::new(FakeProvider::new(
+        "example-model",
+        Capabilities::basic_streaming(),
+        scripts,
+    )));
+    let host = smith_runtime::host::start(host_request(runtime, project.path()))
+        .await
+        .unwrap();
+    for i in 0..5 {
+        host.session()
+            .run(UserInput::text(format!("request {i}")))
+            .await
+            .unwrap();
+    }
+    let (mut stdout, mut stderr) = (vec![], vec![]);
+    run_with_io(
+        &host,
+        UserInput::text("request 5"),
+        OutputFormat::Json,
+        HeadlessBrokers::default(),
+        BackgroundExit::Error,
+        &mut stdout,
+        &mut stderr,
+    )
+    .await
+    .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(result["output"], "answer 5");
+    let notice = String::from_utf8(stderr).unwrap();
+    assert_eq!(notice.lines().count(), 1, "{notice}");
+    assert!(
+        notice.starts_with("Summarized earlier work: ")
+            && notice.contains(" → ")
+            && notice.ends_with(" tokens. The full chat stays on disk.\n")
+    );
+    host.shutdown().await.unwrap();
+}

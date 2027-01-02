@@ -59,6 +59,7 @@ mod tests {
             reasoning: "provider default".to_owned(),
             reasoning_controls: "unsupported".to_owned(),
             advisor: "off · none configured".to_owned(),
+        summary_start: "starts at 105,400 tokens (85% of the input budget)".into(),
             prompt_cache: "usage not reported".to_owned(),
             cache_maintenance: "off".to_owned(),
             resume_checkpoint: "not yet saved".to_owned(),

@@ -702,11 +702,8 @@ pub struct ResolvedProviderResponse {
     pub reasoning_only: Option<Sourced<ReasoningOnlyBehavior>>,
 }
 
-/// Configured limits for the selected model.
-///
-/// Every field is optional and none is ever defaulted: Smith does not guess a
-/// real model's limits. A missing limit is the composition step's problem to
-/// solve from a catalog, or to refuse.
+/// Configured limits for the selected model. For provider models, composition
+/// must resolve missing limits from a catalog or refuse to guess.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedModelLimits {
     /// Total context window, in tokens.
@@ -762,6 +759,8 @@ pub struct ResolvedModelReasoning {
 /// Resolved context policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedContext {
+    /// Automatic summary threshold in tokens (zero disables the cap).
+    pub compact_above: Sourced<u64>,
     /// Token threshold for proactive fallback summaries (zero disables).
     pub fallback_compact_above: Sourced<u64>,
     /// Notify the user that turn-based settings no longer apply.
@@ -782,9 +781,9 @@ pub struct ResolvedContext {
     pub capability_budget: Option<Sourced<u32>>,
     /// Estimated-plan rejection margin.
     pub max_estimated_slack: Option<Sourced<u32>>,
-    /// Share of the input budget at which compaction becomes due.
-    pub compaction_high_watermark_percent: Sourced<u8>,
-    /// Share of the input budget compaction aims to leave behind.
+    /// Whether to warn about the retired high watermark.
+    pub obsolete_high_watermark: bool,
+    /// Trimming target on overflow, in percent of the input budget.
     pub compaction_low_watermark_percent: Sourced<u8>,
     /// Idle time before one automatic compaction, in milliseconds.
     pub idle_compaction_ms: Sourced<u64>,

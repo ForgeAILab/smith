@@ -622,6 +622,7 @@ fn focused_context_view_keeps_the_grid_and_legend_inline() {
         },
         model_window: "128k total · 123.9k input budget".to_owned(),
         counting: "estimated · 3 segments".to_owned(),
+        summary_start: "starts at 105,400 tokens (85% of the input budget)".into(),
         compaction: ContextCompaction::Enabled {
             recovery_target: "74.3k".to_owned(),
         },

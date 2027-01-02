@@ -30,6 +30,11 @@ pub async fn start_with_modules(
             discover_project_instructions(&request.project_root)?;
     }
     let mut config = request.runtime.config.clone();
+    if config.context.obsolete_high_watermark {
+        request.runtime.account_reports.notice(
+            "context.compaction_high_watermark_percent is ignored; use context.compaction.compact_above to set when summaries start.".into(),
+        );
+    }
     if config.context.obsolete_compaction_turns {
         request.runtime.account_reports.notice(
             "context.compaction.min_turns and retain_turns are ignored; compaction now uses \

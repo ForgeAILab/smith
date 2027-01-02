@@ -8,6 +8,18 @@ use smith_runtime::client::{BudgetCategory, SmithEvent, SmithEventKind};
 
 use crate::format::compact_tokens;
 
+/// Successful automatic summaries only. Idle and handoff have separate notices.
+pub fn automatic_summary_notice(record: &agent_runtime_core::usage::UsageRecord) -> Option<String> {
+    use agent_runtime_core::usage::SummaryReason;
+    let report = record.provenance.summary.as_ref()?;
+    (!record.provenance.failed
+        && matches!(
+            report.reason,
+            SummaryReason::InsideTurn | SummaryReason::AfterTurn
+        ))
+    .then(|| smith_runtime::rotation::summary_notice(report.tokens_before, report.tokens_after))
+}
+
 /// Don't repeat the generic fallback line for a remembered plan switch.
 pub fn account_fallback_notice(
     event: &SmithEventKind,

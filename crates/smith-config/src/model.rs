@@ -823,10 +823,28 @@ impl ReasoningOnlyBehavior {
     }
 }
 
+fn deserialize_compact_above<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<u64>, D::Error> {
+    match u64::deserialize(d) {
+        Ok(n @ (0 | 50_000..)) => Ok(Some(n)),
+        _ => Err(serde::de::Error::custom(
+            "`context.compaction.compact_above` must be 0 or at least 50000 whole tokens",
+        )),
+    }
+}
+
 /// Defaults for semantic compaction.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompactionSection {
+    /// Automatic summary threshold in tokens; zero disables the cap.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_compact_above"
+    )]
+    pub compact_above: Option<u64>,
     /// Before a remembered fallback; zero disables proactive compaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_compact_above: Option<u64>,
@@ -980,8 +998,7 @@ pub struct ContextSection {
     /// input budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_estimated_slack: Option<u32>,
-    /// The share of the input budget at which compaction becomes due, in
-    /// percent.
+    /// Accepted only to warn about the retired high watermark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction_high_watermark_percent: Option<u8>,
     /// The share of the input budget compaction aims to leave behind, in

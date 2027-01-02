@@ -202,6 +202,11 @@ async fn run_inner(
             }
         };
         fold.apply(&event);
+        if let RuntimeEvent::Usage { record } = &event.payload
+            && let Some(line) = smith_client::notice::automatic_summary_notice(record)
+        {
+            writeln!(stderr, "{line}").context("writing summary notice")?;
+        }
         if let Some(notice) = smith_client::notice::account_fallback_notice(&event.payload, reports)
         {
             writeln!(stderr, "smith: {notice}").context("writing model fallback notice")?;

@@ -107,15 +107,32 @@ provider returns usage/cache evidence for an attempt.
 
 ## Conversation compaction
 
-Persisted sessions enable semantic summarization automatically. The standard
-policy triggers at 85% input pressure, even between steps of the first turn.
-It retains recent user messages and complete tool exchanges. The old
-`min_turns` and `retain_turns` settings are ignored. Each summary includes
-snapshots of up to eight working files, up to 5,000 estimated tokens each and
-25,000 total. The summary model chooses them from the files the conversation
+Persisted sessions enable semantic summarization automatically. Smith summarizes
+earlier work between steps and after a turn when the estimated request reaches
+**200,000 tokens or 85% of the input budget**, whichever comes first. For example, a 196,000-token budget still
+triggers at 166,600. `/context` and `/status` show the threshold and its source.
+The hard input limit does not change.
+
+Set `context.compaction.compact_above` to `0` to restore the old rule, or to
+at least `50000` whole tokens to choose a different threshold. A profile can
+override it in `[profiles.<name>.context.compaction]`. Smith waits until it
+has planned two requests for the model before applying the token setting in
+the main conversation, since the first estimate after a restart can be high.
+The window rule still applies during that time. For a fallback during a turn,
+the window rule uses the full input budget rather than 85%. Child agents use
+the parent's limits without the wait. `cli/*` models manage their own context.
+
+When the default token setting determines the threshold on the primary model,
+Smith keeps up to 20,000 tokens of earlier user messages and 23,529 tokens of
+recent complete exchanges, always including the last tool batch. The setting
+does not affect `/compact`, the idle timer, or summaries on resume or before
+a model switch. The old `min_turns` and `retain_turns` settings are ignored.
+Each summary includes snapshots of up to eight working files, up to 5,000
+estimated tokens each and 25,000 total. The summary model chooses them from the files the conversation
 opened; if it names none in the expected form, edits come before reads. Large files show excerpts only.
 While a summary is written in the middle of a job, the status line reads
 "Summarizing earlier work". One line then reports the tokens before and after.
+Headless runs print that line on stderr, leaving the answer on stdout.
 If a model switch would overflow the new window Smith tries a summary
 before structural trimming. Idle compaction defaults to enabled after one hour
 without meaningful activity; `context.cache.idle_compaction = false` disables
@@ -126,9 +143,9 @@ immediately. The command uses the same protected summary operation and
 `cache_idle_compaction` usage attribution, even when the automatic idle timer
 is disabled. It does not add a conversation turn. It runs whatever the size of
 the conversation or of the model's window: it keeps your recent messages (up to
-20,000 tokens) and the latest exchange, and summarizes the rest. Automatic
-compaction keeps more, a tenth of the window. The automatic timer makes one
-attempt per idle interval, and a new completed turn opens another interval. An
+20,000 tokens) and the latest exchange, and summarizes the rest. Idle
+compaction still uses the full window to size recent exchanges. The timer
+makes one attempt per idle interval. A completed turn opens a new interval. An
 explicit `/compact` may run again in the same interval, for example after a
 failed summary or after the timer already ran; with nothing new to summarize
 it says so and sends no summary request. The automatic
@@ -155,6 +172,7 @@ Text after `/compact` tells the summary model what to keep, for one attempt:
 ```toml
 [context.compaction]
 model = "zai/glm-4.5-air"
+compact_above = 200000
 fallback_compact_above = 100000
 instructions = "Preserve decisions, constraints, test results, and next steps."
 
@@ -565,8 +583,10 @@ inline_images = 20
 output_reserve = 4096
 reasoning_reserve = 0
 max_estimated_slack = 256
-compaction_high_watermark_percent = 85
 compaction_low_watermark_percent = 60
+
+[profiles.work.context.compaction]
+compact_above = 200000
 
 [profiles.work.context.cache]
 maintenance = "observe"
@@ -1385,8 +1405,8 @@ reserve, or estimated-count slack.
 | `context.inline_images` | `20` | Recent images retained at each window advance, range 1–100 |
 | `context.reasoning_reserve` | `0` | Continuation/reasoning reserve |
 | `context.capability_budget` | derived | Tokens activated tool schemas and skill instructions share |
-| `context.compaction_high_watermark_percent` | `85` | Pressure trigger |
-| `context.compaction_low_watermark_percent` | `60` | Post-compaction target |
+| `context.compaction.compact_above` | `200000` | Automatic summary threshold in tokens (0 disables the token cap; otherwise at least 50000) |
+| `context.compaction_low_watermark_percent` | `60` | Trimming target when a request exceeds the hard input limit (1–99% of the input budget) |
 | `context.cache.maintenance` | `"off"` | Requested cache maintenance: `off`, `observe`, or `adaptive` |
 | `context.cache.inactivity_limit_ms` | `3600000` | Shared parent inactivity/idle-compaction boundary |
 | `context.cache.max_hold_while_child_ms` | `3600000` | Maximum parent cache hold while a child remains active |
@@ -1441,9 +1461,8 @@ resolution. It uses the JPEG only if it at least halves the upload. Existing
 provider format, pixel and byte limits still apply. Smith never overwrites
 the original.
 
-The compaction low watermark must be below the high watermark. Reserves must
-leave a positive input budget. Numeric limits are validated before any provider
-request.
+Reserves must leave a positive input budget. Numeric limits are validated
+before any provider request.
 
 Approval modes are `"ask"`, `"deny"`, and `"allow-all"`. Background exit modes
 are `"error"`, `"wait"`, and `"stop"`. Non-empty legacy

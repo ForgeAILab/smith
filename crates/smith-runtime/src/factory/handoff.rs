@@ -35,11 +35,17 @@ impl Selection {
 }
 
 #[derive(Debug)]
+pub(super) struct Window {
+    pub(super) planned: AtomicUsize,
+    pub(super) full: Arc<SemanticSummaryCoordinator>,
+    pub(super) automatic: Arc<SemanticSummaryCoordinator>,
+    pub(super) manual: Arc<SemanticSummaryCoordinator>,
+}
+
+#[derive(Debug)]
 pub(crate) struct Handoff {
     pub(super) selection: Arc<Selection>,
-    pub(super) windows: Vec<Arc<SemanticSummaryCoordinator>>,
-    /// The same windows for `/compact`, which keeps only the latest exchange.
-    pub(super) manual_windows: Vec<Arc<SemanticSummaryCoordinator>>,
+    pub(super) windows: Vec<Window>,
     pub(super) instructions: Arc<crate::summary::SummaryInstructions>,
     pub(super) accounts: Option<Auxiliary>,
     pub(super) above: u64,
@@ -50,6 +56,11 @@ pub(crate) struct Handoff {
 impl EventObserver for Handoff {
     fn observe(&self, event: &EventEnvelope) {
         let index = match &event.payload {
+            RuntimeEvent::ContextPlanned { .. } => {
+                let index = self.selection.index.load(Ordering::Acquire);
+                self.windows[index].planned.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
             RuntimeEvent::ModelProfileResolved {
                 provider, model, ..
             } => self
@@ -68,18 +79,26 @@ impl EventObserver for Handoff {
 #[async_trait]
 impl TurnCommitHook for Handoff {
     fn descriptor(&self) -> ComponentDescriptor {
-        TurnCommitHook::descriptor(self.windows[0].as_ref())
+        TurnCommitHook::descriptor(self.windows[0].full.as_ref())
     }
     fn flat_summary(&self) -> Option<&SemanticSummaryCoordinator> {
-        let windows = if self.instructions.is_manual() {
-            &self.manual_windows
+        let index = self.selection.index.load(Ordering::Acquire);
+        let window = &self.windows[index];
+        // The first estimate on this model after startup has no usage correction.
+        Some(if self.instructions.is_manual() {
+            &window.manual
+        } else if self.instructions.uses_full_window() || window.planned.load(Ordering::Relaxed) < 2
+        {
+            &window.full
         } else {
-            &self.windows
-        };
-        Some(&windows[self.selection.index.load(Ordering::Acquire)])
+            &window.automatic
+        })
     }
     async fn after_commit(&self, view: &TurnCommitView) -> Result<TurnCommitPatch, RuntimeError> {
-        self.windows[0].after_commit(view).await
+        self.flat_summary()
+            .expect("summary coordinator")
+            .after_commit(view)
+            .await
     }
 }
 
@@ -163,9 +182,11 @@ impl SmithRuntime {
             return;
         }
         hook.selection.index.store(index, Ordering::Release);
+        let guard = hook.instructions.full_window();
         let result = session
             .try_semantic_compaction(crate::summary::HANDOFF, 0)
             .await;
+        drop(guard);
         hook.selection.index.store(0, Ordering::Release);
         match result {
             Ok(SemanticIdleCompactionAdmission::Accepted {

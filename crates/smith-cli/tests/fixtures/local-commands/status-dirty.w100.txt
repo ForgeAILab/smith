@@ -8,6 +8,7 @@
   reasoning           provider default · effort provider default · provider/model default
   reasoning controls  unsupported · switch unavailable · efforts none · resolved model catalog
                       (presence only)
+  summary             starts at 105,400 tokens (85% of the input budget)
   prompt cache        usage not reported
   cache maintenance   off
   resume checkpoint   saved <TIMESTAMP>

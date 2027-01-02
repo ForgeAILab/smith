@@ -869,17 +869,6 @@ fn bounded_u32(
     }
 }
 
-pub(super) fn required_percent(
-    provenance: &Provenance,
-    key: &str,
-) -> Result<Sourced<u8>, ConfigError> {
-    let value = integer(provenance, key)?.ok_or_else(|| missing(key))?;
-    match u8::try_from(value.value) {
-        Ok(narrowed) if narrowed <= 100 => Ok(Sourced::new(narrowed, value.source)),
-        _ => Err(out_of_range(value, "0 and 100")),
-    }
-}
-
 pub(super) fn required_text(
     provenance: &Provenance,
     key: &str,

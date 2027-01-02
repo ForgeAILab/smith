@@ -6,13 +6,11 @@ use std::time::{Duration, Instant};
 use agent_runtime_core::clock::Timestamp;
 use agent_runtime_core::ids::TurnId;
 use agent_runtime_core::provider::FinishReason;
-use agent_runtime_core::usage::SummaryReason;
 use smith_client::{NoticeKind, compact_tokens};
 use smith_runtime::client::{
     ChildPhase, ChildRecoveryState, PlanSensitivity, SmithEvent as EventEnvelope,
     SmithEventKind as RuntimeEvent, TurnFinish,
 };
-use smith_runtime::rotation::summary_notice;
 
 use crate::status::{Activity, ContextPlanUpdate, render_elapsed, render_terminal_elapsed};
 use crate::transcript::{Block, ToolStatus};
@@ -698,17 +696,8 @@ impl App {
             }
             RuntimeEvent::Usage { record } => {
                 self.status.record_usage_record(record);
-                if let Some(report) = &record.provenance.summary
-                    && !record.provenance.failed
-                    && matches!(
-                        report.reason,
-                        SummaryReason::InsideTurn | SummaryReason::AfterTurn
-                    )
-                {
-                    self.transcript.push_notice(
-                        NoticeKind::Context,
-                        summary_notice(report.tokens_before, report.tokens_after),
-                    );
+                if let Some(line) = smith_client::notice::automatic_summary_notice(record) {
+                    self.transcript.push_notice(NoticeKind::Context, line);
                 }
                 if self.is_busy() && envelope.turn.as_ref() == self.live_turn.active_turn.as_ref() {
                     self.turn_usage.record(record);

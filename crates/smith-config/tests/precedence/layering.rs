@@ -283,17 +283,12 @@ fn model_limits_are_never_invented_and_carry_their_source_when_written() {
 }
 
 #[test]
-fn compaction_watermarks_must_leave_room_below_the_one_that_triggers() {
-    let error = resolve_project(&format!(
-        "{BASE_PROJECT_CONFIG}\n[context]\ncompaction_high_watermark_percent = 60\ncompaction_low_watermark_percent = 80\n"
-    ))
-    .expect_err("an unusable pair of watermarks");
-
-    match error {
-        ConfigError::InvalidValue { ref source, .. } => {
-            assert_eq!(source.key, "context.compaction_low_watermark_percent");
-        }
-        other => panic!("expected an invalid-value error, got {other:?}"),
+fn overflow_target_is_independent_of_retired_high_watermark() {
+    for n in [0, 1, 90, 99, 100] {
+        let result = resolve_project(&format!(
+            "{BASE_PROJECT_CONFIG}\n[context]\ncompaction_high_watermark_percent=60\ncompaction_low_watermark_percent={n}"
+        ));
+        assert_eq!(result.is_ok(), (1..=99).contains(&n));
     }
 }
 
@@ -595,4 +590,37 @@ fn resolution_reads_only_the_files_it_reports() {
             .layer,
         Layer::UserFile
     );
+}
+
+#[test]
+fn compact_above_explains_default_and_validates_file_values() {
+    let key = "context.compaction.compact_above";
+    let config = resolve_project(BASE_PROJECT_CONFIG).unwrap();
+    let default = config.provenance.explain(key).unwrap();
+    assert_eq!(default.source.layer, Layer::BuiltIn);
+    assert_eq!(default.value, SettingValue::Integer(200_000));
+    for n in [0, 50_000, 300_000] {
+        let config = resolve_project(&format!(
+            "{BASE_PROJECT_CONFIG}\n[context.compaction]\ncompact_above={n}"
+        ))
+        .unwrap();
+        let setting = config.provenance.explain(key).unwrap();
+        assert_eq!(setting.source.layer, Layer::ProjectFile);
+        assert_eq!(setting.value, SettingValue::Integer(n));
+    }
+    for n in [1, 2000, 49_999] {
+        let err =
+            resolve_project(&format!("[context.compaction]\ncompact_above={n}\n")).unwrap_err();
+        let ConfigError::Malformed {
+            path,
+            location: Some(at),
+            message,
+        } = err
+        else {
+            panic!("{err}")
+        };
+        assert!(path.ends_with("config.toml"));
+        assert_eq!(at.line, 2);
+        assert!(message.contains(key));
+    }
 }

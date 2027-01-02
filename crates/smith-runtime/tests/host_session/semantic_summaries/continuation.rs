@@ -778,3 +778,24 @@ async fn the_summary_model_decides_which_files_stay() {
         host.shutdown().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn retired_high_watermark_warns_only_when_present() {
+    for (extra, expected) in [
+        ("", 0),
+        ("\n[context]\ncompaction_high_watermark_percent=85", 1),
+    ] {
+        let fixture = Fixture::with_config(&format!("{CONFIG}{extra}"));
+        let host = start(fixture.request(HostSurface::Headless)).await.unwrap();
+        let notices = host.runtime().account_reports.take_notices();
+        assert_eq!(
+            notices
+                .iter()
+                .filter(|s| s.contains("high_watermark")
+                    && s.contains("context.compaction.compact_above"))
+                .count(),
+            expected
+        );
+        host.shutdown().await.unwrap();
+    }
+}

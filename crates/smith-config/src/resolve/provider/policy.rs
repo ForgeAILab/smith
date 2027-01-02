@@ -169,17 +169,12 @@ pub(in crate::resolve) fn resolve_context(
     provider: &str,
     model: &str,
 ) -> Result<ResolvedContext, ConfigError> {
-    let high = required_percent(provenance, "context.compaction_high_watermark_percent")?;
-    let low = required_percent(provenance, "context.compaction_low_watermark_percent")?;
-    if low.value >= high.value {
-        return Err(ConfigError::InvalidValue {
-            source: low.source,
-            message: format!(
-                "compaction must leave room below the watermark it triggers at ({}%)",
-                high.value
-            ),
-        });
-    }
+    let low = bounded_u8(
+        provenance,
+        "context.compaction_low_watermark_percent",
+        1,
+        99,
+    )?;
     let mut cache = resolve_cache_policy(provenance, model_limits, synthetic_cache_spend)?;
     let model_key = format!(
         "{}.cache.inactivity_limit_ms",
@@ -214,6 +209,7 @@ pub(in crate::resolve) fn resolve_context(
     // inactivity timer can be constructed downstream.
     let idle_compaction_ms = cache.inactivity_limit_ms.clone();
     Ok(ResolvedContext {
+        compact_above: required_u64(provenance, "context.compaction.compact_above")?,
         fallback_compact_above: bounded_u64_or_default(
             provenance,
             "context.compaction.fallback_compact_above",
@@ -240,7 +236,9 @@ pub(in crate::resolve) fn resolve_context(
         reasoning_reserve: required_u32(provenance, "context.reasoning_reserve")?,
         capability_budget: optional_u32(provenance, "context.capability_budget")?,
         max_estimated_slack: optional_u32(provenance, "context.max_estimated_slack")?,
-        compaction_high_watermark_percent: high,
+        obsolete_high_watermark: provenance
+            .source("context.compaction_high_watermark_percent")
+            .is_some(),
         compaction_low_watermark_percent: low,
         idle_compaction_ms,
         cache,

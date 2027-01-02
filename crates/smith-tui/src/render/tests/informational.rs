@@ -35,6 +35,7 @@ fn informational_context_report() -> smith_client::context_report::ContextReport
         },
         model_window: "128k total · 124k input budget".to_owned(),
         counting: "unknown (not planned yet)".to_owned(),
+        summary_start: "starts at 105,400 tokens (85% of the input budget)".into(),
         compaction: ContextCompaction::Enabled {
             recovery_target: "74.4k".to_owned(),
         },
@@ -70,7 +71,7 @@ fn informational_columns_keep_whole_words_and_hanging_values_at_44_and_100() {
             (
                 render_status_card(&status, width, Theme::new()),
                 status.reasoning_controls.as_str(),
-                Some("  prompt cache"),
+                Some("  summary"),
             ),
             (
                 render_context_report(&context, width, Theme::new()),
@@ -136,6 +137,7 @@ fn informational_status_and_context_fields_share_each_reports_value_column() {
             "model",
             "permission",
             "reasoning controls",
+            "summary",
             "project",
             "Git",
             "cost",
@@ -152,7 +154,7 @@ fn informational_status_and_context_fields_share_each_reports_value_column() {
         );
         let context = render_context_report(&informational_context_report(), width, Theme::new());
         let mut columns = Vec::new();
-        for label in ["counting", "compaction", "cache", "reasoning controls"] {
+        for label in ["counting", "compaction", "summary", "cache", "reasoning controls"] {
             let row = context
                 .iter()
                 .find(|line| line.spans.iter().any(|span| span.content == label))

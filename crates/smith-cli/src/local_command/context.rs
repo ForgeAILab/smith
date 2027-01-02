@@ -12,6 +12,31 @@ use smith_runtime::factory::RuntimePolicy;
 
 use super::{cache_status_value, reasoning_status_values};
 
+pub(super) fn summary_start(policy: &RuntimePolicy) -> String {
+    if policy
+        .model
+        .as_str()
+        .starts_with(smith_config::cli_agents::CLI_MODEL_PREFIX)
+    {
+        return "CLI manages its own context".into();
+    }
+    let Some(summary) = &policy.semantic_summary else {
+        return "disabled".into();
+    };
+    let budget = summary.input_budget_tokens;
+    let percent = summary.trigger_percent;
+    let mut count = (budget * u64::from(percent)).div_ceil(100).to_string();
+    for i in (1..count.len()).rev().skip(2).step_by(3) {
+        count.insert(i, ',');
+    }
+    let rule = if budget < u64::from(policy.model_profile.limits.max_input_tokens) {
+        "context.compaction.compact_above".to_owned()
+    } else {
+        format!("{percent}% of the input budget")
+    };
+    format!("starts at {count} tokens ({rule})")
+}
+
 pub(crate) fn report(status: &Status, policy: &RuntimePolicy) -> ContextReport {
     let limits = policy.model_profile.limits;
     let declared_reserve = policy
@@ -65,6 +90,7 @@ pub(crate) fn report(status: &Status, policy: &RuntimePolicy) -> ContextReport {
             exact(input_budget),
         ),
         counting: "waiting for first context plan".to_owned(),
+        summary_start: summary_start(policy),
         compaction: ContextCompaction::Enabled { recovery_target },
         tool_context: if policy.artifact_offloading {
             format!(

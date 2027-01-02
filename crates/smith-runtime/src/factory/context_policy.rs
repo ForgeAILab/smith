@@ -379,8 +379,9 @@ pub(super) fn compaction_policy(
     context_policy: &ContextPolicy,
 ) -> CompactionPolicy {
     let input_budget = ContextBudget::from_limits(&profile.limits, context_policy).input_budget;
-    let high_percent = config.context.compaction_high_watermark_percent.value;
     let low_percent = config.context.compaction_low_watermark_percent.value;
+    // Runtime clamps the overflow target to high, even without a pressure trigger.
+    let high_percent = 85.max(low_percent);
     let high_watermark = percentage_of(input_budget, high_percent);
     let low_watermark = percentage_of(input_budget, low_percent);
     CompactionPolicy::new(

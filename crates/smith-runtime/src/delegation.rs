@@ -223,8 +223,14 @@ pub struct SmithChildFactory {
     pub(crate) checkpoint_store: Option<Arc<dyn CheckpointStore>>,
     pub(crate) skills: Vec<Arc<dyn Ability>>,
     pub(crate) memory: Option<MemoryContributor>,
-    pub(crate) semantic_summary: Option<Arc<SemanticSummaryCoordinator>>,
+    pub(crate) semantic_summary: Option<ChildSummaries>,
     pub(crate) scrubbed_env_vars: Arc<[String]>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ChildSummaries {
+    pub(crate) automatic: Arc<SemanticSummaryCoordinator>,
+    pub(crate) cli: Arc<SemanticSummaryCoordinator>,
 }
 
 /// One fully preflighted provider/model/profile route available to children.
@@ -701,6 +707,7 @@ impl ChildRuntimeFactory for SmithChildFactory {
         if let Some(names) = read_only_names {
             builder = builder.read_only_tool_names(names);
         }
+        let cli = external_agent.is_some();
         if let Some(backend) = external_agent {
             builder = builder
                 .external_agent(backend)
@@ -727,7 +734,11 @@ impl ChildRuntimeFactory for SmithChildFactory {
             builder = builder.context_contributor(Arc::new(index));
         }
         if let Some(coordinator) = self.semantic_summary.clone() {
-            builder = builder.semantic_summary(coordinator);
+            builder = builder.semantic_summary(if cli {
+                coordinator.cli
+            } else {
+                coordinator.automatic
+            });
         }
         if let Some(store) = self.artifact_store.clone() {
             builder = builder

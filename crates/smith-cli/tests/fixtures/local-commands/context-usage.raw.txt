@@ -19,6 +19,7 @@ Estimated usage by category
 model window: 128k total · 123.9k input budget
 counting: estimated · 3 segments
 compaction: enabled on overflow · 74.3k recovery target
+summary: starts at 105,400 tokens (85% of the input budget)
 tool context: offload above 8192 serialized bytes · artifact pages up to 2048 bytes
 Input occupancy above is the last planned request, not cumulative session usage.
 provider input (session): 1.8k

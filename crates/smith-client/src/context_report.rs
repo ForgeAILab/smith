@@ -24,6 +24,8 @@ pub struct ContextReport {
     pub counting: String,
     /// Compaction state and recovery target.
     pub compaction: ContextCompaction,
+    /// Automatic summary threshold and its source.
+    pub summary_start: String,
     /// Tool output offloading policy.
     pub tool_context: String,
     /// Cumulative provider input for this session.
@@ -277,6 +279,7 @@ pub fn render_plain(report: &ContextReport) -> String {
         format!("model window: {}", report.model_window),
         format!("counting: {}", report.counting),
         format!("compaction: {}", report.compaction.render_value()),
+        format!("summary: {}", report.summary_start),
         format!("tool context: {}", report.tool_context),
         ContextReport::OCCUPANCY_HINT.to_owned(),
         format!("provider input (session): {}", report.provider_input),

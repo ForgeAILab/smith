@@ -74,6 +74,7 @@ pub struct SummaryInstructions {
     default: String,
     /// `Some` while `/compact` runs, with the instructions typed for it.
     manual: Mutex<Option<Option<String>>>,
+    full_window: std::sync::atomic::AtomicBool,
 }
 
 impl fmt::Debug for SummaryInstructions {
@@ -93,7 +94,27 @@ impl fmt::Debug for SummaryInstructions {
     }
 }
 
+pub(crate) struct FullWindow<'a>(&'a SummaryInstructions);
+
+impl Drop for FullWindow<'_> {
+    fn drop(&mut self) {
+        self.0
+            .full_window
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 impl SummaryInstructions {
+    pub(crate) fn full_window(&self) -> FullWindow<'_> {
+        self.full_window
+            .store(true, std::sync::atomic::Ordering::Release);
+        FullWindow(self)
+    }
+
+    pub(crate) fn uses_full_window(&self) -> bool {
+        self.full_window.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Creates instructions, preserving Smith's factuality constraints.
     pub fn new(instructions: Option<&str>) -> Self {
         Self {
@@ -102,6 +123,7 @@ impl SummaryInstructions {
                 |text| format!("{SUMMARY_INSTRUCTION}\n\nUser summary instructions:\n{text}"),
             ),
             manual: Mutex::new(None),
+            full_window: Default::default(),
         }
     }
 

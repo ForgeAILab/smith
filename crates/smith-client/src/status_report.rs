@@ -26,6 +26,8 @@ pub struct StatusReport {
     pub reasoning_controls: String,
     /// Effective advisor and whether configuration or the session chose it.
     pub advisor: String,
+    /// Automatic summary threshold and its source.
+    pub summary_start: String,
     /// Last root turn's cache usage, or its availability.
     pub prompt_cache: String,
     /// Cache maintenance summary.
@@ -100,7 +102,7 @@ pub fn render_plain(report: &StatusReport) -> String {
     };
     format!(
         "session: {}\nprofile: {}\nprovider: {} · model: {}\npermission: {}\n\
-         reasoning: {}\nreasoning controls: {}\nprompt cache: {}\ncache maintenance: {}\n\
+         reasoning: {}\nreasoning controls: {}\nsummary: {}\nprompt cache: {}\ncache maintenance: {}\n\
          resume checkpoint: {}\nproject: {}\nGit: {}\ngoal: {goal}\nchildren: {}\n\
          usage: {}\ncost: {}\n{}",
         report.session,
@@ -110,6 +112,7 @@ pub fn render_plain(report: &StatusReport) -> String {
         report.permission,
         report.reasoning,
         report.reasoning_controls,
+        report.summary_start,
         report.prompt_cache,
         report.cache_maintenance,
         report.resume_checkpoint,

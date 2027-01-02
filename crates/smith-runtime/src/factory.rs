@@ -1047,7 +1047,7 @@ struct DurabilityStage {
 struct SummaryStage {
     hook: Arc<handoff::Handoff>,
     coordinator: Arc<SemanticSummaryCoordinator>,
-    child: Arc<SemanticSummaryCoordinator>,
+    child: crate::delegation::ChildSummaries,
     policy: SemanticSummaryRuntimePolicy,
     files: Arc<crate::summary::files::WorkingSet>,
 }

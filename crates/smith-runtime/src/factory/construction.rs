@@ -1,5 +1,6 @@
 use super::*;
 use crate::reasoning::ChatGptMode;
+use agent_runtime::harness::SemanticSummaryPolicy;
 
 /// Validates setup through the same factory input derivation used by
 /// [`build`], without crossing the runtime-construction boundary.
@@ -143,6 +144,29 @@ pub(super) fn prepare_prompt_stage(
     })
 }
 
+// A fallback has its own window, but never expands the retention limits of
+// the primary. Apply the same sizing rule again when the token cap wins.
+fn sized_policy(full: &SemanticSummaryPolicy, budget: u64) -> SemanticSummaryPolicy {
+    let mut policy = full.clone();
+    policy.input_budget_tokens = budget;
+    policy.retain_user_tokens = policy.retain_user_tokens.min(budget / 10);
+    policy.retain_exchange_tokens = policy
+        .retain_exchange_tokens
+        .map(|n| n.min((budget / 10).max(20_000).min(budget / 5)));
+    policy
+}
+
+// Invert the coordinator's rounded-up percentage. The request planner
+// and the summary writer still have the model's full input limit.
+fn automatic_policy(full: &SemanticSummaryPolicy, above: u64) -> SemanticSummaryPolicy {
+    let budget = above.saturating_mul(100) / u64::from(full.trigger_percent);
+    if above != 0 && budget < full.input_budget_tokens {
+        sized_policy(full, budget)
+    } else {
+        full.clone()
+    }
+}
+
 fn prepare_summary_stage(
     request: &RuntimeRequest,
     route: provider::CompactionRoute,
@@ -228,17 +252,26 @@ fn prepare_summary_stage(
         (Some(configured), Err(_)) => configured,
         (_, session) => session.map_err(FactoryError::Runtime)?,
     };
+    let above = request.config.context.compact_above.value;
+    let cap = |model: &str| {
+        if model.starts_with(smith_config::cli_agents::CLI_MODEL_PREFIX) {
+            0
+        } else {
+            above
+        }
+    };
+    let automatic = automatic_policy(&config.policy, cap(&request.config.model.value));
     let policy = SemanticSummaryRuntimePolicy {
         purpose: agent_runtime::harness::SEMANTIC_SUMMARY_PURPOSE.into(),
         provider: summary_provider,
         model: summary_model.id().to_owned(),
-        revision: config.policy.revision.clone(),
-        retain_user_tokens: config.policy.retain_user_tokens,
-        trigger_percent: config.policy.trigger_percent,
-        input_budget_tokens: config.policy.input_budget_tokens,
-        retain_exchange_tokens: config.policy.retain_exchange_tokens,
-        max_usage_tokens: config.policy.max_usage_tokens,
-        retention: config.policy.retention,
+        revision: automatic.revision.clone(),
+        retain_user_tokens: automatic.retain_user_tokens,
+        trigger_percent: automatic.trigger_percent,
+        input_budget_tokens: automatic.input_budget_tokens,
+        retain_exchange_tokens: automatic.retain_exchange_tokens,
+        max_usage_tokens: automatic.max_usage_tokens,
+        retention: automatic.retention,
     };
     let files = Arc::new(crate::summary::files::WorkingSet::new(
         request,
@@ -246,7 +279,7 @@ fn prepare_summary_stage(
         config.policy.clone(),
     ));
     // A child must not use the parent's workspace or confer read evidence on it.
-    let coordinator = |working, policy: agent_runtime::harness::SemanticSummaryPolicy| {
+    let coordinator = |working, policy: SemanticSummaryPolicy| {
         let model = Arc::new(crate::summary::FilteredSummary(
             summary_model.clone(),
             request.secrets(),
@@ -257,18 +290,22 @@ fn prepare_summary_stage(
             .map(Arc::new)
             .map_err(FactoryError::Runtime)
     };
-    let primary = coordinator(Some(files.clone()), config.policy.clone())?;
-    let child = coordinator(None, config.policy.clone())?;
-    // Automatic compaction keeps recent exchanges exact because work goes on
-    // from them. `/compact` is a request for room, whatever the window size.
-    let manual = |mut policy: agent_runtime::harness::SemanticSummaryPolicy| {
-        policy.retain_exchange_tokens = Some(0);
-        coordinator(Some(files.clone()), policy)
+    let child = crate::delegation::ChildSummaries {
+        automatic: coordinator(None, automatic_policy(&config.policy, above))?,
+        cli: coordinator(None, config.policy.clone())?,
     };
-    let mut windows = vec![primary.clone()];
-    let mut manual_windows = vec![manual(config.policy.clone())?];
+    let window_for = |full: &SemanticSummaryPolicy, automatic| -> Result<_, FactoryError> {
+        let mut manual = full.clone();
+        manual.retain_exchange_tokens = Some(0);
+        Ok(handoff::Window {
+            planned: Default::default(),
+            full: coordinator(Some(files.clone()), full.clone())?,
+            automatic: coordinator(Some(files.clone()), automatic)?,
+            manual: coordinator(Some(files.clone()), manual)?,
+        })
+    };
+    let mut windows = vec![window_for(&config.policy, automatic)?];
     for route in alternatives {
-        let mut policy = config.policy.clone();
         let window = u64::from(
             ContextBudget::from_limits(
                 &route.policy.model_profile.limits,
@@ -276,19 +313,14 @@ fn prepare_summary_stage(
             )
             .input_budget,
         );
-        policy.input_budget_tokens = window;
-        policy.trigger_percent = 100;
-        policy.retain_user_tokens = policy.retain_user_tokens.min(window / 10);
-        policy.retain_exchange_tokens = policy
-            .retain_exchange_tokens
-            .map(|n| n.min((window / 10).max(20_000).min(window / 5)));
-        manual_windows.push(manual(policy.clone())?);
-        windows.push(coordinator(Some(files.clone()), policy)?);
+        let mut full = sized_policy(&config.policy, window);
+        full.trigger_percent = 100;
+        let automatic = automatic_policy(&full, cap(route.policy.model.as_str()));
+        windows.push(window_for(&full, automatic)?);
     }
     let hook = Arc::new(handoff::Handoff {
         selection,
         windows,
-        manual_windows,
         instructions: config.instructions.clone(),
         accounts: Auxiliary::new(request, &request.config.provider, alternatives),
         above: request.config.context.fallback_compact_above.value,
@@ -296,7 +328,7 @@ fn prepare_summary_stage(
         attempted: Default::default(),
     });
     Ok(Some(SummaryStage {
-        coordinator: primary,
+        coordinator: hook.windows[0].full.clone(),
         child,
         policy,
         files,
@@ -971,4 +1003,27 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
         module_report: Arc::from(module_plan.report),
         session_history,
     })
+}
+
+#[test]
+fn fallback_caps_the_whole_window_and_sizes_retention_from_it() {
+    let mut full = SmithSemanticSummaryConfig::standard().policy;
+    full.trigger_percent = 100;
+    full.input_budget_tokens = 500_000;
+    full.retain_exchange_tokens = Some(50_000);
+    let capped = automatic_policy(&full, 200_000);
+    assert_eq!(capped.input_budget_tokens, 200_000);
+    assert_eq!(capped.trigger_percent, 100);
+    assert_eq!(capped.retain_user_tokens, 20_000);
+    assert_eq!(capped.retain_exchange_tokens, Some(20_000));
+    assert_eq!(
+        capped.input_budget_tokens * u64::from(capped.max_summary_percent) / 100,
+        30_000
+    );
+    assert_eq!(automatic_policy(&full, 0).input_budget_tokens, 500_000);
+    let smaller = sized_policy(&full, 122_880);
+    assert_eq!(
+        automatic_policy(&smaller, 200_000).input_budget_tokens,
+        122_880
+    );
 }

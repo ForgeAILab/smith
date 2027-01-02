@@ -31,6 +31,7 @@ pub(in crate::render) fn render_status_card(
         ("advisor", report.advisor.clone()),
         ("reasoning", report.reasoning.clone()),
         ("reasoning controls", report.reasoning_controls.clone()),
+        ("summary", report.summary_start.clone()),
         ("prompt cache", report.prompt_cache.clone()),
         ("cache maintenance", report.cache_maintenance.clone()),
         ("resume checkpoint", report.resume_checkpoint.clone()),
@@ -472,6 +473,7 @@ pub(in crate::render) fn render_context_report(
                 ContextCompaction::Enabled { .. } => Tone::Default,
             },
         ),
+        ("summary", report.summary_start.clone(), Tone::Default),
         ("tool context", report.tool_context.clone(), Tone::Default),
         (
             "provider input (session)",

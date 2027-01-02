@@ -208,6 +208,7 @@ exit 2
 
 fn context(output_reserve: Option<u32>, reasoning_reserve: u32) -> ResolvedContext {
     ResolvedContext {
+        compact_above: sourced(200_000),
         fallback_compact_above: sourced(100_000),
         obsolete_compaction_turns: false,
         compaction_model: None,
@@ -218,7 +219,7 @@ fn context(output_reserve: Option<u32>, reasoning_reserve: u32) -> ResolvedConte
         reasoning_reserve: sourced(reasoning_reserve),
         capability_budget: None,
         max_estimated_slack: None,
-        compaction_high_watermark_percent: sourced(85),
+        obsolete_high_watermark: false,
         compaction_low_watermark_percent: sourced(60),
         idle_compaction_ms: sourced(3_600_000),
         cache: cache(),
@@ -850,6 +851,17 @@ fn compaction_watermarks_are_derived_from_the_enforced_input_budget() {
         "smith-compaction-policy-1/high=765/low=540"
     );
 
+    config.context.obsolete_high_watermark = true;
+    assert_eq!(
+        compaction_policy(&config, &profile, &context_policy).revision,
+        compact.revision
+    );
+    config.context.compaction_low_watermark_percent = sourced(90);
+    let high_low = compaction_policy(&config, &profile, &context_policy);
+    assert_eq!(
+        (high_low.high_watermark, high_low.low_watermark),
+        (810, 810)
+    );
     config.context.compaction_low_watermark_percent = sourced(50);
     let changed = compaction_policy(&config, &profile, &context_policy);
     assert_eq!(changed.low_watermark, 450);

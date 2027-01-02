@@ -220,7 +220,13 @@ pub(super) async fn run_idle_compaction(
     }
 
     let admission = match request {
-        IdleRequest::Automatic => session.try_idle_semantic_compaction().await,
+        IdleRequest::Automatic => {
+            let _guard = config
+                .summary_instructions
+                .as_ref()
+                .map(|i| i.full_window());
+            session.try_idle_semantic_compaction().await
+        }
         IdleRequest::Manual => session.try_manual_semantic_compaction().await,
     };
     let admission = match admission {

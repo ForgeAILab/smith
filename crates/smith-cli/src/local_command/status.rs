@@ -70,6 +70,7 @@ pub(super) fn report(app: &App, host: &HostSession, project: &Path) -> StatusRep
             .advisor
             .clone()
             .unwrap_or_else(|| "off".to_owned()),
+        summary_start: super::context::summary_start(policy),
         prompt_cache: app
             .status
             .cache_summary()

@@ -94,6 +94,7 @@ pub(super) const SETTINGS: &[(&str, ValueKind)] = &[
         "context.compaction.fallback_compact_above",
         ValueKind::Integer,
     ),
+    ("context.compaction.compact_above", ValueKind::Integer),
     ("context.compaction.min_turns", ValueKind::Integer),
     ("context.compaction.retain_turns", ValueKind::Integer),
     ("context.compaction.model", ValueKind::Text),
