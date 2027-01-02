@@ -66,17 +66,21 @@ Run on 2027-01-02 with no model and scratch homes. Full tables and the exact com
 
 Harness, ledger and the full report: `/Volumes/Data/smith-audit-2027-01-01/ab-b/` (`README.md`, `ledger.jsonl`, `report.md`).
 66 runs, all valid and all done, 2,857,328 input tokens (the estimate was 45M). The 42 `code` (GLM) runs are not run: the
-zai plan is used up until 2027-01-05 02:08 and the fallback would have turned them into Sol runs. Other Smith sessions of the
-owner were running on the same login during the test; each ledger line records how many.
+zai plan is used up until 2027-01-05 02:08 and the fallback would have turned them into Sol runs.
+
+Limits of these numbers: other Smith sessions ran on the same ChatGPT login during the whole test. Some were the owner's;
+from 03:32 on, two were this program's own build jobs on `gpt-6.3-astra` (the fix batch 3 job and the feature-gates job).
+Each ledger line records how many. This can move the cache share and so the cost figures; it does not touch the counts of
+children started and of tools found.
 
 | Rule | Result on the runs that exist |
 | --- | --- |
 | R1: delegation nobody needs | pass: 0 of 9 no-delegation runs on B started a child (0 of 9 on A) |
 | R2: cost where delegating is natural | pass: B/A cost 0.96 (D1) and 0.86 (D2); children 4 and 6 on B, 6 and 6 on A |
-| R3: finding `video_view` | Sol: used with success 3 of 3 on both builds, first at request 4 on B against 2 on A. Astra: 3 of 3, request 2 against 1 |
+| R3: finding `video_view` | Sol: used with success 3 of 3 on both builds, first at request 4 on B against 2 on A, which is exactly the limit of the rule (at most 2 later). Astra: 3 of 3, request 2 against 1 |
 | R4: no harm | done 24 of 24 (Sol) and 9 of 9 (Astra) on both builds; cache share within 2 points |
 
 - The task with `json` in its prompt (N3) takes 7 requests on B against 11 on A.
 - Finding `video_view` costs more on B: 10,543 against 6,924 cost units on Sol, 6,283 against 4,983 on Astra.
 - `web_fetch` and `generate_image` are found by the agent itself on both builds, as designed.
-- `report.py` prints R3 and R4 as FAIL only because one model has no runs yet. The outcome by rules R1 to R4 stays open until the GLM half is in.
+- `report.py` prints R3 and R4 as FAIL because a model of the rule (`code`) has no runs yet (checked in its code: a missing model sets the rule to fail; Sol passes both of its checks). The outcome by rules R1 to R4 stays open until the GLM half is in.
