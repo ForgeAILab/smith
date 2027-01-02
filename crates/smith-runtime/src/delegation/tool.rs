@@ -30,6 +30,7 @@ pub struct AgentToolProfile {
 pub struct AgentTool {
     slot: Arc<OnceLock<DelegationCoordinator>>,
     profiles: Vec<AgentToolProfile>,
+    unavailable: std::collections::BTreeMap<String, String>,
     wait_policy: DelegationWaitPolicy,
     wait_timers: Arc<AgentWaitTimers>,
     transcript: ChildTranscriptReader,
@@ -43,6 +44,7 @@ impl AgentTool {
         Self {
             slot,
             profiles: Vec::new(),
+            unavailable: Default::default(),
             wait_policy: DelegationWaitPolicy::default(),
             wait_timers: Arc::new(AgentWaitTimers::default()),
             transcript: ChildTranscriptReader::new(
@@ -64,6 +66,13 @@ impl AgentTool {
         self
     }
 
+    pub(crate) fn with_unavailable(
+        mut self,
+        unavailable: std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        self.unavailable = unavailable;
+        self
+    }
     /// Applies the resolved host wake timer bounds.
     #[must_use]
     pub fn with_wait_policy(mut self, wait_policy: DelegationWaitPolicy) -> Self {
@@ -486,7 +495,11 @@ impl Tool for AgentTool {
                                 regardless of tool scope or profile posture."
             }),
         );
-        if !self.profiles.is_empty() {
+        if !self.unavailable.is_empty() {
+            // An enum would reject the call before invoke can explain the missing
+            // feature. The tool description still lists only routable profiles.
+            properties.insert("profile".into(), json!({"type":"string"}));
+        } else if !self.profiles.is_empty() {
             let names: Vec<Value> = self
                 .profiles
                 .iter()
@@ -628,6 +641,9 @@ impl Tool for AgentTool {
                             model: option.model.clone(),
                         },
                         None => {
+                            if let Some(line) = self.unavailable.get(name) {
+                                return Ok(ToolOutcome::error(line.clone()));
+                            }
                             return Ok(ToolOutcome::error(format!(
                                 "child profile `{name}` is not registered for direct-child use; \
                                  available profiles: {}",

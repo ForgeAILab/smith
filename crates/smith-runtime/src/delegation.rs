@@ -75,7 +75,7 @@ use smith_host::ProjectWorkspace;
 
 use crate::abilities::seal_tool_abilities;
 use crate::authority::SmithToolAuthority;
-use crate::cli_agent::TurnExecution;
+use crate::execution::TurnExecution;
 use crate::factory::CACHE_CAPABILITY_REVISION;
 use crate::prompt::SmithPromptContributor;
 
@@ -478,6 +478,7 @@ impl ChildRuntimeFactory for SmithChildFactory {
             &mut module_plan,
             route.web_diagnostic.as_deref(),
         );
+        #[cfg(feature = "mcp")]
         crate::factory::modules::apply_sandbox_authority(&mut module_plan);
         crate::factory::modules::enforce_posture(
             &mut module_plan,
@@ -605,6 +606,7 @@ impl ChildRuntimeFactory for SmithChildFactory {
         // that agent. The route's provider stays exactly where it is -- it
         // supplies model identity and the limits planned against above -- and
         // is simply never called to produce a turn.
+        #[cfg(feature = "cli-agents")]
         let external_agent = match &route.execution {
             TurnExecution::Provider => None,
             TurnExecution::InstalledAgent(plan) => Some(plan.backend_with_instructions(
@@ -701,11 +703,13 @@ impl ChildRuntimeFactory for SmithChildFactory {
         if let Some(names) = read_only_names {
             builder = builder.read_only_tool_names(names);
         }
+        #[cfg(feature = "cli-agents")]
         if let Some(backend) = external_agent {
             builder = builder
                 .external_agent(backend)
                 .external_excluded_tools(crate::cli_bridge::excluded_tool_names());
-        } else if !route.model_fallbacks.is_empty() {
+        }
+        if !route.execution.installed() && !route.model_fallbacks.is_empty() {
             builder = builder.model_fallbacks(
                 route.model_fallbacks.clone(),
                 route.first_response_timeout_ms,

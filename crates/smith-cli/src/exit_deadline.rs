@@ -30,6 +30,7 @@ impl ExitClock {
         }
     }
 
+    #[cfg(feature = "mcp")]
     fn remaining(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
     }
@@ -100,6 +101,7 @@ pub(crate) async fn shutdown_host(host: &HostSession) -> Result<()> {
             .stop_all_session_tasks(host.session().id(), TaskStatus::Shutdown);
         // Injected unit-test exits must not kill servers owned by other tests.
         #[cfg(all(unix, not(test)))]
+        #[cfg(feature = "mcp")]
         smith_runtime::mcp::kill_stdio_servers();
     }
     result
@@ -109,10 +111,14 @@ pub(crate) async fn shutdown_host(host: &HostSession) -> Result<()> {
 /// was created. The thread remains armed through Tokio runtime destruction.
 #[cfg(unix)]
 pub(crate) async fn finish() -> Result<()> {
-    let clock = start();
-    if tokio::time::timeout(clock.remaining(), crate::headless::shutdown_stdio_servers())
-        .await
-        .is_err()
+    let _clock = start();
+    #[cfg(feature = "mcp")]
+    if tokio::time::timeout(
+        _clock.remaining(),
+        crate::headless::shutdown_stdio_servers(),
+    )
+    .await
+    .is_err()
     {
         smith_runtime::mcp::kill_stdio_servers();
         anyhow::bail!(DEADLINE_ERROR);
@@ -125,6 +131,7 @@ fn start_backstop(deadline: Instant) {
         std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
         crate::terminal::restore_best_effort();
         #[cfg(unix)]
+        #[cfg(feature = "mcp")]
         smith_runtime::mcp::kill_stdio_servers();
         // Do not take stdio's global locks: a blocked runtime may hold them.
         #[cfg(unix)]

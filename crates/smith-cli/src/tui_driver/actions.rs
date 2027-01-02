@@ -402,6 +402,9 @@ impl TuiLoop<'_> {
     }
 
     fn on_trust_mcp_server(&mut self, server: String) {
+        #[cfg(not(feature = "mcp"))]
+        let _ = server;
+        #[cfg(feature = "mcp")]
         self.app
             .show_local_report(smith_client::local_result::LocalResult::Mcp(Box::new(
                 local_command::mcp::trust(self.mcp.as_deref(), &server),

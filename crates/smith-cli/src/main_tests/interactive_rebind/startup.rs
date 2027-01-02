@@ -234,3 +234,6 @@ async fn one_scan_and_one_read_per_file_per_start() {
         started.host.shutdown().await.unwrap();
     }
 }
+
+#[cfg(not(feature = "cli-agents"))]
+mod minimal;

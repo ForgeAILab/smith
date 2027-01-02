@@ -21,6 +21,7 @@ mod diff;
 pub(crate) mod feedback;
 pub(crate) mod file_commands;
 mod goal;
+#[cfg(feature = "mcp")]
 pub(super) mod mcp;
 mod modules;
 mod plugins;
@@ -55,7 +56,15 @@ pub(super) async fn handle_local_command(
             skills::command(skills, host.runtime().skill_index(), action)
         }
         HostCommand::Commands(action) => file_commands::command(commands, app, action),
+        #[cfg(feature = "mcp")]
         HostCommand::Mcp(action) => mcp::command(mcp, action),
+        #[cfg(not(feature = "mcp"))]
+        HostCommand::Mcp(_) => {
+            let _ = mcp;
+            CommandReport::Show(LocalResult::Mcp(Box::new(
+                smith_client::mcp_report::McpReport::Error(crate::mcp::refusal()),
+            )))
+        }
         HostCommand::Modules(action) => modules::command(host, action),
         HostCommand::Plugins(action) => plugins::command(host, commands, action),
         // The TUI turns `deny` and `allow` into a session rebuild before they
@@ -128,6 +137,7 @@ pub(super) enum CommandReport {
         skill: String,
         content: String,
     },
+    #[cfg(feature = "mcp")]
     McpTrust {
         server: String,
         content: String,
@@ -180,6 +190,7 @@ impl CommandReport {
                 app.show_local_report(LocalResult::Agent(Box::new(AgentReport::Parent)));
             }
             Self::SkillTrust { skill, content } => app.confirm_skill_trust(skill, content),
+            #[cfg(feature = "mcp")]
             Self::McpTrust { server, content } => app.confirm_mcp_trust(server, content),
             Self::ModuleSwitch { request, preview } => app.confirm_module_switch(request, preview),
             Self::PluginSwitch { request, preview } => app.confirm_plugin_switch(request, preview),

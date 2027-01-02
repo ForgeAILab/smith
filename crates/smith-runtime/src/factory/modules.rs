@@ -106,6 +106,7 @@ pub(super) fn prepare(
     context.model = model;
     let mut plan = mount_modules(&composition, &context);
     report_web_diagnostic(&mut plan, web.diagnostic.as_deref());
+    #[cfg(feature = "mcp")]
     apply_sandbox_authority(&mut plan);
     enforce_posture(
         &mut plan,
@@ -119,6 +120,7 @@ pub(super) fn prepare(
 
 /// Guest declarations cannot classify their own authority. Use exactly the
 /// shared MCP policy for an unreviewed external service, including preparation.
+#[cfg(feature = "mcp")]
 pub(crate) fn apply_sandbox_authority(plan: &mut MountPlan) {
     for module in &mut plan.mounted {
         if !matches!(module.descriptor.origin, ModuleOrigin::Sandboxed { .. }) {
@@ -143,12 +145,14 @@ pub(crate) fn apply_sandbox_authority(plan: &mut MountPlan) {
 }
 
 #[derive(Debug)]
+#[cfg(feature = "mcp")]
 struct SandboxTool {
     inner: Arc<dyn Tool>,
     spec: agent_runtime_core::tool::ToolSpec,
 }
 
 #[async_trait::async_trait]
+#[cfg(feature = "mcp")]
 impl Tool for SandboxTool {
     fn spec(&self) -> agent_runtime_core::tool::ToolSpec {
         self.spec.clone()
@@ -510,10 +514,12 @@ impl agent_runtime::harness::ContextContributor for CapabilityHints {
 }
 
 fn reject_sandbox_tool_collisions(plan: &mut MountPlan, request: &RuntimeRequest) {
+    #[cfg_attr(not(feature = "mcp"), allow(unused_mut))]
     let mut taken = super::capabilities::tools(request)
         .iter()
         .map(|tool| tool.spec().name)
         .collect::<std::collections::BTreeSet<_>>();
+    #[cfg(feature = "mcp")]
     if let Some(mcp) = &request.mcp {
         taken.extend(mcp.tools().iter().map(|tool| tool.spec().name));
     }

@@ -500,8 +500,24 @@ impl SmithCheckpointStore {
                 )
                 .map_err(|_| protected_state_error())?,
         );
-        let mut checkpoint: TurnCheckpoint =
-            serde_json::from_slice(&plaintext).map_err(|_| protected_state_error())?;
+        let mut checkpoint: TurnCheckpoint = serde_json::from_slice(&plaintext).map_err(|_| {
+            // Only after authentication. Keep every other decoding failure opaque.
+            if !cfg!(feature = "cli-agents")
+                && serde_json::from_slice::<serde_json::Value>(&plaintext)
+                    .ok()
+                    .is_some_and(|v| {
+                        v.pointer("/state/state").and_then(|tag| tag.as_str())
+                            == Some("external_tool_call")
+                    })
+            {
+                RuntimeError::new(
+                    ErrorKind::Config,
+                    smith_config::not_built("resuming a CLI agent tool call", "cli-agents"),
+                )
+            } else {
+                protected_state_error()
+            }
+        })?;
         if checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION
             || checkpoint.session != *session
             || checkpoint.turn.as_str() != parsed.turn

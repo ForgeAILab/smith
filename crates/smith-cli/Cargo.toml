@@ -16,14 +16,16 @@ name = "smith"
 path = "src/main.rs"
 
 [features]
-default = ["module-harness-feedback", "module-web", "module-vision", "module-image-generation", "module-budget-notice"]
+default = ["module-harness-feedback", "module-web", "module-vision", "module-image-generation", "module-budget-notice", "mcp", "cli-agents"]
+cli-agents = ["smith-runtime/cli-agents"]
+mcp = ["smith-runtime/mcp"]
 module-harness-feedback = ["dep:smith-module-harness-feedback"]
 module-web = ["dep:smith-module-web"]
 module-vision = ["dep:smith-module-vision"]
 module-image-generation = ["dep:smith-module-image-generation"]
 module-budget-notice = ["dep:smith-module-budget-notice"]
 # Off by default: the engine is a seventh of the program and nothing needs it yet.
-wasm-modules = ["dep:smith-wasm-host"]
+wasm-modules = ["dep:smith-wasm-host", "mcp"]
 
 [dependencies]
 agent-runtime-core = { workspace = true }
@@ -72,3 +74,8 @@ agent-runtime = { workspace = true }
 async-trait = { workspace = true }
 tempfile = { workspace = true }
 toml = { workspace = true }
+
+# Contract stand-in drives both the CLI bridge and its counting MCP server.
+[[example]]
+name = "cli_stand_in"
+required-features = ["mcp", "cli-agents"]

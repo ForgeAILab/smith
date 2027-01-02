@@ -105,6 +105,7 @@ mod flow;
 #[cfg(feature = "module-web")]
 mod hosted_search;
 #[cfg(unix)]
+#[cfg(feature = "mcp")]
 mod mcp;
 mod output;
 

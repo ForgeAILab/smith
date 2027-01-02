@@ -209,6 +209,7 @@ declaring the task complete. Give its advice serious weight. If evidence contrad
 consult once more, naming the conflict.";
 
 /// Only capability guidance crosses into a CLI-owned context, in this order.
+#[cfg(feature = "cli-agents")]
 pub(crate) fn cli_bridge_instruction_fragments() -> [(&'static str, &'static str); 3] {
     [
         (

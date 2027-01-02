@@ -1,4 +1,6 @@
-use super::mcp::{mcp_context, mcp_project};
+#[cfg(feature = "mcp")]
+use super::mcp::mcp_context;
+use super::mcp::mcp_project;
 use super::skills::{SKILL_BODY, write_skill_body};
 use super::*;
 use smith_client::status::{PriceReference, PriceTable};

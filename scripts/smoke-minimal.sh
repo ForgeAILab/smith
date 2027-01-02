@@ -14,7 +14,7 @@ cd "${smoke_project}"
 # Drop inherited Smith overrides and credential variables along with the real
 # user configuration. Use the exact binary built by the caller's build gate.
 smoke_smith() {
-    env -i HOME="${smoke_home}" PATH=/usr/bin:/bin "${smoke_repo}/target/debug/smith" "$@"
+    env -i HOME="${smoke_home}" PATH=/usr/bin:/bin "${CARGO_TARGET_DIR:-${smoke_repo}/target}/debug/smith" "$@"
 }
 
 smoke_smith --version
@@ -22,3 +22,5 @@ listing="$(smoke_smith config modules --project "${smoke_project}")"
 printf '%s\n' "${listing}"
 grep -F 'image-generation · not built' <<<"${listing}"
 grep -F 'budget-notice · not built' <<<"${listing}"
+grep -F 'mcp · not built' <<<"${listing}"
+grep -F 'cli-agents · not built' <<<"${listing}"

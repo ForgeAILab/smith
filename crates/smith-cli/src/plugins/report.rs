@@ -122,6 +122,17 @@ pub(crate) fn inventory_components(
         let source =
             smith_config::resolve::Source::built_in(format!("plugin {}", inventory.manifest.name));
         match smith_config::mcp::resolve_plugin_server(&server.name, &section, source) {
+            #[cfg(not(feature = "mcp"))]
+            Ok(_) => not_loaded.push(PluginComponent {
+                kind: "MCP server".into(),
+                name: server.name.clone(),
+                detail: Some(format!(
+                    "{} · {}",
+                    mcp_target(&server),
+                    crate::mcp::refusal()
+                )),
+            }),
+            #[cfg(feature = "mcp")]
             Ok(_) => loaded.push(PluginComponent {
                 kind: "MCP server".into(),
                 name: server.name.clone(),

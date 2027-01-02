@@ -76,8 +76,11 @@ Optional compiled modules provide image generation and context-pressure
 notices. `/modules` lists their state, deciding configuration key and layer,
 and first-party or named third-party origin. `/modules <id> on|off` reviews a
 user-config switch and applies it at a safe boundary; `smith config modules`
-prints the same listing without a session. Default builds include both
-first-party modules, and `--no-default-features` builds retain the core tools.
+prints the same listing without a session. Default builds include all five
+first-party modules, MCP servers (`mcp`), and installed CLI agents and
+`command-jsonl` providers (`cli-agents`). A `--no-default-features` build
+retains core tools and HTTP providers. Add back just what you need with, for
+example, `--features cli-agents,module-web`.
 See [`docs/modules.md`](docs/modules.md) for the contract and contributor steps.
 
 Installable plugins bundle namespaced skills, prompt commands, and MCP servers

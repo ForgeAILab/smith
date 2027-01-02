@@ -1,26 +1,37 @@
 //! Local-store plugins through the ordinary client and runtime paths.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(feature = "mcp")]
+use std::sync::Mutex;
+#[cfg(feature = "mcp")]
 use std::time::Duration;
 
 use agent_runtime::provider::fake::{FakeProvider, ScriptedStream};
 use agent_runtime::runtime::StartSession;
 use agent_runtime_core::content::UserInput;
+#[cfg(feature = "mcp")]
 use agent_runtime_core::error::RuntimeError;
 use agent_runtime_core::provider::{Capabilities, FinishReason, ProviderStreamEvent};
+#[cfg(feature = "mcp")]
 use agent_runtime_core::tool::{InvocationContext, PreparedToolCall, Tool, ToolOutcome, ToolSpec};
+#[cfg(feature = "mcp")]
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 use smith_client::commands::{MenuRow, ParsedInput};
 use smith_client::file_commands::{CommandCatalog, CommandLayer};
-use smith_config::resolve::{Layer, ResolveRequest, ResolvedConfig, ResolvedMcp, resolve};
+#[cfg(feature = "mcp")]
+use smith_config::resolve::ResolvedMcp;
+use smith_config::resolve::{Layer, ResolveRequest, ResolvedConfig, resolve};
 use smith_config::trust::{TrustDecision, TrustStatus, TrustStore};
 use smith_host::ProjectWorkspace;
 use smith_plugin::{InstalledPlugin, PluginSource};
 use smith_runtime::factory::{HostSurface, PluginProfile, RuntimeRequest};
-use smith_runtime::harness::{Capability, ModuleProvenance, ModuleTrust};
+#[cfg(feature = "mcp")]
+use smith_runtime::harness::Capability;
+use smith_runtime::harness::{ModuleProvenance, ModuleTrust};
+#[cfg(feature = "mcp")]
 use smith_runtime::mcp::{McpConnected, McpConnector, McpOptions, McpState, McpSupervisor};
 use smith_runtime::skills::{SmithSkillLayer, SmithSkillSources};
 use smith_tui::app::{Action, App};
@@ -436,6 +447,7 @@ async fn disabled_and_profile_disabled_plugins_leave_no_composition_record() {
 }
 
 #[test]
+#[cfg(feature = "mcp")]
 fn untrusted_plugin_mcp_notices_name_servers_and_require_plugin_confirmation() {
     for state in ["untrusted", "denied", "changed", "trusted", "off"] {
         let fixture = Fixture::new(matches!(state, "changed" | "trusted"));
@@ -530,9 +542,11 @@ fn admission_never_records_trust_and_denied_or_stale_decisions_withhold_everythi
 }
 
 #[derive(Debug)]
+#[cfg(feature = "mcp")]
 struct RemoteTool(agent_runtime_mcp::RemoteToolBinding);
 
 #[async_trait]
+#[cfg(feature = "mcp")]
 impl Tool for RemoteTool {
     fn spec(&self) -> ToolSpec {
         self.0.spec.clone()
@@ -547,11 +561,13 @@ impl Tool for RemoteTool {
 }
 
 #[derive(Debug, Default)]
+#[cfg(feature = "mcp")]
 struct Connector {
     configs: Mutex<Vec<agent_runtime_mcp::McpServerConfig>>,
 }
 
 #[async_trait]
+#[cfg(feature = "mcp")]
 impl McpConnector for Connector {
     async fn connect(
         &self,
@@ -574,11 +590,13 @@ impl McpConnector for Connector {
 }
 
 #[derive(Debug, Default)]
+#[cfg(feature = "mcp")]
 struct Approval {
     seen: Mutex<Vec<String>>,
 }
 
 #[async_trait]
+#[cfg(feature = "mcp")]
 impl agent_runtime_core::approval::ApprovalPolicy for Approval {
     async fn decide(
         &self,
@@ -595,6 +613,7 @@ impl agent_runtime_core::approval::ApprovalPolicy for Approval {
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp")]
 async fn plugin_mcp_uses_installed_paths_environment_bundle_trust_and_ordinary_approval() {
     let fixture = Fixture::new(true);
     let config = fixture.config(None);
@@ -806,6 +825,7 @@ async fn rebuild_observes_disable_install_update_and_remove_without_mutating_the
     assert!(removed.plugins.is_empty());
     assert!(fixture.catalog(&removed).entries().is_empty());
     assert!(fixture.active(&removed).modules().unwrap().is_empty());
+    #[cfg(feature = "mcp")]
     if let Some(mcp) = root_profile.mcp {
         mcp.shutdown().await;
     }
@@ -869,12 +889,15 @@ fn plugin_mcp_registry_names_do_not_alias_config_servers_or_other_namespaces() {
 }
 
 #[derive(Debug, Default)]
+#[cfg(feature = "mcp")]
 struct PendingConnector {
     entered: tokio::sync::Notify,
     dropped: std::sync::atomic::AtomicBool,
 }
 
+#[cfg(feature = "mcp")]
 struct PendingGuard<'a>(&'a std::sync::atomic::AtomicBool);
+#[cfg(feature = "mcp")]
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
         self.0.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -882,6 +905,7 @@ impl Drop for PendingGuard<'_> {
 }
 
 #[async_trait]
+#[cfg(feature = "mcp")]
 impl McpConnector for PendingConnector {
     async fn connect(
         &self,
@@ -894,6 +918,7 @@ impl McpConnector for PendingConnector {
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp")]
 async fn retiring_a_plugin_supervisor_cancels_pending_connections() {
     let fixture = Fixture::new(true);
     let config = fixture.config(None);
@@ -1065,4 +1090,27 @@ kind = "gemini-interactions"
                 .starts_with("catalog google@")
         );
     }
+}
+#[cfg(not(feature = "mcp"))]
+#[test]
+fn minimal_build_plugin_lists_missing_server() {
+    let fixture = Fixture::new(true);
+    let plugins = fixture.active(&fixture.config(None));
+    let inventory = plugins.entries[0].inventory.as_ref().unwrap();
+    let (loaded, missing) = crate::plugins::inventory_components(
+        inventory,
+        smith_plugin::PathVariables {
+            plugin_root: &inventory.root,
+            plugin_data: &fixture.user,
+            project_dir: &fixture.project,
+        },
+    );
+    assert!(!loaded.is_empty());
+    assert!(missing.iter().any(|row| {
+        row.name == "deploy-tools:local"
+            && row
+                .detail
+                .as_deref()
+                .is_some_and(|s| s.ends_with("MCP is not in this build; build with --features mcp"))
+    }));
 }

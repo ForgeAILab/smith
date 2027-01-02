@@ -394,6 +394,7 @@ impl TuiLoop<'_> {
     }
 
     pub(super) fn on_mcp_change(&mut self) {
+        #[cfg(feature = "mcp")]
         if let Some(context) = &self.mcp {
             let supervisor = context.supervisor();
             let reports = supervisor.reports();

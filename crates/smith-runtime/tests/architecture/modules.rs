@@ -228,6 +228,14 @@ fn wasm_engine_is_confined_to_host_and_optional_cli_feature() {
         remove_dev_dependencies(&mut production);
         let shared = workspace["workspace"]["dependencies"].as_table().unwrap();
         let names = production_dependency_names(&production, shared);
+        if !matches!(name, "smith-runtime" | "smith-wasm-host") {
+            for engine in ["rmcp", "agent-runtime-mcp"] {
+                assert!(
+                    !names.contains(engine),
+                    "{name} bypasses the feature gate for {engine}"
+                );
+            }
+        }
         for engine in ["wasmtime", "wasmtime-wasi", "wasmer", "wasmi"] {
             assert!(
                 name == "smith-wasm-host" || !names.contains(engine),
@@ -250,7 +258,10 @@ fn wasm_engine_is_confined_to_host_and_optional_cli_feature() {
     );
     assert_eq!(
         cli["features"]["wasm-modules"].as_array().unwrap(),
-        &[Value::String("dep:smith-wasm-host".into())]
+        &[
+            Value::String("dep:smith-wasm-host".into()),
+            Value::String("mcp".into())
+        ]
     );
     assert!(
         !cli["features"]["default"]
@@ -337,4 +348,112 @@ fn an_engine_hidden_behind_a_workspace_alias_is_detected() {
     let runtime: Table =
         toml::from_str("[target.'cfg(unix)'.dependencies]\nengine = { workspace = true }").unwrap();
     assert!(production_dependency_names(&runtime, &shared).contains("wasmtime"));
+}
+
+#[test]
+fn runtime_defaults_are_explicit() {
+    let root = workspace_root();
+    let workspace = manifest(&root.join("Cargo.toml"));
+    for name in [
+        "smith-runtime",
+        "agent-runtime",
+        "agent-runtime-ability",
+        "agent-runtime-core",
+        "agent-runtime-mcp",
+        "agent-runtime-registry",
+        "agent-runtime-testkit",
+    ] {
+        assert_eq!(
+            workspace["workspace"]["dependencies"][name]["default-features"].as_bool(),
+            Some(false),
+            "{name}"
+        );
+    }
+    for member in workspace["workspace"]["members"].as_array().unwrap() {
+        let package = manifest(&root.join(member.as_str().unwrap()).join("Cargo.toml"));
+        if let Some(dep) = package
+            .get("dependencies")
+            .and_then(|deps| deps.get("smith-runtime"))
+        {
+            assert_eq!(dep["workspace"].as_bool(), Some(true));
+            assert_ne!(
+                dep.get("default-features").and_then(Value::as_bool),
+                Some(true)
+            );
+        }
+    }
+}
+
+#[test]
+fn optional_engines_are_default_and_forwarded() {
+    let root = workspace_root();
+    let cli = manifest(&root.join("crates/smith-cli/Cargo.toml"));
+    let runtime = manifest(&root.join("crates/smith-runtime/Cargo.toml"));
+    for name in ["mcp", "cli-agents"] {
+        for manifest in [&cli, &runtime] {
+            assert!(
+                manifest["features"]["default"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&Value::String(name.into()))
+            );
+        }
+        assert_eq!(
+            cli["features"][name].as_array().unwrap(),
+            &[Value::String(format!("smith-runtime/{name}"))]
+        );
+    }
+    for (feature, required) in [
+        (
+            "mcp",
+            [
+                "dep:agent-runtime-mcp",
+                "dep:rmcp",
+                "rmcp/client",
+                "rmcp/transport-async-rw",
+            ],
+        ),
+        (
+            "cli-agents",
+            [
+                "dep:rmcp",
+                "rmcp/server",
+                "agent-runtime/external-agent",
+                "agent-runtime/command-provider",
+            ],
+        ),
+    ] {
+        let actual = runtime["features"][feature]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(actual, BTreeSet::from(required), "{feature}");
+    }
+    for dep in ["agent-runtime-mcp", "rmcp"] {
+        assert_eq!(
+            runtime["dependencies"][dep]["optional"].as_bool(),
+            Some(true)
+        );
+    }
+}
+
+#[test]
+fn releases_build_with_default_features() {
+    let workflow =
+        fs::read_to_string(workspace_root().join(".github/workflows/release.yml")).unwrap();
+    let builds = workflow
+        .lines()
+        .filter(|line| line.contains("-p smith-cli") && line.contains("--release"))
+        .collect::<Vec<_>>();
+    assert!(builds.len() >= 2);
+    for line in builds {
+        assert!(
+            !line.contains("--features")
+                && !line.contains("--no-default-features")
+                && !line.contains("--all-features"),
+            "{line}"
+        );
+    }
 }

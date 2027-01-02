@@ -1,11 +1,14 @@
 //! Exercise Smith's agent tool against a serving child. The tool and
 //! authorization gates make both sides of the completion race deterministic.
 use super::*;
+#[cfg(feature = "cli-agents")]
 use agent_runtime::agent::external::{
     ExternalAgentBackend, ExternalTurnRequest, ExternalTurnStream,
 };
 use agent_runtime::delegation::{ChildRuntimeFactory, DelegationConfig, DelegationCoordinator};
-use agent_runtime::runtime::{RuntimeBuilder, SessionHandle};
+#[cfg(feature = "cli-agents")]
+use agent_runtime::runtime::RuntimeBuilder;
+use agent_runtime::runtime::SessionHandle;
 use agent_runtime_core::approval::{ApprovalDecision, ApprovalPolicy, ApprovalRequest};
 use agent_runtime_core::content::Message;
 use agent_runtime_core::ids::ChildId;
@@ -404,8 +407,10 @@ async fn unknown_child_returns_an_error_without_provider_work_or_spawn() {
 }
 
 #[derive(Debug)]
+#[cfg(feature = "cli-agents")]
 struct InstalledAgent(Arc<Gate>);
 
+#[cfg(feature = "cli-agents")]
 impl ChildRuntimeFactory for InstalledAgent {
     fn child_builder(&self, spec: &ChildSpec) -> Result<RuntimeBuilder, RuntimeError> {
         Ok(ScriptedChildFactory::new(vec![vec![]])
@@ -415,6 +420,7 @@ impl ChildRuntimeFactory for InstalledAgent {
 }
 
 #[async_trait]
+#[cfg(feature = "cli-agents")]
 impl ExternalAgentBackend for Gate {
     async fn run_turn(&self, _: ExternalTurnRequest) -> Result<ExternalTurnStream, RuntimeError> {
         self.entered.notify_one();
@@ -423,6 +429,7 @@ impl ExternalAgentBackend for Gate {
 }
 
 #[tokio::test]
+#[cfg(feature = "cli-agents")]
 async fn installed_agent_cannot_take_a_message_and_stopped_child_cannot_restart() {
     let gate = Arc::new(Gate::default());
     let parent = Parent::new(Arc::new(InstalledAgent(gate.clone())), Approvals::default()).await;

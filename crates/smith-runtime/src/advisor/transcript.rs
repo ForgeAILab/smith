@@ -1,8 +1,10 @@
 //! Merge volatile CLI observations into canonical message blocks before budgeting.
 
+#[cfg(feature = "cli-agents")]
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+#[cfg(feature = "cli-agents")]
 use agent_runtime::agent::external::{
     BackendToolObservation, BackendToolObservationKind, BackendToolObservations,
 };
@@ -13,8 +15,10 @@ use agent_runtime_core::ids::ToolCallId;
 
 use super::{TRANSCRIPT_CLOSE, TRANSCRIPT_OPEN};
 
+#[cfg(feature = "cli-agents")]
 const CLI_TOOL_LABEL: &str = "[tool run by the CLI itself, not dispatched by Smith]";
 // The observation log applies this same byte bound before exposing JSON details.
+#[cfg(feature = "cli-agents")]
 const CLI_DETAIL_BYTES: usize = 8 * 1024;
 
 fn render_parts(parts: &[ContentPart], rendered: &mut String, current_call_id: &ToolCallId) {
@@ -77,6 +81,7 @@ pub(super) fn render_transcript(
     trim_transcript(history, rendered, input_budget)
 }
 
+#[cfg(feature = "cli-agents")]
 pub(super) fn render_transcript_with_observations(
     history: &[Message],
     observations: &BackendToolObservations,
@@ -143,6 +148,7 @@ pub(super) fn render_transcript_with_observations(
     trim_transcript(history, rendered, input_budget)
 }
 
+#[cfg(feature = "cli-agents")]
 fn render_observation(entry: &BackendToolObservation, text: &mut String) {
     let name = if entry.name.is_empty() {
         entry.id.as_str()
@@ -162,6 +168,7 @@ fn render_observation(entry: &BackendToolObservation, text: &mut String) {
     }
 }
 
+#[cfg(feature = "cli-agents")]
 fn bounded_detail(detail: &serde_json::Value) -> String {
     let mut rendered = detail.to_string();
     if rendered.len() > CLI_DETAIL_BYTES {

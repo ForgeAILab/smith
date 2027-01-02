@@ -639,6 +639,9 @@ pub(super) fn render_modules_report(
             theme.style(Tone::Default),
         ));
     }
+    for feature in &report.features {
+        lines.extend(reports::text(feature, width, theme.style(Tone::Default)));
+    }
     lines
 }
 

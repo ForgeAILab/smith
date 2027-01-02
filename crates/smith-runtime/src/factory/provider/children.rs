@@ -78,7 +78,7 @@ pub(in crate::factory) async fn prepare_advisor_route(
     )?
     .provider;
     let execution = crate::advisor::AdvisorExecution::from_turn(
-        crate::cli_agent::turn_execution(
+        crate::execution::turn_execution(
             &advisor.config,
             request.smith_executable.as_deref(),
             request.secrets(),
@@ -371,7 +371,7 @@ pub(in crate::factory) async fn prepare_child_profile_routes(
         // here: one uninstallable child profile must not stop a session that
         // may never spawn it, and the route reports the real reason if it is
         // ever spawned.
-        let execution = crate::cli_agent::turn_execution(
+        let execution = crate::execution::turn_execution(
             &route_request.config,
             route_request.smith_executable.as_deref(),
             request.secrets(),

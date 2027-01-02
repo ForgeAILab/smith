@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use crate::cli_agent::TurnExecution;
+use crate::execution::TurnExecution;
 use agent_runtime::agent::one_shot::{
     OneShotError, OneShotExecutor, OneShotFinish, OneShotRequest, run_one_shot,
 };
@@ -113,16 +113,18 @@ impl ModuleModel for ModuleModelService {
                     provider: self.provider.clone(),
                     model: self.model.clone(),
                 },
+                #[cfg(feature = "cli-agents")]
                 TurnExecution::InstalledAgent(plan) => OneShotExecutor::External(
                     plan.backend(std::path::PathBuf::from(ctx.workspace.root()), false),
                 ),
+                #[cfg(feature = "cli-agents")]
                 TurnExecution::MissingProgram { model, program, .. } => {
                     return Err(RuntimeError::tool(format!(
                         "module model `{model}` requires `{program}`, but `{program}` is not on PATH"
                     )));
                 }
             };
-            let messages = if matches!(self.execution, TurnExecution::InstalledAgent(_)) {
+            let messages = if self.execution.installed() {
                 // Installed-agent one-shot input is one user message. Preserve
                 // roles and boundaries as data, without exposing provider state.
                 vec![Message::user(
@@ -476,6 +478,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "cli-agents")]
     async fn missing_installed_program_is_clear_and_does_not_fall_back_to_provider() {
         let provider = Arc::new(FakeProvider::text_reply("should not be called"));
         let service = ModuleModelService::new(

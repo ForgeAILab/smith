@@ -874,7 +874,11 @@ fn catalog_inventory_becomes_searchable_resource_metadata_with_disabled_reasons(
     // Installed coding agents are offered alongside the catalog under
     // their own `cli/<agent>/<model>` namespace, so the list is the
     // catalog plus every agent model.
-    let cli_models = smith_config::cli_agents::cli_model_ids();
+    let cli_models = if cfg!(feature = "cli-agents") {
+        smith_config::cli_agents::cli_model_ids()
+    } else {
+        Vec::new()
+    };
     assert_eq!(resources.models.len(), catalogued + cli_models.len());
     assert!(catalogued > 0, "the embedded catalog lost its models");
     for id in &cli_models {
@@ -1123,8 +1127,7 @@ fn grok_shaped_catalog_limits_are_selectable_unless_an_explicit_reserve_conflict
     );
 }
 
-#[test]
-fn installed_agent_models_render_once_and_their_profiles_stay_selectable() {
+fn agent_resources() -> RuntimeResources {
     let home = tempfile::tempdir().expect("home");
     let project = tempfile::tempdir().expect("project");
     std::fs::create_dir_all(project.path().join(".smith")).expect("config directory");
@@ -1164,7 +1167,7 @@ fn installed_agent_models_render_once_and_their_profiles_stay_selectable() {
     .expect("resolution");
     let inventory = smith_config::inventory::local_inventory(&resolution, AVAILABLE_ADAPTER_KINDS)
         .expect("local inventory");
-    let resources = runtime_resources(
+    runtime_resources(
         inventory,
         Vec::new(),
         "session",
@@ -1175,8 +1178,21 @@ fn installed_agent_models_render_once_and_their_profiles_stay_selectable() {
         None,
         None,
         None,
-    );
+    )
+}
 
+#[cfg(not(feature = "cli-agents"))]
+#[test]
+fn minimal_build_keeps_profiles_but_not_agent_models() {
+    let resources = agent_resources();
+    assert!(resources.profiles.iter().any(|row| row.id == "cc"));
+    assert!(!resources.models.iter().any(|row| row.id.contains("cli/")));
+}
+
+#[cfg(feature = "cli-agents")]
+#[test]
+fn installed_agent_models_render_once_and_their_profiles_stay_selectable() {
+    let resources = agent_resources();
     // The curated namespace is the one display row for the agent model.
     assert_eq!(
         resources

@@ -11,11 +11,16 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["mcp", "cli-agents"]
+cli-agents = ["dep:rmcp", "rmcp/server", "agent-runtime/external-agent", "agent-runtime/command-provider"]
+mcp = ["dep:agent-runtime-mcp", "dep:rmcp", "rmcp/client", "rmcp/transport-async-rw"]
+
 [dependencies]
-agent-runtime = { workspace = true, features = ["command-provider", "external-agent"] }
+agent-runtime = { workspace = true }
 agent-runtime-ability = { workspace = true, features = ["skill-files"] }
 agent-runtime-core = { workspace = true }
-agent-runtime-mcp = { workspace = true, features = ["http"] }
+agent-runtime-mcp = { optional = true, workspace = true, features = ["stdio", "http"] }
 smith-config = { workspace = true }
 smith-plugin = { workspace = true }
 smith-host = { workspace = true }
@@ -32,7 +37,7 @@ globset = { workspace = true }
 keyring = { workspace = true }
 fs2 = { workspace = true }
 reqwest = { workspace = true }
-rmcp = { workspace = true }
+rmcp = { workspace = true, optional = true }
 rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
@@ -59,9 +64,13 @@ smith-module-budget-notice = { workspace = true }
 # The integration suite drives the supervisor through a fake connector, so it
 # needs the same binding functions production uses — and the same transports,
 # so a test cannot pass against a feature set production does not build.
-agent-runtime-mcp = { workspace = true, features = ["http"] }
+agent-runtime-mcp = { workspace = true, features = ["stdio", "http"] }
 agent-runtime-testkit = { workspace = true }
 tempfile = { workspace = true }
 syn = { version = "2", features = ["full", "visit"] }
 tokio = { workspace = true, features = ["test-util"] }
 toml = { workspace = true }
+
+[[test]]
+name = "mcp_live"
+required-features = ["mcp"]

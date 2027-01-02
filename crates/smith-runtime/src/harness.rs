@@ -419,6 +419,7 @@ pub fn resolve(spec: HarnessSpec) -> Result<ResolvedHarness, HarnessResolutionEr
     if !trusted.contributions.is_empty() {
         modules.push(trusted);
     }
+    #[cfg(feature = "mcp")]
     modules.extend(mcp_specs(&request)?);
     if let Some(plugins) = request
         .plugin_profiles
@@ -674,6 +675,7 @@ fn trusted_native_spec(request: &RuntimeRequest) -> Result<ModuleSpec, HarnessRe
     })
 }
 
+#[cfg(feature = "mcp")]
 fn mcp_specs(request: &RuntimeRequest) -> Result<Vec<ModuleSpec>, HarnessResolutionError> {
     let Some(supervisor) = request.mcp.as_ref() else {
         return Ok(Vec::new());

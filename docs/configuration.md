@@ -9,6 +9,17 @@ limits are errors. Smith does not guess through them.
 For ordered models and a first-response deadline within one profile, see
 [Model fallback](guides/profiles-and-advisor.md#model-fallback).
 
+**Build features.**
+
+Every build reads the same configuration. Without `mcp`, configured servers
+produce one startup notice and do not start. Plugin commands and skills still
+work. Without `cli-agents`, selecting a `cli/*` model or `command-jsonl`
+provider requires rebuilding with `--features cli-agents`. Other profiles stay
+usable. An unavailable advisor produces a notice instead of blocking startup;
+unavailable child profiles are not offered to the model. Completed turns can
+be resumed on an HTTP profile. A checkpoint inside a CLI agent tool call
+requires `cli-agents` to resume. See [build commands](modules.md#choose-a-build).
+
 ## Discovery and precedence
 
 `--project PATH` selects that directory as the project root. Smith resolves

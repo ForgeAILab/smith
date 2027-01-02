@@ -452,7 +452,7 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     }
     let context_budget = ContextBudget::from_limits(&profile.profile.limits, &context_policy);
     let module_model = Arc::new(crate::module_model::ModuleModelService::new(
-        crate::cli_agent::turn_execution(
+        crate::execution::turn_execution(
             &request.config,
             request.smith_executable.as_deref(),
             secrets.clone(),
@@ -596,12 +596,13 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     // is still resolved and still supplies model identity and the limits the
     // runtime enforces before any work runs; it is simply never called to
     // produce a turn.
-    let execution = crate::cli_agent::turn_execution(
+    let execution = crate::execution::turn_execution(
         &request.config,
         request.smith_executable.as_deref(),
         secrets.clone(),
     );
-    if let crate::cli_agent::TurnExecution::MissingProgram {
+    #[cfg(feature = "cli-agents")]
+    if let crate::execution::TurnExecution::MissingProgram {
         model,
         kind,
         program,
@@ -736,7 +737,8 @@ pub async fn build(harness: ResolvedHarness) -> Result<SmithRuntime, FactoryErro
     }
     // A harness replaces how a turn is executed, leaving every other piece of
     // the composition above in place.
-    if let crate::cli_agent::TurnExecution::InstalledAgent(plan) = &execution {
+    #[cfg(feature = "cli-agents")]
+    if let crate::execution::TurnExecution::InstalledAgent(plan) = &execution {
         builder = builder
             // A read-only posture does not get write and command authority
             // back through the CLI's own tools.

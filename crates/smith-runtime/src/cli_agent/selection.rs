@@ -54,17 +54,6 @@ impl CliAgentPlan {
     }
 }
 
-impl TurnExecution {
-    /// Stable label naming what executes a turn, for policy fingerprints.
-    pub(crate) fn label(&self) -> String {
-        match self {
-            Self::Provider => "provider".to_owned(),
-            Self::InstalledAgent(plan) => plan.label(),
-            Self::MissingProgram { kind, .. } => format!("cli-missing:{kind}"),
-        }
-    }
-}
-
 /// Reads what a resolved configuration says should execute its turns.
 pub(crate) fn turn_execution(
     config: &smith_config::resolve::ResolvedConfig,

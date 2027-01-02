@@ -10,10 +10,12 @@ use super::CommandReport;
 pub(super) fn command(host: &HostSession, action: ModulesAction) -> CommandReport {
     let runtime = host.runtime();
     match action {
-        ModulesAction::List => CommandReport::Show(LocalResult::Modules(Box::new(module_report(
-            runtime.module_report(),
-            &runtime.policy().modules,
-        )))),
+        ModulesAction::List => CommandReport::Show(LocalResult::Modules(Box::new(
+            crate::modules::with_features(module_report(
+                runtime.module_report(),
+                &runtime.policy().modules,
+            )),
+        ))),
         ModulesAction::Switch { id, enabled } => {
             match crate::modules::prepare_switch(
                 &runtime.policy().user_dir,

@@ -1,0 +1,30 @@
+{
+  "history": [
+    {
+      "content": [
+        {
+          "text": "fixture question",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": [
+        {
+          "text": "fixture response",
+          "type": "text"
+        }
+      ],
+      "role": "assistant"
+    }
+  ],
+  "state": {
+    "revision": "external-agent-v1",
+    "sensitivity": "redaction_safe",
+    "value": {
+      "schema_version": 1,
+      "session": "fixture-session"
+    }
+  }
+}

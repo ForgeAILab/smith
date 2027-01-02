@@ -16,14 +16,31 @@ mod connection;
 mod connection_review;
 mod exit_deadline;
 mod feedback_command;
+#[cfg(feature = "cli-agents")]
 mod harness_supervise;
 mod headless;
 mod interaction;
 mod local_command;
 mod logging;
 mod login_progress;
+#[cfg(feature = "mcp")]
 mod mcp;
+#[cfg(not(feature = "mcp"))]
+mod mcp {
+    pub(crate) enum McpContext {}
+    pub(crate) fn refusal() -> String {
+        smith_config::not_built("MCP", "mcp")
+    }
+    pub(crate) fn notices(config: &smith_config::resolve::ResolvedConfig) -> Vec<String> {
+        (!config.mcp.servers.is_empty())
+            .then(refusal)
+            .into_iter()
+            .collect()
+    }
+}
+#[cfg(feature = "cli-agents")]
 mod mcp_relay;
+#[cfg(feature = "mcp")]
 mod mcp_watchdog;
 mod model_sync;
 mod modules;
@@ -89,6 +106,8 @@ fn report_failure(error: &anyhow::Error, stderr: &mut impl std::io::Write) -> Ex
 
 async fn execute(command: Command) -> Result<u8> {
     match command {
+        #[cfg(not(all(feature = "cli-agents", feature = "mcp")))]
+        Command::NotBuilt(line) => anyhow::bail!(line),
         Command::Help => {
             print!("{}", cli::HELP);
             Ok(0)
@@ -104,13 +123,16 @@ async fn execute(command: Command) -> Result<u8> {
             println!("WASM modules are not supported in this build");
             Ok(0)
         }
+        #[cfg(feature = "cli-agents")]
         Command::McpRelay { socket } => {
             mcp_relay::run(&socket)?;
             Ok(0)
         }
+        #[cfg(feature = "cli-agents")]
         Command::HarnessSupervise { program, args } => {
             harness_supervise::run(&program, &args).await
         }
+        #[cfg(feature = "mcp")]
         Command::McpWatchdog {
             parent,
             program,
@@ -168,6 +190,9 @@ async fn run_command(mut args: RunArgs) -> Result<u8> {
     let mut model_sync = None;
     let configured_background_exit = match inspect_selection(&args.selection)? {
         ConfigReadiness::Ready(resolution) => {
+            if let Some(line) = smith_runtime::factory::unavailable_model(&resolution.config) {
+                anyhow::bail!(line);
+            }
             // Freeze this decision for prompt expansion, resume, and every host
             // rebuild. A changing symlink or a newly created marker must not
             // redirect a run after we have announced its workspace.

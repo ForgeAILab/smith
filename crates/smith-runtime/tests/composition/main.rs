@@ -20,6 +20,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use agent_runtime::ability::Skill;
 use agent_runtime::provider::fake::{FakeProvider, ScriptedStream, tool_call_fragments};
+#[cfg(feature = "mcp")]
 use agent_runtime::registry::Permission;
 use agent_runtime::runtime::StartSession;
 use agent_runtime_core::catalog::{
@@ -45,6 +46,7 @@ use smith_config::trust::TrustStatus;
 use smith_host::ProjectWorkspace;
 use smith_runtime::factory::{self, FactoryError, HostSurface, RuntimeRequest};
 use smith_runtime::journal::{DefaultRedactor, EventJournal, JournalConfig, Redactor};
+#[cfg(feature = "mcp")]
 use smith_runtime::mcp::McpSupervisor;
 use smith_runtime::memory::{SmithMemoryRecord, SmithMemorySource};
 use smith_runtime::model_catalog::{EMBEDDED_MODELS_DEV_SEED, runtime_catalog_source};
@@ -61,6 +63,7 @@ mod compaction;
 mod credential_scrubbing;
 mod credentials;
 mod fallback;
+#[cfg(feature = "mcp")]
 mod mcp;
 mod model_catalog;
 mod preflight;

@@ -457,6 +457,7 @@ struct TuiLoop<'a> {
     mcp_changes: Option<tokio::sync::watch::Receiver<u64>>,
     catalog_changes: tokio::sync::watch::Receiver<crate::model_sync::CatalogUpdate>,
     catalog_update_pending: bool,
+    #[cfg(feature = "mcp")]
     composed_remote_tools: usize,
     remote_tools_pending: bool,
     trusted_skill_pending: bool,
@@ -659,6 +660,7 @@ impl<'a> TuiLoop<'a> {
         // Marked changed so the first loop pass renders the current MCP
         // footer: a rebind starts from a fresh status, and a server that
         // failed before this point would otherwise vanish from it.
+        #[cfg(feature = "mcp")]
         let mcp_changes = mcp.as_ref().map(|context| {
             let mut changes = context.supervisor().subscribe();
             changes.mark_changed();
@@ -666,9 +668,12 @@ impl<'a> TuiLoop<'a> {
         });
         // What the runtime was composed with. A rebuild is worth its cost only
         // when a server has actually contributed something new since.
+        #[cfg(feature = "mcp")]
         let composed_remote_tools = mcp
             .as_ref()
             .map_or(0, |context| context.supervisor().tools().len());
+        #[cfg(not(feature = "mcp"))]
+        let mcp_changes = None;
         let remote_tools_pending = false;
         // A newly trusted project skill is only in the trust file until the
         // catalog is resolved again, and the catalog is resolved at composition.
@@ -720,6 +725,7 @@ impl<'a> TuiLoop<'a> {
             mcp_changes,
             catalog_changes: crate::model_sync::subscribe(),
             catalog_update_pending: false,
+            #[cfg(feature = "mcp")]
             composed_remote_tools,
             remote_tools_pending,
             trusted_skill_pending,

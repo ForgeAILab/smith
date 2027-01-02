@@ -133,7 +133,9 @@ impl ActivationHandle for SmithToolAbility {
 /// failure mode of "it registered fine" that nobody notices until a turn needs
 /// one.
 fn retrieval_keywords(name: &str) -> Vec<String> {
+    #[cfg_attr(not(feature = "mcp"), allow(unused_mut))]
     let mut words: Vec<String> = keywords(name).into_iter().map(str::to_owned).collect();
+    #[cfg(feature = "mcp")]
     if let Some((server, tool)) = agent_runtime_mcp::naming::split_model_facing_name(name) {
         words.push("mcp".to_owned());
         words.push(server.to_owned());
@@ -292,6 +294,7 @@ fn affordances(name: &str, permissions: &[Permission]) -> Vec<String> {
     if curated.is_empty() {
         values.push(format!("tool:{name}"));
     }
+    #[cfg(feature = "mcp")]
     if agent_runtime_mcp::naming::split_model_facing_name(name).is_some() {
         values.push("remote-tool".to_owned());
     }

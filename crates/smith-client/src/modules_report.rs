@@ -11,6 +11,8 @@ pub use smith_module::{ModuleBlockReason, ModuleOrigin, ModuleState, SetupHint};
 pub struct ModulesReport {
     /// Compiled modules and first-party modules omitted from the build.
     pub rows: Vec<ModuleRow>,
+    /// Host build information, not module switches.
+    pub features: Vec<String>,
 }
 
 /// One module's build provenance, effective switch, and mount outcome.
@@ -55,8 +57,13 @@ pub fn module_report(
         })
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| left.id.cmp(&right.id));
-    ModulesReport { rows }
+    ModulesReport {
+        rows,
+        features: Vec::new(),
+    }
 }
+
+pub use smith_config::not_built;
 
 /// Readable state, preserving the module's explanation.
 pub fn state_label(state: &ModuleState) -> String {
@@ -140,6 +147,7 @@ pub fn render_plain(report: &ModulesReport) -> String {
                 row.source,
             )
         })
+        .chain(report.features.iter().cloned())
         .collect::<Vec<_>>()
         .join("\n")
 }

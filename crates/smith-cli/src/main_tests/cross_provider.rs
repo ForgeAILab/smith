@@ -233,3 +233,120 @@ async fn resumed_provider_switch_omits_signed_reasoning_and_completes() {
         .await
         .expect("resumed shutdown");
 }
+
+#[cfg(not(feature = "cli-agents"))]
+#[tokio::test]
+async fn minimal_build_finished_cli_turn_resumes_on_http_profile() {
+    use agent_runtime_core::store::SessionStore;
+    use smith_runtime::session::FileSessionStore;
+    let fixture = Fixture::new();
+    let path = fixture.project.path().join(".smith/config.toml");
+    std::fs::write(
+        &path,
+        LOCAL_COMMAND_CONFIG.replace(
+            "kind = \"fake\"",
+            "kind='openai-compatible'\nbase_url='http://127.0.0.1:1/v1'",
+        ),
+    )
+    .unwrap();
+    let provider = Arc::new(FakeProvider::new(
+        "example-model",
+        Capabilities::basic_streaming(),
+        vec![],
+    ));
+    let first = Box::pin(fixture.start(provider.clone(), None, Overrides::default())).await;
+    let store = FileSessionStore::new(first.paths().unwrap().clone());
+    let id = first.session().id().clone();
+    first.shutdown().await.unwrap();
+    // History and opaque extension projected from a default build's completed stand-in CLI turn.
+    let fixture_data: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/minimal-build/finished-cli.json"
+    ))
+    .unwrap();
+    let mut snapshot = store.load(&id).await.unwrap().unwrap();
+    snapshot.history = serde_json::from_value(fixture_data["history"].clone()).unwrap();
+    snapshot.extension_state.insert(
+        "agent.external".into(),
+        serde_json::from_value(fixture_data["state"].clone()).unwrap(),
+    );
+    store.save(&snapshot).await.unwrap();
+    let resumed = Box::pin(fixture.start(provider, Some(id), Overrides::default())).await;
+    assert_eq!(
+        resumed.snapshot().history.last().unwrap().joined_text(),
+        "fixture response"
+    );
+    assert_eq!(
+        resumed.snapshot().extension_state["agent.external"].value,
+        fixture_data["state"]["value"]
+    );
+    resumed.shutdown().await.unwrap();
+}
+
+#[cfg(not(feature = "cli-agents"))]
+#[tokio::test]
+async fn minimal_build_unavailable_child_is_hidden_and_fails_only_the_call() {
+    let fixture = Fixture::new();
+    let mut events = tool_call_fragments(
+        0,
+        "unavailable",
+        "agent",
+        r#"{"action":"spawn","profile":"local-cli","task":"review"}"#,
+    );
+    events.push(ProviderStreamEvent::Finish {
+        reason: FinishReason::ToolCalls,
+    });
+    let provider = Arc::new(FakeProvider::new(
+        "example-model",
+        Capabilities::basic_streaming(),
+        vec![
+            ScriptedStream::new(events),
+            ScriptedStream::new(vec![
+                ProviderStreamEvent::TextDelta {
+                    text: "continued".into(),
+                },
+                ProviderStreamEvent::Finish {
+                    reason: FinishReason::Stop,
+                },
+            ]),
+        ],
+    ));
+    let config =
+        resolve(&ResolveRequest::new(fixture.project.path()).with_home_dir(fixture.home.path()))
+            .unwrap()
+            .config;
+    let mut runtime = RuntimeRequest {
+        provider: Some(provider.clone()),
+        workspace: Some(Arc::new(
+            ProjectWorkspace::new(fixture.project.path()).unwrap(),
+        )),
+        approval: Some(Arc::new(agent_runtime_core::approval::AllowAll)),
+        ..RuntimeRequest::new(config, HostSurface::Headless)
+    };
+    let mut child = runtime.config.clone();
+    child.agent.profile.name = "local-cli".into();
+    child.model.value = "cli/claude-code/sonnet".into();
+    runtime.unavailable_children.insert(
+        child.agent.profile.name.clone(),
+        smith_runtime::factory::unavailable_model(&child).unwrap(),
+    );
+    let host = Box::pin(smith_runtime::host::start(
+        HostSessionRequest::new(runtime, fixture.project.path())
+            .checkpoint_keys(Arc::new(TestCheckpointKeys)),
+    ))
+    .await
+    .unwrap();
+    Box::pin(finish_turn(&host, "review", "continued")).await;
+    let requests = provider.requests();
+    let agent = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "agent")
+        .unwrap();
+    assert!(!agent.input_schema.to_string().contains("local-cli"));
+    assert!(
+        serde_json::to_string(&requests[1].messages)
+            .unwrap()
+            .contains("is not in this build; build with --features cli-agents")
+    );
+    host.shutdown().await.unwrap();
+}

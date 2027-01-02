@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(feature = "cli-agents")]
 use agent_runtime::agent::external::BackendToolObservations;
 use agent_runtime::agent::one_shot::{OneShotError, OneShotExecutor, OneShotRequest, run_one_shot};
 use agent_runtime::context::{CharRatioSizer, ContextBudget, ContextPolicy, RequestSizer};
@@ -25,12 +26,15 @@ use agent_runtime_core::usage::{Provenance, UsageDelta, UsageRecord, UsageSource
 use async_trait::async_trait;
 use smith_config::output_budget::OutputBudget;
 
-use crate::cli_agent::{CliAgentPlan, TurnExecution};
+#[cfg(feature = "cli-agents")]
+use crate::cli_agent::CliAgentPlan;
+use crate::execution::TurnExecution;
 use crate::reasoning::ReasoningRuntimePolicy;
 
 mod transcript;
-#[cfg(test)]
+#[cfg(any(test, not(feature = "cli-agents")))]
 use transcript::render_transcript;
+#[cfg(feature = "cli-agents")]
 use transcript::render_transcript_with_observations;
 
 /// Model-facing name of the root reviewer tool.
@@ -51,15 +55,22 @@ const TRANSCRIPT_CLOSE: &str = "\n</conversation-transcript>";
 #[derive(Debug)]
 pub(crate) enum AdvisorExecution {
     Provider(Arc<dyn Provider>),
+    #[cfg(feature = "cli-agents")]
     InstalledAgent(CliAgentPlan),
-    MissingProgram { model: String, program: String },
+    #[cfg(feature = "cli-agents")]
+    MissingProgram {
+        model: String,
+        program: String,
+    },
 }
 
 impl AdvisorExecution {
     pub(crate) fn from_turn(execution: TurnExecution, provider: Arc<dyn Provider>) -> Self {
         match execution {
             TurnExecution::Provider => Self::Provider(provider),
+            #[cfg(feature = "cli-agents")]
             TurnExecution::InstalledAgent(plan) => Self::InstalledAgent(plan),
+            #[cfg(feature = "cli-agents")]
             TurnExecution::MissingProgram { model, program, .. } => {
                 Self::MissingProgram { model, program }
             }
@@ -170,14 +181,20 @@ impl AdvisorRoute {
         ctx: &InvocationContext,
         recorder: Option<&AdvisorTool>,
     ) -> AdvisorResponse {
-        self.consult_observed(history, &BackendToolObservations::default(), ctx, recorder)
-            .await
+        self.consult_observed(
+            history,
+            #[cfg(feature = "cli-agents")]
+            &BackendToolObservations::default(),
+            ctx,
+            recorder,
+        )
+        .await
     }
 
     async fn consult_observed(
         &self,
         history: &[Message],
-        observations: &BackendToolObservations,
+        #[cfg(feature = "cli-agents")] observations: &BackendToolObservations,
         ctx: &InvocationContext,
         recorder: Option<&AdvisorTool>,
     ) -> AdvisorResponse {
@@ -243,16 +260,25 @@ impl AdvisorRoute {
             .input_budget
             .saturating_sub(policy.max_estimated_slack.unwrap_or(0));
         let sizer = CharRatioSizer::new();
-        let transcript = match render_transcript_with_observations(
+        #[cfg(not(feature = "cli-agents"))]
+        let rendered = render_transcript(
+            history,
+            input_budget.saturating_sub(sizer.size_message(&system)),
+            &ctx.call_id,
+        );
+        #[cfg(feature = "cli-agents")]
+        let rendered = render_transcript_with_observations(
             history,
             observations,
             input_budget.saturating_sub(sizer.size_message(&system)),
             &ctx.call_id,
-        ) {
+        );
+        let transcript = match rendered {
             Ok(transcript) => transcript,
             Err(error) => return usage.finish(Err(error), ctx.output_limit),
         };
         let executor = match &self.execution {
+            #[cfg(feature = "cli-agents")]
             AdvisorExecution::MissingProgram { model, program } => {
                 return usage.finish(
                     Err(RuntimeError::tool(format!(
@@ -261,6 +287,7 @@ impl AdvisorRoute {
                     ctx.output_limit,
                 );
             }
+            #[cfg(feature = "cli-agents")]
             AdvisorExecution::InstalledAgent(plan) => OneShotExecutor::External(
                 plan.backend(std::path::PathBuf::from(ctx.workspace.root()), false),
             ),
@@ -483,10 +510,17 @@ impl Tool for AdvisorTool {
             .outcome);
         };
         let history = session.history();
+        #[cfg(feature = "cli-agents")]
         let observations = session.backend_tool_observations();
         let response = self
             .route
-            .consult_observed(&history, &observations, ctx, Some(self))
+            .consult_observed(
+                &history,
+                #[cfg(feature = "cli-agents")]
+                &observations,
+                ctx,
+                Some(self),
+            )
             .await;
         Ok(response.outcome)
     }
@@ -508,9 +542,10 @@ mod tests {
     use agent_runtime_core::event::RuntimeEvent;
     use agent_runtime_core::ids::{SessionId, ToolCallId};
     use agent_runtime_core::provider::{
-        Capabilities, FinishReason, ProviderError, ProviderErrorKind, ProviderRequest,
-        ProviderStreamEvent, ToolChoice,
+        Capabilities, FinishReason, ProviderError, ProviderErrorKind, ProviderStreamEvent,
     };
+    #[cfg(feature = "cli-agents")]
+    use agent_runtime_core::provider::{ProviderRequest, ToolChoice};
     use agent_runtime_core::usage::CounterKind;
     use agent_runtime_testkit::MemoryWorkspace;
     use agent_runtime_testkit::scenarios::{fake_model_profile, stop_events};
@@ -549,6 +584,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "cli-agents")]
     fn harness_history() -> Vec<Message> {
         vec![
             Message::user("Earlier task"),
@@ -579,6 +615,7 @@ mod tests {
         ]
     }
 
+    #[cfg(feature = "cli-agents")]
     fn observation(
         id: &str,
         name: &str,
@@ -593,6 +630,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "cli-agents")]
     fn harness_observations() -> BackendToolObservations {
         use agent_runtime::agent::external::BackendToolObservationKind::{
             DispatchedCall, Invocation, Outcome,
@@ -640,9 +678,10 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "cli-agents")]
     async fn captured_harness_request(
         history: &[Message],
-        observations: &BackendToolObservations,
+        #[cfg(feature = "cli-agents")] observations: &BackendToolObservations,
     ) -> ProviderRequest {
         let provider = Arc::new(FakeProvider::text_reply("Check cancellation."));
         let response = tokio::time::timeout(
@@ -665,6 +704,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "cli-agents")]
     async fn harness_advisor_request_orders_cli_tools_and_canonical_bridge_rounds() {
         let request = captured_harness_request(&harness_history(), &harness_observations()).await;
         let body = concat!(
@@ -691,6 +731,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "cli-agents")]
     async fn harness_advisor_without_own_tools_is_byte_identical_to_native_history() {
         let history = harness_history();
         for observations in [
@@ -708,6 +749,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "cli-agents")]
     async fn harness_advisor_reports_dropped_observations_at_the_missing_prefix() {
         let mut observations = harness_observations();
         observations.dropped = 7;
@@ -727,6 +769,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "cli-agents")]
     async fn harness_advisor_dropped_markers_do_not_rewrite_an_earlier_turn() {
         let mut history = harness_history();
         history.remove(2);
@@ -750,6 +793,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "cli-agents")]
     async fn harness_advisor_reports_a_fully_evicted_log() {
         let request = captured_harness_request(
             &harness_history(),
@@ -769,6 +813,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "cli-agents")]
     async fn harness_advisor_observation_details_are_bounded_in_the_request() {
         use agent_runtime::agent::external::BackendToolObservationKind::{Invocation, Outcome};
         let mut observations = harness_observations();
@@ -792,6 +837,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "cli-agents")]
     async fn harness_advisor_budget_drops_observations_with_their_message() {
         let mut history = harness_history();
         history[3]
@@ -822,6 +868,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "cli-agents")]
     fn harness_observations_after_the_last_marker_follow_its_round() {
         let mut history = harness_history();
         history.pop();

@@ -68,6 +68,7 @@ use agent_runtime::harness::{
 };
 use agent_runtime::hub::{ScopeIdentity, ScopeInputs};
 use agent_runtime::provider::anthropic::{AnthropicConfig, AnthropicProvider};
+#[cfg(feature = "cli-agents")]
 use agent_runtime::provider::command::{
     CommandAdapter, CommandConfigError, CommandPreflightError, CommandProcessConfig,
     CommandProvider, CommandProviderBuildError,
@@ -82,7 +83,7 @@ use agent_runtime::registry::RegistryRevision;
 use agent_runtime::runtime::{Runtime, RuntimeBuilder};
 use agent_runtime_core::approval::{AllowAll, ApprovalPolicy, DenyAll};
 use agent_runtime_core::artifact::ArtifactStore;
-#[cfg(test)]
+#[cfg(all(test, feature = "cli-agents"))]
 use agent_runtime_core::cancel::Cancellation;
 use agent_runtime_core::catalog::{Modality, ModelLimits, ModelRecord};
 use agent_runtime_core::catalog::{ModelCatalogSource, ModelProfileError, ResolvedModelProfile};
@@ -115,9 +116,10 @@ use smith_config::model::{
     ProfileUse,
 };
 use smith_config::output_budget::{OutputBudget, resolve_output_budget};
+#[cfg(feature = "cli-agents")]
+use smith_config::resolve::CommandWorkingDirectory;
 use smith_config::resolve::{
-    AutoApprovalRule, CommandWorkingDirectory, McpValue, ResolvedConfig, ResolvedProvider, Source,
-    Sourced,
+    AutoApprovalRule, McpValue, ResolvedConfig, ResolvedProvider, Source, Sourced,
 };
 use smith_config::setup::trusted_model;
 
@@ -138,7 +140,9 @@ use crate::chatgpt::{
     ChatGptTokenBundle,
 };
 use crate::checkpoint::{BarrierCheckpointStore, CheckpointBarrier, SmithCheckpointSetup};
+#[cfg(feature = "cli-agents")]
 pub use crate::command_provider::CommandAdapterConfigError;
+#[cfg(feature = "cli-agents")]
 use crate::command_provider::{CommandJsonlAdapter, CommandProtocolProvider};
 use crate::delegation::{
     AgentTool, AgentToolProfile, DelegationAuthority, DelegationWaitPolicy, SmithChildFactory,
@@ -392,6 +396,7 @@ pub struct RuntimeRequest {
     /// The supervisor is owned by the host and outlives one runtime, so a
     /// server that connects after composition is picked up at the next
     /// rebuild rather than being lost. Absent means no server is declared.
+    #[cfg(feature = "mcp")]
     pub mcp: Option<Arc<crate::mcp::McpSupervisor>>,
     /// Explicit host-owned background process services. Standard Smith hosts
     /// install one before capability assembly; direct embedders may leave it
@@ -467,6 +472,8 @@ pub struct RuntimeRequest {
     pub model_catalog: Option<Arc<smith_config::catalog::CatalogSnapshot>>,
     /// Fully resolved child-enabled profiles preflighted before child dispatch.
     pub child_profiles: Vec<ChildProfileRequest>,
+    /// Refusals kept out of the agent tool schema.
+    pub unavailable_children: std::collections::BTreeMap<String, String>,
     /// Fully resolved advisor profile, required when the root selects an advisor.
     pub advisor_profile: Option<AdvisorProfileRequest>,
     /// Resolved vision target, used only while the active main model is text-only.
@@ -506,6 +513,7 @@ impl RuntimeRequest {
             active_accounts: None,
             trusted_native: TrustedNativeModule::default(),
             modules: smith_module::ModuleComposition::default(),
+            #[cfg(feature = "mcp")]
             mcp: None,
             background_services: None,
             change_recorder: None,
@@ -537,6 +545,7 @@ impl RuntimeRequest {
             catalog_sources: Vec::new(),
             model_catalog: None,
             child_profiles: Vec::new(),
+            unavailable_children: Default::default(),
             advisor_profile: None,
             vision_profile: None,
             capability_denials: Vec::new(),
@@ -552,6 +561,7 @@ pub struct PluginProfile {
     /// Namespaced skill declarations for this profile only.
     pub skills: SmithSkillSources,
     /// Supervisor retaining this profile's plugin connections.
+    #[cfg(feature = "mcp")]
     pub mcp: Option<Arc<crate::mcp::McpSupervisor>>,
     /// Displayed server names selecting plugin tools from the supervisor.
     pub servers: BTreeSet<String>,
@@ -562,6 +572,11 @@ pub struct PluginProfile {
 }
 
 impl PluginProfile {
+    #[cfg(not(feature = "mcp"))]
+    pub(crate) fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        Vec::new()
+    }
+    #[cfg(feature = "mcp")]
     pub(crate) fn tools(&self) -> Vec<Arc<dyn Tool>> {
         let prefixes = self
             .servers
@@ -1123,4 +1138,20 @@ pub fn image_provider_for_kind(kind: &str) -> smith_tools::ImageProvider {
 /// Image ingestion limits selected by the serving provider adapter kind.
 pub fn image_limits_for_provider_kind(kind: &str) -> smith_tools::ImageLimits {
     smith_tools::ImageLimits::for_provider(image_provider_for_kind(kind))
+}
+
+/// A selected local model must never fall through to its carrier provider.
+pub fn unavailable_model(config: &ResolvedConfig) -> Option<String> {
+    (!cfg!(feature = "cli-agents")
+        && (config.model.value.starts_with("cli/")
+            || config.provider.kind.value == KIND_COMMAND_JSONL))
+        .then(|| {
+            smith_config::not_built(
+                &format!(
+                    "profile `{}` model `{}`",
+                    config.agent.profile.name, config.model.value
+                ),
+                "cli-agents",
+            )
+        })
 }

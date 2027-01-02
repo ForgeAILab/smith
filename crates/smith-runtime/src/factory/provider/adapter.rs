@@ -1,5 +1,6 @@
 //! Adapter selection, endpoint validation, command preflight, and construction.
 
+#[cfg(feature = "cli-agents")]
 use super::super::authority;
 use super::credentials;
 use super::*;
@@ -30,6 +31,7 @@ pub(in crate::factory) struct PreparedCommandProvider {
     pub(in crate::factory) implementation: Option<String>,
 }
 
+#[cfg(feature = "cli-agents")]
 pub(super) struct StaticCommandProvider {
     process: CommandProcessConfig,
     pub(super) adapter: CommandJsonlAdapter,
@@ -151,6 +153,7 @@ pub(in crate::factory) fn apply_adapter_cache_capability(
     }
 }
 
+#[cfg(feature = "cli-agents")]
 pub(super) fn prepare_static_command_provider(
     request: &RuntimeRequest,
     model: &str,
@@ -180,6 +183,7 @@ pub(super) fn prepare_static_command_provider(
     Ok(StaticCommandProvider { process, adapter })
 }
 
+#[cfg(feature = "cli-agents")]
 pub(super) async fn prepare_command_provider(
     request: &RuntimeRequest,
     command: StaticCommandProvider,

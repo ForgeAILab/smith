@@ -21,6 +21,7 @@ mod run_flow;
 pub(crate) mod signals;
 
 #[cfg(unix)]
+#[cfg(feature = "mcp")]
 pub(crate) use signals::shutdown_stdio_servers;
 
 #[cfg(test)]

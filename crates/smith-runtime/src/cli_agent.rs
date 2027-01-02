@@ -136,30 +136,7 @@ pub(crate) struct CliAgentPlan {
     relay_executable: Option<PathBuf>,
 }
 
-/// What executes a turn for one resolved configuration.
-#[derive(Debug, Clone)]
-pub(crate) enum TurnExecution {
-    /// No installed agent was selected; the resolved provider runs the turn,
-    /// which leaves the composition exactly as it was before harnesses
-    /// existed.
-    Provider,
-    /// The installed agent turns run on.
-    InstalledAgent(CliAgentPlan),
-    /// An installed agent was selected, but its program is not installed.
-    ///
-    /// Carried rather than collapsed into [`Self::Provider`]: falling back
-    /// would send the agent's `cli/<kind>/<model>` id to an HTTP provider
-    /// that has never heard of it, so the run would report that provider
-    /// rejecting an unknown model instead of the program being missing.
-    MissingProgram {
-        /// The `cli/<kind>/<model>` id that selected it.
-        model: String,
-        /// The installed agent kind, which is also its `[harness.<kind>]` key.
-        kind: String,
-        /// The program that was looked for.
-        program: String,
-    },
-}
+use crate::execution::TurnExecution;
 
 /// Per-turn normalization state.
 #[derive(Debug, Default)]

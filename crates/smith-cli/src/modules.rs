@@ -547,3 +547,18 @@ impl smith_module::Module for PluginWasmModule {
             .mount(context)
     }
 }
+
+/// Non-module features never acquire configuration switches.
+pub(crate) fn with_features(
+    mut report: smith_client::modules_report::ModulesReport,
+) -> smith_client::modules_report::ModulesReport {
+    report.features = [
+        ("mcp", cfg!(feature = "mcp")),
+        ("cli-agents", cfg!(feature = "cli-agents")),
+        ("wasm-modules", cfg!(feature = "wasm-modules")),
+    ]
+    .into_iter()
+    .map(|(name, built)| format!("{name} · {}", if built { "built" } else { "not built" }))
+    .collect();
+    report
+}

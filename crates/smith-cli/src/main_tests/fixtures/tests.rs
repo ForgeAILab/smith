@@ -195,6 +195,7 @@ async fn fixtures_local_agent() {
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp")]
 async fn fixtures_local_mcp_skills() {
     let fixture = Box::pin(fixture_local_base()).await;
     Box::pin(fixture.commands(&[

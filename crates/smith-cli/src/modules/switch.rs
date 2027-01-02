@@ -34,7 +34,10 @@ pub(crate) fn prepare_switch(
     };
     let id = report.descriptor.id.as_str();
     if enabled && !report.descriptor.compiled_in {
-        anyhow::bail!("module `{id}` is not in this build");
+        anyhow::bail!(smith_config::not_built(
+            &format!("module `{id}`"),
+            &format!("module-{id}")
+        ));
     }
     let path = user_dir.join("config.toml");
     let prior = match std::fs::read_to_string(&path) {

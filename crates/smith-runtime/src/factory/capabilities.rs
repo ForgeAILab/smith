@@ -1,7 +1,9 @@
 //! Built-in, trusted-native, MCP, and delegation-tool capability stage.
 
 use super::*;
+#[cfg(feature = "mcp")]
 use agent_runtime::harness::{CAPABILITY_ACTIVATE_TOOL_NAME, CAPABILITY_SEARCH_TOOL_NAME};
+#[cfg(feature = "mcp")]
 use agent_runtime_core::tool::provider_tool_name;
 
 pub(super) fn audio_input(
@@ -80,6 +82,7 @@ pub(super) fn prepare(
     // stays because "impossible by construction" is a property of a naming
     // scheme, and a shadowed `shell` would be the worst possible way to
     // discover that the scheme had changed.
+    #[cfg(feature = "mcp")]
     if let Some(supervisor) = &request.mcp {
         // Keyed on the provider name: the runtime refuses two tools a provider
         // would see under one name, so a remote tool must not take one.
@@ -123,6 +126,7 @@ pub(super) fn prepare(
             AgentTool::new(slot.clone())
                 .with_wait_timers(delegation_wait_timers.clone())
                 .with_profiles(agent_tool_profiles)
+                .with_unavailable(request.unavailable_children.clone())
                 .with_wait_policy(wait_policy)
                 .with_transcript_output(
                     request.artifact_store.clone(),

@@ -3,6 +3,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(feature = "mcp")]
 use std::time::Duration;
 
 use agent_runtime_core::ids::SessionId;
@@ -51,6 +52,7 @@ use compaction::resolve_compaction_profile;
 /// Sized for a local command's startup, not for an `npx` download: long enough
 /// that a normal server is simply *there* on the first turn, short enough that a
 /// slow one is never felt.
+#[cfg(feature = "mcp")]
 const INTERACTIVE_MCP_GRACE_MS: u64 = 1_500;
 
 pub(super) struct StartedHost {
@@ -261,6 +263,9 @@ async fn start_inner(
         request.exhausted_selection = true;
         resolution = resolve(&request).map_err(|error| anyhow::anyhow!("{error}"))?;
     }
+    if let Some(line) = smith_runtime::factory::unavailable_model(&resolution.config) {
+        anyhow::bail!(line);
+    }
     let cache_miss_notices = resolution.cache_miss_notices.value;
     let web_search = (
         resolution.config.web.search.mode.value,
@@ -271,7 +276,7 @@ async fn start_inner(
         local_inventory_with_catalog(&resolution, AVAILABLE_ADAPTER_KINDS, Some(&catalog))
             .map_err(|error| anyhow::anyhow!("{error}"))
             .context("building the local runtime inventory")?;
-    let agents = resolution.config.agent.clone();
+    let mut agents = resolution.config.agent.clone();
     let mut start_warnings = Vec::new();
     let mut warn = |line: String| {
         if surface == HostSurface::Terminal {
@@ -338,29 +343,35 @@ async fn start_inner(
     if let Some(resolver) = &mut runtime.credentials {
         resolver.set_sink(Arc::new(persistence_redactor.clone()));
     }
-    let plugin_servers = plugins.mcp_servers();
-    let mut retired_mcp = None;
-    let mcp = match mcp {
-        Some(context) if context.matches(&resolution.config, &plugin_servers) => Some(context),
-        previous => {
-            retired_mcp = previous;
-            crate::mcp::McpContext::start_with_plugins(
-                &resolution.config,
-                &resolution.layout.user_dir,
-                &project,
-                runtime.credentials.clone(),
-                plugin_servers,
-            )
-            .context("planning the declared MCP servers")?
+    #[cfg(feature = "mcp")]
+    let (mcp, retired_mcp, mut mcp_trust_notices) = {
+        let plugin_servers = plugins.mcp_servers();
+        let mut retired_mcp = None;
+        let mcp = match mcp {
+            Some(context) if context.matches(&resolution.config, &plugin_servers) => Some(context),
+            previous => {
+                retired_mcp = previous;
+                crate::mcp::McpContext::start_with_plugins(
+                    &resolution.config,
+                    &resolution.layout.user_dir,
+                    &project,
+                    runtime.credentials.clone(),
+                    plugin_servers,
+                )
+                .context("planning the declared MCP servers")?
+            }
+        };
+        if let Some(context) = &mcp {
+            runtime.mcp = Some(context.supervisor());
         }
+        let mut mcp_trust_notices = mcp
+            .as_ref()
+            .map_or_else(Vec::new, |context| context.trust_notices());
+        mcp_trust_notices.extend(plugins.mcp_trust_notices(&resolution.config));
+        (mcp, retired_mcp, mcp_trust_notices)
     };
-    if let Some(context) = &mcp {
-        runtime.mcp = Some(context.supervisor());
-    }
-    let mut mcp_trust_notices = mcp
-        .as_ref()
-        .map_or_else(Vec::new, |context| context.trust_notices());
-    mcp_trust_notices.extend(plugins.mcp_trust_notices(&resolution.config));
+    #[cfg(not(feature = "mcp"))]
+    let mcp_trust_notices = crate::mcp::notices(&resolution.config);
 
     let mut root_plugins = plugins.profile(
         &resolution.config,
@@ -388,6 +399,12 @@ async fn start_inner(
         let child_resolution = resolve(&child_request.clone().with_profile_use(ProfileUse::Child))
             .map_err(|error| anyhow::anyhow!("{error}"))
             .with_context(|| format!("resolving child profile `{}`", profile.name))?;
+        if let Some(line) = smith_runtime::factory::unavailable_model(&child_resolution.config) {
+            runtime
+                .unavailable_children
+                .insert(profile.name.clone(), line);
+            continue;
+        }
         let mut catalog_sources = Vec::new();
         if let Some(source) = runtime_catalog_source(
             &catalog,
@@ -438,41 +455,46 @@ async fn start_inner(
         let advisor_resolution = resolve(&advisor_request.with_advisor_route(advisor.clone()))
             .map_err(|error| anyhow::anyhow!("{error}"))
             .with_context(|| format!("resolving advisor `{}`", advisor.value))?;
-        let mut catalog_sources = Vec::new();
-        if let Some(source) = runtime_catalog_source(
-            &catalog,
-            &advisor_resolution.config.provider.name.value,
-            &advisor_resolution.config.provider.kind.value,
-            advisor_resolution
-                .config
-                .provider
-                .base_url
-                .as_ref()
-                .map(|value| value.value.as_str()),
-        ) {
-            catalog_sources.push(source);
+        if let Some(line) = smith_runtime::factory::unavailable_model(&advisor_resolution.config) {
+            warn(format!("advisor: {line}"));
+            agents.profile.advisor = None;
+            runtime.config.agent.profile.advisor = None;
+        } else {
+            let mut catalog_sources = Vec::new();
+            if let Some(source) = runtime_catalog_source(
+                &catalog,
+                &advisor_resolution.config.provider.name.value,
+                &advisor_resolution.config.provider.kind.value,
+                advisor_resolution
+                    .config
+                    .provider
+                    .base_url
+                    .as_ref()
+                    .map(|value| value.value.as_str()),
+            ) {
+                catalog_sources.push(source);
+            }
+            let advisor_plugins = inputs::plugins(&resolution.layout.user_dir)?
+                .resolve(&advisor_resolution.config, &project)?;
+            let mut profile_plugins = advisor_plugins.profile(
+                &advisor_resolution.config,
+                &resolution.layout.user_dir,
+                &project,
+                runtime.credentials.clone(),
+                mcp.as_ref(),
+            )?;
+            profile_plugins.wasm_modules = Default::default();
+            runtime.plugin_profiles.insert(
+                advisor_resolution.config.agent.profile.name.clone(),
+                profile_plugins,
+            );
+            runtime.advisor_profile = Some(AdvisorProfileRequest {
+                config: advisor_resolution.config,
+                catalog_sources,
+                provider: None,
+            });
         }
-        let advisor_plugins = inputs::plugins(&resolution.layout.user_dir)?
-            .resolve(&advisor_resolution.config, &project)?;
-        let mut profile_plugins = advisor_plugins.profile(
-            &advisor_resolution.config,
-            &resolution.layout.user_dir,
-            &project,
-            runtime.credentials.clone(),
-            mcp.as_ref(),
-        )?;
-        profile_plugins.wasm_modules = Default::default();
-        runtime.plugin_profiles.insert(
-            advisor_resolution.config.agent.profile.name.clone(),
-            profile_plugins,
-        );
-        runtime.advisor_profile = Some(AdvisorProfileRequest {
-            config: advisor_resolution.config,
-            catalog_sources,
-            provider: None,
-        });
     }
-
     let mut approvals = None;
     let mut headless_approval = None;
     if resolution.config.approval.mode.value == ApprovalMode::Ask {
@@ -563,34 +585,37 @@ async fn start_inner(
     // server slower than the grace still cannot delay the prompt: the wait
     // ends, the session starts without it, and its tools join at the next idle
     // boundary.
-    let budget = Duration::from_millis(match surface {
-        HostSurface::Terminal => INTERACTIVE_MCP_GRACE_MS,
-        HostSurface::Headless | HostSurface::Child => {
-            smith_runtime::mcp::DEFAULT_STARTUP_TIMEOUT_MS
-        }
-    });
-    let mut supervisors = request
-        .runtime
-        .plugin_profiles
-        .values()
-        .filter_map(|profile| profile.mcp.clone())
-        .collect::<Vec<_>>();
-    if let Some(context) = &mcp {
-        supervisors.push(context.supervisor());
-    }
-    futures_util::future::join_all(
-        supervisors
-            .iter()
-            .map(|supervisor| supervisor.settle(budget)),
-    )
-    .await;
-    // A server's stderr never reaches the terminal, so a run without `/mcp`
-    // learns why one is missing here. An interactive session shows failures
-    // in its status and `/mcp` instead, and its short grace settles little.
-    if surface != HostSurface::Terminal
-        && let Some(context) = &mcp
+    #[cfg(feature = "mcp")]
     {
-        mcp_trust_notices.extend(context.failure_notices());
+        let budget = Duration::from_millis(match surface {
+            HostSurface::Terminal => INTERACTIVE_MCP_GRACE_MS,
+            HostSurface::Headless | HostSurface::Child => {
+                smith_runtime::mcp::DEFAULT_STARTUP_TIMEOUT_MS
+            }
+        });
+        let mut supervisors = request
+            .runtime
+            .plugin_profiles
+            .values()
+            .filter_map(|profile| profile.mcp.clone())
+            .collect::<Vec<_>>();
+        if let Some(context) = &mcp {
+            supervisors.push(context.supervisor());
+        }
+        futures_util::future::join_all(
+            supervisors
+                .iter()
+                .map(|supervisor| supervisor.settle(budget)),
+        )
+        .await;
+        // A server's stderr never reaches the terminal, so a run without `/mcp`
+        // learns why one is missing here. An interactive session shows failures
+        // in its status and `/mcp` instead, and its short grace settles little.
+        if surface != HostSurface::Terminal
+            && let Some(context) = &mcp
+        {
+            mcp_trust_notices.extend(context.failure_notices());
+        }
     }
     let host = Box::pin(smith_runtime::host::start_with_modules(
         request,
@@ -610,6 +635,7 @@ async fn start_inner(
 
     // Only retire the old connections after composition succeeds. A failed
     // reconfigure leaves the previous session's MCP basis available for rollback.
+    #[cfg(feature = "mcp")]
     if let Some(retired) = retired_mcp {
         retired.supervisor().shutdown().await;
     }
@@ -1255,7 +1281,10 @@ async fn run_interactive_hosts(
                 ) {
                     remove_empty_session(&host, false).await;
                 }
-                if matches!(command, SelectionCommand::Profile(_)) {
+                if matches!(command, SelectionCommand::Profile(_))
+                    || (!cfg!(feature = "cli-agents")
+                        && matches!(command, SelectionCommand::Model { .. }))
+                {
                     profile_change = Some(args.selection.clone());
                 }
                 if matches!(command, SelectionCommand::Advisor(_)) {

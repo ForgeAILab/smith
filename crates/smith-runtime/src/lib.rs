@@ -25,11 +25,15 @@ pub mod capability_limits;
 pub(crate) mod catalog;
 pub mod chatgpt;
 pub mod checkpoint;
+#[cfg(feature = "cli-agents")]
 pub(crate) mod cli_agent;
+#[cfg(feature = "cli-agents")]
 pub(crate) mod cli_bridge;
 pub mod client;
+#[cfg(feature = "cli-agents")]
 pub(crate) mod command_provider;
 pub mod delegation;
+mod execution;
 pub mod factory;
 pub(crate) mod gemini;
 pub mod harness;
@@ -37,6 +41,7 @@ pub mod host;
 pub(crate) mod image_fitting;
 pub mod image_sizing;
 pub mod journal;
+#[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod memory;
 pub mod model_catalog;

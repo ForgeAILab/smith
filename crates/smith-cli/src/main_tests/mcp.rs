@@ -16,6 +16,7 @@ pub(super) fn mcp_project(declaration: &str) -> (tempfile::TempDir, tempfile::Te
     (home, project)
 }
 
+#[cfg(feature = "mcp")]
 pub(super) fn mcp_context(
     home: &std::path::Path,
     project: &std::path::Path,
@@ -36,6 +37,7 @@ pub(super) fn mcp_context(
     .expect("a declared server")
 }
 
+#[cfg(feature = "mcp")]
 #[tokio::test]
 async fn mcp_command_never_renders_a_credential_value() {
     const TOKEN: &str = "ghp_this_value_must_never_reach_a_surface";
@@ -76,6 +78,7 @@ async fn mcp_command_never_renders_a_credential_value() {
 }
 
 #[cfg(unix)]
+#[cfg(feature = "mcp")]
 #[tokio::test]
 async fn a_literal_environment_value_is_withheld_from_every_mcp_surface() {
     use std::os::unix::fs::PermissionsExt;
@@ -106,6 +109,7 @@ async fn a_literal_environment_value_is_withheld_from_every_mcp_surface() {
     assert!(!confirmation.contains(LITERAL), "{confirmation}");
 }
 
+#[cfg(feature = "mcp")]
 #[tokio::test]
 async fn granting_trust_records_the_decision_and_leaves_the_session_running() {
     let (home, project) = mcp_project("[mcp.servers.github]\ncommand = \"npx\"\n");
@@ -153,6 +157,7 @@ async fn granting_trust_records_the_decision_and_leaves_the_session_running() {
 }
 
 #[cfg(unix)]
+#[cfg(feature = "mcp")]
 #[tokio::test]
 async fn a_failed_server_shows_its_last_stderr_lines_in_mcp() {
     let (home, project) = mcp_project(
@@ -189,6 +194,7 @@ async fn a_failed_server_shows_its_last_stderr_lines_in_mcp() {
     );
 }
 
+#[cfg(feature = "mcp")]
 #[test]
 fn a_quoted_stderr_line_is_bounded() {
     let long = "x".repeat(500);
@@ -199,6 +205,7 @@ fn a_quoted_stderr_line_is_bounded() {
     assert_eq!(crate::mcp::failure_detail("plain", &[]), "plain");
 }
 
+#[cfg(feature = "mcp")]
 #[tokio::test]
 async fn a_project_declaring_no_server_gets_no_supervisor_and_no_trust_file() {
     let (home, project) = mcp_project("");
@@ -227,6 +234,7 @@ async fn a_project_declaring_no_server_gets_no_supervisor_and_no_trust_file() {
     );
 }
 
+#[cfg(feature = "mcp")]
 #[tokio::test]
 async fn a_remote_server_is_listed_by_endpoint_with_its_credentials_named() {
     let (home, project) = mcp_project(

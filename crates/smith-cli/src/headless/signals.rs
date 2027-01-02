@@ -54,6 +54,7 @@ impl StopSignals {
                 // A second signal must not wait for tool cleanup or storage.
                 crate::terminal::restore_best_effort();
                 #[cfg(unix)]
+                #[cfg(feature = "mcp")]
                 smith_runtime::mcp::kill_stdio_servers();
                 std::process::exit(1);
             }
@@ -77,6 +78,7 @@ impl StopSignals {
 }
 
 #[cfg(unix)]
+#[cfg(feature = "mcp")]
 pub(crate) async fn shutdown_stdio_servers() {
     // Session persistence is already finished. Keep a final signal able to
     // bypass the MCP grace period, including after the headless watcher ends.

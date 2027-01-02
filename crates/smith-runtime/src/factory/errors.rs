@@ -7,6 +7,9 @@ use super::*;
 /// failures from types that redact themselves.
 #[derive(Debug, thiserror::Error)]
 pub enum FactoryError {
+    /// Selected model needs an omitted Cargo feature.
+    #[error("{0}")]
+    NotBuilt(String),
     /// Declarative modules, trust, contributions, or grants did not resolve.
     #[error(transparent)]
     Harness(#[from] crate::harness::HarnessResolutionError),
@@ -31,12 +34,15 @@ pub enum FactoryError {
     },
     /// Static command process settings did not resolve to an executable target.
     #[error("the command provider process declaration is unusable: {0}")]
+    #[cfg(feature = "cli-agents")]
     CommandConfiguration(#[source] CommandConfigError),
     /// The selected model cannot participate in the revision-1 command protocol.
     #[error("the command provider adapter is unusable: {0}")]
+    #[cfg(feature = "cli-agents")]
     CommandAdapter(#[source] CommandAdapterConfigError),
     /// The command adapter's fixed local model declaration was contradictory.
     #[error("the command provider model declaration is unusable: {0}")]
+    #[cfg(feature = "cli-agents")]
     CommandProviderBuild(#[source] CommandProviderBuildError),
     /// One named command environment credential could not cross the secret boundary.
     #[error("command environment variable `{variable}` could not be resolved: {source}")]
@@ -49,6 +55,7 @@ pub enum FactoryError {
     },
     /// The explicit compatibility probe failed before runtime construction.
     #[error("the command provider compatibility probe failed: {0}")]
+    #[cfg(feature = "cli-agents")]
     CommandPreflight(#[source] CommandPreflightError),
     /// The executable answered the probe but did not accept this exact contract.
     #[error("the command provider executable is incompatible with protocol revision 1")]

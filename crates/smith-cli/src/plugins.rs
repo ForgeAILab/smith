@@ -378,6 +378,7 @@ impl ActivePlugins {
     }
 
     /// Name withheld servers without admitting their unconfirmed plugin.
+    #[cfg(feature = "mcp")]
     pub(crate) fn mcp_trust_notices(&self, config: &ResolvedConfig) -> Vec<String> {
         self.entries
             .iter()
@@ -446,7 +447,10 @@ impl ActivePlugins {
         credentials: Option<smith_config::credential::CredentialResolver>,
         shared: Option<&Arc<crate::mcp::McpContext>>,
     ) -> Result<smith_runtime::factory::PluginProfile> {
+        #[cfg(not(feature = "mcp"))]
+        let _ = (config, user_dir, project, credentials, shared);
         let servers = self.mcp_servers();
+        #[cfg(feature = "mcp")]
         let supervisor = match shared {
             Some(context) if context.matches(config, &servers) => Some(context.supervisor()),
             _ => {
@@ -464,6 +468,7 @@ impl ActivePlugins {
         };
         Ok(smith_runtime::factory::PluginProfile {
             skills: self.skills(smith_runtime::skills::SmithSkillSources::new())?,
+            #[cfg(feature = "mcp")]
             mcp: supervisor,
             servers: servers.into_keys().collect(),
             modules: self.modules()?,

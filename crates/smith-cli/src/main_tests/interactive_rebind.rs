@@ -153,6 +153,7 @@ dialect = "openai-effort"
         } else {
             Default::default()
         };
+        #[cfg(feature = "mcp")]
         let mcp = crate::mcp::McpContext::start(
             &resolution.config,
             &resolution.layout.user_dir,
@@ -160,6 +161,8 @@ dialect = "openai-effort"
             None,
         )
         .expect("MCP context");
+        #[cfg(not(feature = "mcp"))]
+        let mcp = None;
         let mut runtime = RuntimeRequest {
             modules,
             semantic_summary: modular
@@ -169,6 +172,7 @@ dialect = "openai-effort"
             )),
             approval: Some(Arc::new(agent_runtime_core::approval::AllowAll)),
             provider: Some(provider),
+            #[cfg(feature = "mcp")]
             mcp: mcp.as_ref().map(|context| context.supervisor()),
             skills: sources,
             clock: Some(Arc::new(fixture_support::FixedClock)),
@@ -225,6 +229,9 @@ dialect = "openai-effort"
                 reasoning_notice,
                 host_notice: None,
                 start_warnings: Vec::new(),
+                #[cfg(not(feature = "mcp"))]
+                mcp_trust_notices: Vec::new(),
+                #[cfg(feature = "mcp")]
                 mcp_trust_notices: resources
                     .mcp
                     .as_ref()
@@ -452,6 +459,7 @@ fn assert_notice(app: &App, source: &str, expected: &str) {
     );
 }
 
+#[cfg(feature = "mcp")]
 fn mcp_notices(app: &App) -> Vec<&str> {
     app.transcript
         .blocks()
@@ -468,6 +476,7 @@ fn mcp_notices(app: &App) -> Vec<&str> {
 
 #[cfg(unix)]
 #[tokio::test]
+#[cfg(feature = "mcp")]
 async fn untrusted_mcp_notice_is_once_per_open_including_resume_without_spawning() {
     let fixture = Fixture::new();
     let marker = fixture.project.path().join("mcp-started");
@@ -554,6 +563,7 @@ async fn untrusted_mcp_notice_is_once_per_open_including_resume_without_spawning
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp")]
 async fn trusted_mcp_servers_have_no_interactive_trust_notice() {
     let fixture = Fixture::new();
     let config_path = fixture.project.path().join(".smith/config.toml");

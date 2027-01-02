@@ -51,6 +51,7 @@ use smith_config::resolve::{ResolvedModelLimits, Source};
 pub(crate) const CONFIGURED_SOURCE: &str = "smith-config";
 
 /// The source name a provider adapter's own metadata contributes under.
+#[cfg(any(test, feature = "cli-agents"))]
 pub(crate) const PROVIDER_LOCAL_SOURCE: &str = "smith-provider-local";
 
 /// The source name Smith's embedded known-good metadata contributes under.
@@ -157,6 +158,7 @@ impl CatalogLayers {
     /// Adds a provider-local layer: adapter introspection, or metadata the
     /// provider itself publishes locally.
     #[must_use]
+    #[cfg(any(test, feature = "cli-agents"))]
     pub(crate) fn with_provider_local(self, record: ModelRecord) -> Self {
         self.push(PROVIDER_LOCAL_SOURCE, CatalogSource::ProviderLocal, record)
     }

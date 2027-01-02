@@ -23,6 +23,9 @@ async fn prepare_with_credentials(
     acquire_credentials: bool,
 ) -> Result<PreparedFactoryInputs, FactoryError> {
     let config = &request.config;
+    if let Some(line) = crate::factory::unavailable_model(config) {
+        return Err(FactoryError::NotBuilt(line));
+    }
     let provider_name = config.provider.name.value.clone();
     let provider_kind = config.provider.kind.value.clone();
     let model = ModelId::new(config.model.value.clone());
@@ -63,6 +66,7 @@ async fn prepare_with_credentials(
     // Resolve and canonicalize executable authority before any credential
     // lookup. Environment values cross the secret boundary only after model
     // and capability validation below.
+    #[cfg(feature = "cli-agents")]
     let static_command = if adapter == Adapter::CommandJsonl {
         Some(adapter::prepare_static_command_provider(
             request,
@@ -74,6 +78,7 @@ async fn prepare_with_credentials(
 
     let mut layers = CatalogLayers::new(provider_name.clone(), model.clone())
         .with_sources(request.catalog_sources.iter().map(Arc::clone));
+    #[cfg(feature = "cli-agents")]
     if let Some(command) = &static_command {
         let descriptor = command
             .adapter
@@ -371,6 +376,7 @@ async fn prepare_with_credentials(
             request.config.provider.name.value
         ))));
     }
+    #[cfg(feature = "cli-agents")]
     let command = match static_command {
         Some(command) if acquire_credentials => {
             Some(adapter::prepare_command_provider(request, command).await?)
@@ -378,6 +384,8 @@ async fn prepare_with_credentials(
         Some(_) => None,
         None => None,
     };
+    #[cfg(not(feature = "cli-agents"))]
+    let command = None;
     Ok(PreparedFactoryInputs {
         provider_name,
         provider_kind,

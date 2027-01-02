@@ -54,17 +54,22 @@ pub(crate) enum Command {
     Version,
     /// Hidden component-engine diagnostic used by the dependency-cost gate.
     WasmEngineDiagnostic,
+    #[cfg(not(all(feature = "cli-agents", feature = "mcp")))]
+    NotBuilt(String),
     /// Hidden byte relay for a turn's private MCP socket.
+    #[cfg(feature = "cli-agents")]
     McpRelay {
         /// Absolute path of the turn's Unix socket.
         socket: PathBuf,
     },
     /// Hidden lifetime supervisor for an installed harness.
+    #[cfg(feature = "cli-agents")]
     HarnessSupervise {
         program: OsString,
         args: Vec<OsString>,
     },
     /// Hidden lifetime watchdog for a stdio MCP server.
+    #[cfg(feature = "mcp")]
     McpWatchdog {
         parent: u32,
         program: OsString,
@@ -282,9 +287,19 @@ impl ParseError {
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ParseError> {
     let args = VecDeque::from_iter(args);
     match args.front().and_then(|arg| arg.to_str()) {
+        #[cfg(feature = "cli-agents")]
         Some("mcp-relay") => parse_mcp_relay(args),
+        #[cfg(feature = "cli-agents")]
         Some("harness-supervise") => parse_harness_supervise(args),
+        #[cfg(feature = "mcp")]
         Some("mcp-watchdog") => parse_mcp_watchdog(args),
+        #[cfg(not(feature = "cli-agents"))]
+        Some("mcp-relay" | "harness-supervise") => Ok(Command::NotBuilt(smith_config::not_built(
+            "CLI agent support",
+            "cli-agents",
+        ))),
+        #[cfg(not(feature = "mcp"))]
+        Some("mcp-watchdog") => Ok(Command::NotBuilt(crate::mcp::refusal())),
         Some("plugin") => plugin::parse(args),
         Some("config") => parse_config(args),
         Some("sessions") => parse_sessions(args),
@@ -295,6 +310,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
     }
 }
 
+#[cfg(feature = "cli-agents")]
 fn parse_mcp_relay(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
     args.pop_front();
     let socket = args
@@ -305,6 +321,7 @@ fn parse_mcp_relay(mut args: VecDeque<OsString>) -> Result<Command, ParseError> 
     Ok(Command::McpRelay { socket })
 }
 
+#[cfg(feature = "cli-agents")]
 fn parse_harness_supervise(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
     args.pop_front();
     let usage = || ParseError::new("usage: smith harness-supervise -- <program> [args...]");
@@ -321,6 +338,7 @@ fn parse_harness_supervise(mut args: VecDeque<OsString>) -> Result<Command, Pars
     })
 }
 
+#[cfg(feature = "mcp")]
 fn parse_mcp_watchdog(mut args: VecDeque<OsString>) -> Result<Command, ParseError> {
     args.pop_front();
     let usage =
@@ -963,6 +981,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "mcp")]
     fn mcp_watchdog_requires_parent_separator_and_program() {
         assert_eq!(
             command(&["mcp-watchdog", "--parent", "123", "--", "server", "--flag"]),
@@ -988,6 +1007,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "cli-agents")]
     fn mcp_relay_requires_exactly_one_absolute_socket_path() {
         assert_eq!(
             command(&["mcp-relay", "/tmp/turn socket"]),
@@ -1014,6 +1034,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[cfg(feature = "cli-agents")]
     fn mcp_relay_preserves_non_utf8_socket_paths() {
         use std::os::unix::ffi::OsStringExt;
 

@@ -811,6 +811,9 @@ fn append_cli_agent_models(
     models: Vec<ResourceEntry>,
     harness: Option<&smith_config::resolve::ResolvedHarness>,
 ) -> Vec<ResourceEntry> {
+    if !cfg!(feature = "cli-agents") {
+        return models;
+    }
     let active = harness.map(|harness| {
         smith_config::cli_agents::cli_model_id(&harness.kind.value, &harness.model.value)
     });

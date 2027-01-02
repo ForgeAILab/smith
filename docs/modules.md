@@ -6,6 +6,27 @@ mounted when the runtime is composed. Default builds include `web`, `vision`,
 --no-default-features` produces a working binary with the core tools and no
 optional modules.
 
+## Choose a build
+
+Releases use the default features. `smith config modules` and `/modules` list
+`mcp`, `cli-agents` and `wasm-modules` separately from modules. They have no
+`modules.<id>` switch. The WASM host requires `mcp` and enables it automatically.
+
+```sh
+# Default, then minimal
+cargo build --release --locked -p smith-cli
+cargo build --release --locked -p smith-cli --no-default-features
+# Minimal plus MCP, or installed agents and web
+cargo build --release --locked -p smith-cli --no-default-features --features mcp
+cargo build --release --locked -p smith-cli --no-default-features --features cli-agents,module-web
+# Everything in the default build except MCP
+cargo build --release --locked -p smith-cli --no-default-features --features cli-agents,module-web,module-vision,module-image-generation,module-budget-notice,module-harness-feedback
+# Everything in the default build except CLI agents
+cargo build --release --locked -p smith-cli --no-default-features --features mcp,module-web,module-vision,module-image-generation,module-budget-notice,module-harness-feedback
+```
+
+Use the same feature flags with `cargo install --locked --path crates/smith-cli`.
+
 ## User switches
 
 ```toml

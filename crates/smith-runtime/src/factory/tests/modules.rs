@@ -1410,8 +1410,10 @@ async fn harness_feedback_pinned_in_every_surface_and_absent_when_off() {
             false,
         );
         assert!(index.is_none());
+        #[cfg(feature = "cli-agents")]
         let bridged =
             crate::cli_bridge::BridgedSet::new(tools.iter().map(|t| t.spec()).collect(), false);
+        #[cfg(feature = "cli-agents")]
         assert!(bridged.contains("harness_feedback"));
         let mut req = request(
             dir.path(),

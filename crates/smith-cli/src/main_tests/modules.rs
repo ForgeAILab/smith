@@ -129,6 +129,9 @@ impl Module for StateModule {
 }
 
 async fn list(host: &HostSession, fixture: &Fixture, action: ModulesAction) -> App {
+    local(host, fixture, HostCommand::Modules(action)).await
+}
+async fn local(host: &HostSession, fixture: &Fixture, command: HostCommand) -> App {
     let mut app = App::new("example-model", "project");
     let (_, skills) = crate::skills::SkillContext::compose(
         smith_runtime::skills::SmithSkillSources::new(),
@@ -149,7 +152,7 @@ async fn list(host: &HostSession, fixture: &Fixture, action: ModulesAction) -> A
         None,
         &skills,
         &commands,
-        HostCommand::Modules(action),
+        command,
     )
     .await;
     app
@@ -312,10 +315,10 @@ async fn headless_listing_matches_runtime_module_outcomes_without_a_session() {
         .unwrap();
     assert_eq!(
         report,
-        smith_client::modules_report::module_report(
+        crate::modules::with_features(smith_client::modules_report::module_report(
             host.runtime().module_report(),
             &host.runtime().policy().modules,
-        ),
+        )),
     );
     host.shutdown().await.unwrap();
 }
@@ -726,4 +729,69 @@ input_modalities = ["text", "image"]
         let row = report.rows.iter().find(|row| row.id == "vision").unwrap();
         assert_eq!(row.state == smith_module::ModuleState::Mounted, expected);
     }
+}
+
+#[cfg(not(feature = "mcp"))]
+#[tokio::test]
+async fn minimal_build_mcp_notices_command_and_watchdog() {
+    let fixture = Fixture::new();
+    fixture
+        .project_config(&format!("{LOCAL_COMMAND_CONFIG}\n[mcp.servers.a]\ncommand='missing'\n[mcp.servers.b]\ncommand='missing'"));
+    let expected = "MCP is not in this build; build with --features mcp";
+    assert_eq!(
+        crate::mcp::notices(&fixture.prepared().resolution.config),
+        [expected]
+    );
+    let host = fixture.start(crate::modules::composition()).await;
+    let app = local(
+        &host,
+        &fixture,
+        HostCommand::Mcp(smith_client::commands::McpAction::List),
+    )
+    .await;
+    assert!(app.transcript.blocks().iter().any(|block| {
+        matches!(block, smith_tui::Block::Local(LocalResult::Mcp(report))
+            if smith_client::mcp_report::render_plain(report).contains(expected))
+    }));
+    host.shutdown().await.unwrap();
+    assert_eq!(
+        crate::execute(crate::cli::parse(["mcp-watchdog".into()]).unwrap())
+            .await
+            .unwrap_err()
+            .to_string(),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn minimal_build_features_and_module_refusal() {
+    let fixture = Fixture::new();
+    let report = crate::config_command::modules_report(&fixture.prepared())
+        .await
+        .unwrap();
+    let host = fixture.start(crate::modules::composition()).await;
+    let app = list(&host, &fixture, ModulesAction::List).await;
+    for (name, built) in [
+        ("mcp", cfg!(feature = "mcp")),
+        ("cli-agents", cfg!(feature = "cli-agents")),
+        ("wasm-modules", cfg!(feature = "wasm-modules")),
+    ] {
+        let line = format!("{name} · {}", if built { "built" } else { "not built" });
+        assert!(render_plain(&report).contains(&line));
+        assert!(app.transcript.blocks().iter().any(|block|matches!(block,smith_tui::Block::Local(LocalResult::Modules(report)) if report.features.contains(&line))));
+    }
+    #[cfg(not(feature = "module-web"))]
+    assert_eq!(
+        crate::modules::prepare_switch(
+            &fixture.user_dir(),
+            host.runtime().module_report(),
+            "web",
+            true
+        )
+        .err()
+        .unwrap()
+        .to_string(),
+        "module `web` is not in this build; build with --features module-web"
+    );
+    host.shutdown().await.unwrap();
 }

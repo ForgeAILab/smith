@@ -36,3 +36,8 @@ pub mod trust;
 pub mod user_config;
 
 mod plugin_modules;
+
+/// Actionable refusal for a capability omitted at build time.
+pub fn not_built(what: &str, feature: &str) -> String {
+    format!("{what} is not in this build; build with --features {feature}")
+}

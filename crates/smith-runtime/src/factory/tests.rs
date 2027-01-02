@@ -14,24 +14,29 @@ use agent_runtime_core::approval::{ApprovalOrigin, ApprovalRequest};
 use agent_runtime_core::catalog::ModelLimits;
 use agent_runtime_core::clock::Deadline;
 use agent_runtime_core::content::Message;
-use agent_runtime_core::ids::{AttemptId, RequestId, SessionId, ToolCallId};
-use agent_runtime_core::provider::{ProviderAttemptPurpose, ProviderCallContext, ProviderRequest};
+#[cfg(feature = "cli-agents")]
+use agent_runtime_core::ids::AttemptId;
+use agent_runtime_core::ids::{RequestId, SessionId, ToolCallId};
+use agent_runtime_core::provider::ProviderAttemptPurpose;
+#[cfg(feature = "cli-agents")]
+use agent_runtime_core::provider::{ProviderCallContext, ProviderRequest};
 use agent_runtime_core::tool::{PreparedToolCall, ToolCallDisplay, ToolEffects};
+#[cfg(feature = "cli-agents")]
 use futures_util::StreamExt;
 use smith_config::model::{AutoApprovalOperation, CacheMaintenanceMode, ProfileUse};
 use smith_config::resolve::{
     AutoApprovalRule, Layer, ResolvedAgent, ResolvedAgentMode, ResolvedAgentProfile,
-    ResolvedCachePolicy, ResolvedChildAgents, ResolvedCommandProvider, ResolvedContext, Source,
-    Sourced, SyntheticCacheSpendAuthority,
+    ResolvedCachePolicy, ResolvedChildAgents, ResolvedContext, Source, Sourced,
+    SyntheticCacheSpendAuthority,
 };
 use smith_host::{HeadlessApproval, ProjectWorkspace};
 
 const TOKEN: &str = "sk-live-4kQm2ZpX8vRt7nLb1cWs9aYe";
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "cli-agents"))]
 struct FixtureEnvironment;
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "cli-agents"))]
 impl smith_config::credential::Environment for FixtureEnvironment {
     fn value(&self, name: &str) -> Option<Secret> {
         (name == "BRIDGE_TOKEN_SOURCE").then(|| Secret::new("fixture-secret"))
@@ -159,10 +164,11 @@ fn provider(kind: &str, base_url: Option<&str>) -> ResolvedProvider {
 }
 
 #[cfg(unix)]
+#[cfg(feature = "cli-agents")]
 fn command_config(executable: std::path::PathBuf) -> ResolvedConfig {
     let mut config = resolved_config();
     config.provider = provider(KIND_COMMAND_JSONL, None);
-    config.provider.command = Some(ResolvedCommandProvider {
+    config.provider.command = Some(smith_config::resolve::ResolvedCommandProvider {
         executable: sourced(executable),
         args: None,
         cwd: Some(sourced(CommandWorkingDirectory::Workspace)),
@@ -175,6 +181,7 @@ fn command_config(executable: std::path::PathBuf) -> ResolvedConfig {
 }
 
 #[cfg(unix)]
+#[cfg(feature = "cli-agents")]
 fn executable_fixture(root: &std::path::Path, probe_model: &str) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
@@ -397,6 +404,7 @@ fn an_adapter_this_build_does_not_ship_is_never_routed_elsewhere() {
 
 #[cfg(unix)]
 #[tokio::test]
+#[cfg(feature = "cli-agents")]
 async fn command_factory_preflights_and_streams_through_the_shared_provider() {
     let workspace_root = tempfile::tempdir().expect("a workspace");
     let executable = executable_fixture(workspace_root.path(), "example-model");
@@ -479,6 +487,7 @@ async fn command_factory_preflights_and_streams_through_the_shared_provider() {
 
 #[cfg(unix)]
 #[tokio::test]
+#[cfg(feature = "cli-agents")]
 async fn command_paths_fail_before_environment_credential_resolution() {
     let workspace_root = tempfile::tempdir().expect("a workspace");
     let missing = workspace_root.path().join("missing-bridge");
@@ -506,6 +515,7 @@ async fn command_paths_fail_before_environment_credential_resolution() {
 
 #[cfg(unix)]
 #[tokio::test]
+#[cfg(feature = "cli-agents")]
 async fn incompatible_command_probe_stops_before_runtime_construction() {
     let workspace_root = tempfile::tempdir().expect("a workspace");
     let executable = executable_fixture(workspace_root.path(), "different-model");

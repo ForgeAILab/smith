@@ -228,7 +228,7 @@ pub(super) async fn modules_report(
     let outcomes = smith_runtime::factory::module_report(&request).await?;
     let report =
         smith_client::modules_report::module_report(&outcomes, &prepared.resolution.config.modules);
-    Ok(report)
+    Ok(crate::modules::with_features(report))
 }
 
 pub(super) async fn list_modules(selection: &Selection) -> Result<()> {
