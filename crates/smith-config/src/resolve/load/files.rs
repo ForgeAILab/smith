@@ -49,7 +49,7 @@ impl ConfigFiles {
             return read_file(path, layer);
         };
         let mut files = files.lock().expect("config cache poisoned");
-        let key = (path.to_owned(), layer);
+        let key = key(path, layer);
         if let Some(loaded) = files.get(&key) {
             return Ok(loaded.clone());
         }
@@ -63,7 +63,7 @@ impl ConfigFiles {
         let files = self.0.as_ref()?.lock().expect("config cache poisoned");
         Some(
             files
-                .get(&(path.to_owned(), Layer::UserFile))?
+                .get(&key(path, Layer::UserFile))?
                 .file
                 .providers
                 .keys()
@@ -71,4 +71,14 @@ impl ConfigFiles {
                 .collect(),
         )
     }
+}
+
+/// One file has one entry, however its path is spelled: a start names the
+/// same file through a symlink and through its real path (`/var` and
+/// `/private/var` on macOS).
+fn key(path: &Path, layer: Layer) -> (PathBuf, Layer) {
+    (
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()),
+        layer,
+    )
 }
