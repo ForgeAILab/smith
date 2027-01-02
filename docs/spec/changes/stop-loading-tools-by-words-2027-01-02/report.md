@@ -43,3 +43,40 @@ All six 1.1 checks passed (7 bootstrap tests plus the existing and extended advi
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`: exit 0, no warnings. `cargo fmt --all --check`: exit 0, no differences.
 - Strict spec-toolkit validation: Valid (1 change). Rust file check: 725 files, maximum 1,499 lines.
 - No dependency, pin, checkpoint, transition, journal or manifest revision changes. No capture lab, cross-build A4 or live model runs. The fake-provider counts are not a substitute for the wire checks.
+
+## 1.2, 3.2, 3.3 — capture lab and resume (build B = bb2c1316, build A = the installed c4e8466e)
+
+Run on 2027-01-02 with no model and scratch homes. Full tables and the exact commands:
+`/Volumes/Data/smith-audit-2027-01-01/ab-b/free-gate/free-gate.md` (rerun with `gate.py` there).
+
+| Check | bare configuration | owner configuration (`code`) |
+| --- | --- | --- |
+| A1 on B | pass: 14 tools / 11,523 bytes for all ten prompts | pass: 15 / 12,618 |
+| A1 on A | six different lists, 13 / 8,950 to 20 / 15,148 | six lists, 14 / 9,509 to 21 / 16,243 |
+| A2 | pass (five of the seven rows; Ultra and `cli/*` cannot be reached in the lab) | pass |
+| A3 | pass | pass |
+| A4: no extra tool, `json`, stopped midway | pass | pass |
+
+- A4: `agent` appears once in all five requests over two resumes; the `json` session keeps its seven tools.
+- Stopped in the middle of a turn: B closes the turn as failed ("available tools changed since this turn was saved"), then works normally. A does not continue that turn either.
+- Waiting on a question: headless resume exits 5 (`interaction_required`) on both builds and leaves the session untouched. In the terminal B drops the question once (the call shows as failed); A asks it again. The session is usable afterwards. The "different registry snapshot" error of design decision 5 never appears.
+- The wire bytes are 11,523 and 15,148, not the 11,526 and 15,151 of `design.md` (the same on A).
+
+## 4.1 to 4.4 — live A/B, Sol and Astra half (2027-01-02, 03:29 to 04:13)
+
+Harness, ledger and the full report: `/Volumes/Data/smith-audit-2027-01-01/ab-b/` (`README.md`, `ledger.jsonl`, `report.md`).
+66 runs, all valid and all done, 2,857,328 input tokens (the estimate was 45M). The 42 `code` (GLM) runs are not run: the
+zai plan is used up until 2027-01-05 02:08 and the fallback would have turned them into Sol runs. Other Smith sessions of the
+owner were running on the same login during the test; each ledger line records how many.
+
+| Rule | Result on the runs that exist |
+| --- | --- |
+| R1: delegation nobody needs | pass: 0 of 9 no-delegation runs on B started a child (0 of 9 on A) |
+| R2: cost where delegating is natural | pass: B/A cost 0.96 (D1) and 0.86 (D2); children 4 and 6 on B, 6 and 6 on A |
+| R3: finding `video_view` | Sol: used with success 3 of 3 on both builds, first at request 4 on B against 2 on A. Astra: 3 of 3, request 2 against 1 |
+| R4: no harm | done 24 of 24 (Sol) and 9 of 9 (Astra) on both builds; cache share within 2 points |
+
+- The task with `json` in its prompt (N3) takes 7 requests on B against 11 on A.
+- Finding `video_view` costs more on B: 10,543 against 6,924 cost units on Sol, 6,283 against 4,983 on Astra.
+- `web_fetch` and `generate_image` are found by the agent itself on both builds, as designed.
+- `report.py` prints R3 and R4 as FAIL only because one model has no runs yet. The outcome by rules R1 to R4 stays open until the GLM half is in.
